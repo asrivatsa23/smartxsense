@@ -1,0 +1,67 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.py[cod]
+
+# Virtual Environment
+.venv/
+venv/
+env/
+ENV/
+
+# Node
+node_modules/
+dist/
+frontend/dist/
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Database
+*.db
+
+# Logs
+*.log
+
+# Uploads
+storage/uploads/
+
+# Generated Reports
+reports/generated_pdf/
+reports/generated_csv/
+
+# ML Artifacts (generated model binaries stay local; directory structure retained on disk)
+ml_engine/artifacts/
+*.pt
+*.joblib
+ml_engine/data/**
+!ml_engine/data/**/
+!ml_engine/data/**/.gitkeep
+
+# Local smoke / temp test outputs / caches
+.test-tmp/
+.test-run/
+pytest-cache-files-*/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+__pycache__/
+frontend/.vite/
+*.tmp
+*.temp
+exports/
+# Client exports are browser downloads; ignore any accidental local dump dirs
+tmp/
+temp/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,110 @@
+/*
+ * SmartXSense design tokens.
+ *
+ * Single source of truth for colours, typography, radii and shadows.
+ * Dark is the default (the original look); light is applied with
+ * <html data-theme="light">. Components read these through the COLORS
+ * object in ./theme.js, which holds var(--...) references, so switching
+ * theme re-colours the whole app without re-rendering React state.
+ *
+ * Contrast (WCAG): body/secondary/muted text >= 4.5:1 on card and page
+ * backgrounds; accent, status and model colours >= 3:1 (4.5:1 in light).
+ */
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-dark: #060b1a;
+  --bg-card: #0d1530;
+  --bg-card-hover: #121b3a;
+  --bg-card-header: #111b3d;
+  --bg-inner: #080e24;
+  --bg-border: #1e2d5a;
+
+  /* Text */
+  --text-primary: #e8f0ff;
+  --text-secondary: #8899cc;
+  --text-muted: #7f90c4;
+
+  /* Brand + semantic colours
+     green = increase / good, red = decrease / risk, amber = warning, grey = neutral */
+  --c-primary: #00d4ff;
+  --c-primary-glow: rgba(0, 212, 255, 0.15);
+  --c-secondary: #9683ff;
+  --c-accent: #ff6b6b;
+  --c-success: #00e5a0;
+  --c-warning: #ffb800;
+  --c-neutral: #8ea0c8;
+  --on-primary: #06101e; /* text on a filled primary button */
+
+  /* Fixed colour per model (Okabe-Ito based, colour-blind safe) */
+  --m-random-forest: #56b4e9;
+  --m-xgboost: #e69f00;
+  --m-trend-xgboost: #b8a9ff;
+  --m-arima: #2fc79a;
+  --m-lstm: #cc79a7;
+  --m-cnn-lstm: #f0e442;
+  --m-hybrid: #ff7f3f;
+  --m-other: #8ea0c8;
+
+  /* Shape + elevation */
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.25);
+  --shadow-pop: 0 20px 60px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+
+  --bg-dark: #f3f6fc;
+  --bg-card: #ffffff;
+  --bg-card-hover: #eef2fb;
+  --bg-card-header: #f1f4fb;
+  --bg-inner: #f6f8fd;
+  --bg-border: #d3dbee;
+
+  --text-primary: #0f1b3d;
+  --text-secondary: #44537f;
+  --text-muted: #5b6890;
+
+  --c-primary: #0070a8;
+  --c-primary-glow: rgba(0, 112, 168, 0.12);
+  --c-secondary: #5b3fe0;
+  --c-accent: #c93030;
+  --c-success: #0b7a55;
+  --c-warning: #9a6700;
+  --c-neutral: #5b6890;
+  --on-primary: #ffffff;
+
+  --m-random-forest: #0072b2;
+  --m-xgboost: #b36b00;
+  --m-trend-xgboost: #5b3fe0;
+  --m-arima: #007a59;
+  --m-lstm: #a8467f;
+  --m-cnn-lstm: #7a6f00;
+  --m-hybrid: #c24a00;
+  --m-other: #5b6890;
+
+  --shadow-card: 0 1px 2px rgba(15, 27, 61, 0.06), 0 6px 20px rgba(15, 27, 61, 0.08);
+  --shadow-pop: 0 20px 60px rgba(15, 27, 61, 0.25);
+}
+
+:root {
+  /* One typeface for the UI; mono only for ids, timestamps and code. */
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', Menlo, Consolas, 'Liberation Mono', monospace;
+
+  /* Type scale (px) */
+  --fs-xs: 11px;
+  --fs-sm: 13px;
+  --fs-md: 14px;
+  --fs-lg: 16px;
+  --fs-xl: 20px;
+  --fs-2xl: 26px;
+
+  /* Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+}

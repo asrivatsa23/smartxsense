@@ -1,5 +1,7 @@
 # SmartXSense
 
+> **Quick Start:** See [RUN_ME.md](RUN_ME.md) for local setup and run instructions.
+
 Explainable hybrid demand forecasting for **Retail** and **Electricity** systems.
 
 SmartXSense is a full-stack academic project: leakage-aware feature engineering, chronological evaluation, model persistence, future forecasting, explainability (SHAP/LIME), forecast history, CSV/JSON export, and an API-backed React dashboard.

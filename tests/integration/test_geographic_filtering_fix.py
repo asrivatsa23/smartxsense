@@ -9,7 +9,7 @@ from backend.app.services.ml_service import resolve_dynamic_features_and_context
 
 @pytest.fixture
 def retail_train_df():
-    features_dir = Path("ml_engine/data/features/retail/features_1c0c92ff-264e-4398-b83c-e0e082b956b4")
+    features_dir = Path("ml_engine/data/features/retail/demo_retail")
     return pd.read_parquet(features_dir / "train.parquet")
 
 

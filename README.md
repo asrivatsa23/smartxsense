@@ -150,7 +150,7 @@ Short datasets may clean successfully with `features_ready=false`.
 
 Demo retail features:
 
-`ml_engine/data/features/retail/features_1c0c92ff-264e-4398-b83c-e0e082b956b4`
+`ml_engine/data/features/retail/demo_retail` (alias: `demo_retail`; generated via `python scripts/build_demo_features.py`)
 
 ---
 

@@ -129,10 +129,14 @@ class Config:
     JWT_SECRET_KEY = os.getenv("JWT_SECRET_KEY")
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(seconds=_env_int("JWT_ACCESS_TOKEN_EXPIRES", 3600))
     JWT_REFRESH_TOKEN_EXPIRES = timedelta(days=_env_int("JWT_REFRESH_TOKEN_EXPIRES_DAYS", 30))
-    CORS_ORIGINS = os.getenv(
-        "CORS_ORIGINS",
-        "http://localhost:5173,http://localhost:5174,http://127.0.0.1:5173,http://127.0.0.1:5174",
-    ).split(",")
+    CORS_ORIGINS = [
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173",
+        ).split(",")
+        if origin.strip()
+    ]
     UPLOAD_FOLDER = os.getenv("UPLOAD_FOLDER", str(_ROOT_DIR / "storage" / "uploads"))
     PROCESSED_DATA_FOLDER = os.getenv("PROCESSED_DATA_FOLDER", str(_ROOT_DIR / "ml_engine" / "data" / "processed"))
     FEATURES_DATA_FOLDER = os.getenv("FEATURES_DATA_FOLDER", str(_ROOT_DIR / "ml_engine" / "data" / "features"))

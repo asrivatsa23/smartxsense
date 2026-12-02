@@ -77,7 +77,7 @@ def test_1_locations_discovered_dynamically_from_dataset():
 
 def test_2_and_3_insufficient_history_location_remains_in_list_and_selectable():
     """2 & 3. A location with insufficient history (e.g. Ahmedabad: 21 rows, 14 train) STILL appears in location list."""
-    demo_retail_dir = ROOT / "ml_engine" / "data" / "features" / "retail" / "features_1c0c92ff-264e-4398-b83c-e0e082b956b4"
+    demo_retail_dir = ROOT / "ml_engine" / "data" / "features" / "retail" / "demo_retail"
     train_df = pd.read_parquet(demo_retail_dir / "train.parquet")
     geo = get_geographic_hierarchy(train_df)
 
@@ -97,7 +97,7 @@ def test_2_and_3_insufficient_history_location_remains_in_list_and_selectable():
 
 def test_4_rf_eligibility_explicit_criteria():
     """4. Random Forest: 14 < 15 -> RF ineligible with explicit criteria message."""
-    demo_retail_dir = ROOT / "ml_engine" / "data" / "features" / "retail" / "features_1c0c92ff-264e-4398-b83c-e0e082b956b4"
+    demo_retail_dir = ROOT / "ml_engine" / "data" / "features" / "retail" / "demo_retail"
     train_df = pd.read_parquet(demo_retail_dir / "train.parquet")
     prep = prepare_dynamic_dataset(train_df, domain="retail", location="Ahmedabad")
     app = assess_model_applicability(prep["features_dir"], domain="retail")
@@ -159,7 +159,7 @@ def test_7_api_request_for_nonexistent_location_returns_no_records_found(test_cl
 
 def test_8_location_with_sufficient_history_forecasts_normally():
     """8. A location with sufficient history (Mysuru: 25 training obs) appears and forecasts normally."""
-    demo_retail_dir = ROOT / "ml_engine" / "data" / "features" / "retail" / "features_1c0c92ff-264e-4398-b83c-e0e082b956b4"
+    demo_retail_dir = ROOT / "ml_engine" / "data" / "features" / "retail" / "demo_retail"
     train_df = pd.read_parquet(demo_retail_dir / "train.parquet")
     geo = get_geographic_hierarchy(train_df)
     assert "Mysuru" in geo["available_locations"]

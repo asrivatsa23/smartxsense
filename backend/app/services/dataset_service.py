@@ -255,11 +255,11 @@ DEMO_DATASETS = [
         "dataset_id": "demo_retail",
         "filename": "Retail Sales Demo",
         "domain": "retail",
-        "row_count": 1000,
+        "row_count": 1139,
         "status": "processed",
         "created_at": "2026-01-01T00:00:00Z",
         "features_ready": True,
-        "features_dir": "ml_engine/data/features/retail/features_1c0c92ff-264e-4398-b83c-e0e082b956b4",
+        "features_dir": "ml_engine/data/features/retail/demo_retail",
         "is_demo": True,
     },
     {
@@ -270,7 +270,7 @@ DEMO_DATASETS = [
         "status": "processed",
         "created_at": "2026-01-01T00:00:00Z",
         "features_ready": True,
-        "features_dir": "ml_engine/data/features/electricity/features_23889e57-aa6d-4a50-930c-874f6a963a25",
+        "features_dir": "ml_engine/data/features/electricity/demo_electricity",
         "is_demo": True,
     },
 ]

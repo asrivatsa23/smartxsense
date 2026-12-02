@@ -202,6 +202,19 @@ class ShapTreeExplainer:
             [item for item in items if item["contribution"] < 0],
             key=lambda x: x["contribution"],
         )
+        sorted_features = sorted(
+            [
+                {
+                    "feature": item["feature"],
+                    "shap_value": item["contribution"],
+                    "importance": abs(item["contribution"]),
+                    "value": item["value"],
+                }
+                for item in items
+            ],
+            key=lambda x: x["importance"],
+            reverse=True,
+        )
 
         return {
             "explanation_type": "local",
@@ -211,6 +224,8 @@ class ShapTreeExplainer:
             "base_value": base_value,
             "feature_values": feature_values,
             "shap_contributions": contributions,
+            "local_attributions": contributions,
+            "features": sorted_features,
             "top_positive_contributors": top_positive,
             "top_negative_contributors": top_negative,
         }

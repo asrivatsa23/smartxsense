@@ -383,6 +383,35 @@ def test_explain_endpoint_lstm_supported(client, mock_features_dir):
     assert response.status_code == 200
 
 
+def test_explain_endpoint_rejects_lime_on_hybrid_and_invalid_sample_index(client, mock_features_dir):
+    """Reject LIME on unsupported hybrid ensemble and out-of-range sample_index cleanly."""
+    resp_lime_hybrid = client.post(
+        "/api/v1/explainability/explain",
+        json={
+            "domain": "electricity",
+            "features_dir": str(mock_features_dir),
+            "model": "hybrid",
+            "explanation_type": "local",
+            "method": "lime",
+        },
+    )
+    assert resp_lime_hybrid.status_code == 400
+
+    resp_bad_idx = client.post(
+        "/api/v1/explainability/explain",
+        json={
+            "domain": "electricity",
+            "features_dir": str(mock_features_dir),
+            "model": "random_forest",
+            "explanation_type": "local",
+            "method": "shap",
+            "sample_index": 99999,
+        },
+    )
+    assert resp_bad_idx.status_code == 400
+    assert "out of range" in resp_bad_idx.get_json()["message"].lower()
+
+
 # ---------------------------------------------------------------------------
 # Prediction structure & prediction_limit tests
 # ---------------------------------------------------------------------------

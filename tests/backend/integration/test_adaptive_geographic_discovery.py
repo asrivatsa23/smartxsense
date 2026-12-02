@@ -48,6 +48,11 @@ from ml_engine.preprocessing.dynamic_prep import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _deterministic_rng():
+    np.random.seed(42)
+
+
 class TestConfig:
     TESTING = True
     SECRET_KEY = "test-secret"
@@ -293,8 +298,9 @@ def test_parent_total_and_index_columns_excluded():
     """Verify that existing parent totals (e.g. Total, All) and row indices (Unnamed: 0)
     are detected and excluded from the component series to prevent double-counting."""
     n = 60
-    p = np.random.uniform(2000, 4000, n)
-    h = np.random.uniform(1500, 3500, n)
+    rng = np.random.default_rng(42)
+    p = rng.uniform(2000, 4000, n)
+    h = rng.uniform(1500, 3500, n)
     tot = p + h  # Exact sum
 
     df = pd.DataFrame({

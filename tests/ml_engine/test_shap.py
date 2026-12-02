@@ -109,3 +109,20 @@ def test_forecast_explainer_non_empty_feature_importance(synthetic_data):
     assert isinstance(exp["features"], list)
     assert "feature" in exp["features"][0]
     assert "importance" in exp["features"][0]
+
+
+def test_local_shap_exposes_signed_features_and_local_attributions(synthetic_data):
+    train_df, val_df = synthetic_data
+    rf = RandomForestForecaster(n_estimators=10, random_state=42)
+    rf.fit(train_df, target_column="demand_mw")
+
+    explainer = ForecastExplainer(rf, model_name="random_forest")
+    local_exp = explainer.explain_local(val_df, sample_index=1, method="shap")
+    assert local_exp["sample_index"] == 1
+    assert isinstance(local_exp["local_attributions"], dict)
+    assert len(local_exp["local_attributions"]) == len(rf.feature_names)
+    assert isinstance(local_exp["features"], list)
+    assert len(local_exp["features"]) == len(rf.feature_names)
+    assert "shap_value" in local_exp["features"][0]
+    assert "importance" in local_exp["features"][0]
+    assert "human-readable explanation" in local_exp["natural_language_explanation"].lower()

@@ -532,9 +532,11 @@ def test_pdf_future_forecast_clearly_states_unavailable_quantitative_metrics():
 
 
 def test_frontend_dashboard_removes_internal_llm_model_label():
-    """Verify that frontend ForecastDashboard.jsx renders clean AI Explanation heading without model labels or Automated Synthesis badge."""
-    dashboard_file = ROOT / "frontend" / "src" / "components" / "forecasting" / "ForecastDashboard.jsx"
-    content = dashboard_file.read_text(encoding="utf-8")
+    """Verify that forecasting dashboard components render clean AI Explanation heading without model labels or Automated Synthesis badge."""
+    forecasting_dir = ROOT / "frontend" / "src" / "components" / "forecasting"
+    content = "\n".join(
+        p.read_text(encoding="utf-8") for p in sorted(forecasting_dir.glob("*.jsx"))
+    )
 
     # Assert internal model label was removed
     assert "forecastData.llm_explanation.model" not in content

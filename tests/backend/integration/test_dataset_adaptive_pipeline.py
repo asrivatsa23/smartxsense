@@ -16,6 +16,11 @@ from app import create_app
 from app.extensions import db
 
 
+@pytest.fixture(autouse=True)
+def _deterministic_rng():
+    np.random.seed(42)
+
+
 @pytest.fixture()
 def client(tmp_path):
     class TestConfig:

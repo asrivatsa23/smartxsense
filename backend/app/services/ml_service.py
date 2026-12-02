@@ -1908,11 +1908,24 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
 
     sample_index = int(payload.get("sample_index", 0))
     method = payload.get("method", "shap").lower().strip()
+    if method not in ("shap", "lime"):
+        raise MLError(f"Unsupported explainability method '{method}'. Supported: 'shap', 'lime'", code=400)
+    if method == "lime" and model_name in ("hybrid", "lstm", "cnn_lstm"):
+        raise MLError(
+            f"Tabular LIME is supported for Random Forest, XGBoost, and Trend XGBoost (received '{model_name}').",
+            code=400,
+        )
 
     train_df = pd.read_parquet(features_dir / "train.parquet")
     val_df = pd.read_parquet(features_dir / "validation.parquet")
     if val_df.empty:
         val_df = train_df.tail(min(len(train_df), 100))
+
+    if explanation_type == "local" and (sample_index < 0 or sample_index >= len(val_df)):
+        raise MLError(
+            f"sample_index {sample_index} out of range for validation window (0..{max(0, len(val_df) - 1)}).",
+            code=400,
+        )
 
     # Dynamic target resolution (never assume hardcoded 'sales' or 'demand_mw')
     target_column = payload.get("target") or dataset_ctx.get("target") or DOMAIN_TARGET_MAP.get(domain, "sales")
@@ -2082,6 +2095,8 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
         explanation["model_features_count"] = len(model_input_features)
         explanation["shap_features_count"] = len(clean_features)
         explanation["forbidden_features_count"] = len(raw_shap_features) - len(clean_features)
+        explanation["validation_sample_count"] = len(val_df)
+        explanation.setdefault("sample_count", len(val_df))
         explanation["consistency_status"] = "VERIFIED"
         return explanation
 

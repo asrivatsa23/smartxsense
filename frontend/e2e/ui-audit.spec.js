@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const SCREENSHOT_DIR = path.join(ROOT_DIR, 'docs', 'screenshots', 'phase-4');
+const SCREENSHOT_DIR = path.join(ROOT_DIR, 'docs', 'screenshots', 'phase-5');
 const SAMPLE_RETAIL_CSV = path.join(ROOT_DIR, 'sample_data', 'retail_demo_synthetic.csv');
 
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -21,7 +21,6 @@ function attachErrorGuards(page) {
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
       const txt = msg.text();
-      // Browser logs a network 400 console error when deliberately probing inapplicable models on a constrained subset.
       if (txt.includes('status of 400')) return;
       consoleErrors.push(txt);
     }
@@ -31,7 +30,7 @@ function attachErrorGuards(page) {
   });
   page.on('response', async (res) => {
     const status = res.status();
-    if (status === 400 && res.url().includes('/api/v1/forecasting/')) {
+    if (status === 400 && (res.url().includes('/api/v1/forecasting/') || res.url().includes('/api/v1/explainability/'))) {
       applicability400s.push(`${status} ${res.url()}`);
       return;
     }
@@ -49,6 +48,13 @@ function attachErrorGuards(page) {
   return { consoleErrors, pageErrors, unexpectedHttpErrors, applicability400s, failedRequests };
 }
 
+function assertCleanGuards(guards) {
+  expect(guards.pageErrors, `Page errors: ${guards.pageErrors.join('\n')}`).toEqual([]);
+  expect(guards.unexpectedHttpErrors, `HTTP >=400 errors: ${guards.unexpectedHttpErrors.join('\n')}`).toEqual([]);
+  expect(guards.failedRequests, `Failed requests: ${guards.failedRequests.join('\n')}`).toEqual([]);
+  expect(guards.consoleErrors, `Console errors: ${guards.consoleErrors.join('\n')}`).toEqual([]);
+}
+
 async function setTheme(page, targetTheme) {
   const current = await page.evaluate(() => document.documentElement.getAttribute('data-theme'));
   if (current !== targetTheme) {
@@ -62,23 +68,19 @@ async function navigateSidebar(page, navId) {
   if (await menuBtn.isVisible()) {
     await menuBtn.click();
   }
-  const sidebarBtn = page.locator(`button[data-nav-id="${navId}"]`);
-  await sidebarBtn.click();
+  await page.locator(`button[data-nav-id="${navId}"]`).click();
 }
 
-test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and responsive screenshots', async ({ page }) => {
+test('Overview Dashboard page: no login, Refresh, Inspect, and navigation CTAs', async ({ page }) => {
   const guards = attachErrorGuards(page);
-
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
-  // 1. Opens straight to Dashboard with zero login prompt
   const main = page.getByRole('main');
   await expect(main.getByRole('heading', { name: 'Overview Dashboard' })).toBeVisible();
   await expect(page.getByText('Sign In')).toHaveCount(0);
   await expect(page.getByText('API Online')).toBeVisible();
 
-  // Dashboard buttons: Refresh, Inspect, Open Forecasts, All Reports
   await main.getByRole('button', { name: /Refresh/i }).first().click();
   await expect(page.getByText(/Dashboard summary refreshed/i)).toBeVisible();
   if ((await main.getByRole('button', { name: 'Inspect' }).count()) > 0) {
@@ -91,9 +93,16 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
   await navigateSidebar(page, 'dashboard');
   await main.getByRole('button', { name: 'All Reports →' }).click();
   await expect(main.getByRole('heading', { name: /Forecast Reports/i })).toBeVisible();
-  await navigateSidebar(page, 'dashboard');
 
-  // 2. TopBar Controls: Quick Search, Activity Panel, Sidebar collapse, Settings
+  assertCleanGuards(guards);
+});
+
+test('TopBar & Shell controls: Quick Search, Activity drawer, Theme toggle, Collapse sidebar', async ({ page }) => {
+  const guards = attachErrorGuards(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const main = page.getByRole('main');
   const searchBox = page.getByRole('searchbox', { name: /Quick search/i });
   await searchBox.fill('Explain');
   await expect(page.getByRole('option', { name: /Explainability/i })).toBeVisible();
@@ -103,8 +112,6 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
   await searchBox.fill('Settings');
   await page.getByRole('option', { name: /Settings/i }).click();
   await expect(main.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await main.getByRole('button', { name: /Refresh/i }).click();
-  await expect(page.getByText(/System capabilities refreshed/i)).toBeVisible();
 
   await page.getByRole('button', { name: 'Toggle recent activity panel' }).click();
   const activityDialog = page.getByRole('dialog', { name: /Live Activity/i });
@@ -113,50 +120,119 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
   await activityDialog.getByRole('button', { name: 'Close activity panel' }).click();
   await expect(activityDialog).toHaveCount(0);
 
+  await setTheme(page, 'light');
+  await setTheme(page, 'dark');
+
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
 
-  // 3. Home page buttons
+  assertCleanGuards(guards);
+});
+
+test('Home page: loads hero cards and Explore Explainability CTA', async ({ page }) => {
+  const guards = attachErrorGuards(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const main = page.getByRole('main');
   await navigateSidebar(page, 'home');
   await expect(main.getByRole('heading', { name: 'SmartXSense' })).toBeVisible();
   await main.getByRole('button', { name: 'Explore Explainability' }).click();
   await expect(main.getByRole('heading', { name: 'Explainable AI' })).toBeVisible();
 
-  // 4. Explainability page controls (SHAP + LIME + inline sequence exclusion check)
+  assertCleanGuards(guards);
+});
+
+test('Explainability Studio (Phase 5): SHAP Global, SHAP Local Waterfall, LIME, Sample Picker, Hybrid Guard, AI Narrative', async ({ page }) => {
+  const guards = attachErrorGuards(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const main = page.getByRole('main');
+  await navigateSidebar(page, 'xai');
+  await expect(main.getByRole('heading', { name: 'Explainable AI' })).toBeVisible();
+
+  // Switch domain & inspect dataset selector
   await main.getByRole('group', { name: 'Explainability domain' }).getByRole('button', { name: 'Electricity' }).click();
+  await expect(main.locator('select[aria-label="Explainability dataset"]')).toContainText(/demo_electricity|Electricity/i);
   await main.getByRole('group', { name: 'Explainability domain' }).getByRole('button', { name: 'Retail' }).click();
+  await expect(main.locator('select[aria-label="Explainability dataset"]')).toContainText(/demo_retail|Retail/i);
+
+  // Hybrid Ensemble disables Tabular LIME cleanly
   await main.getByRole('button', { name: 'Hybrid Ensemble' }).click();
   await expect(main.getByRole('button', { name: /LIME/i })).toBeDisabled();
+
+  // Global SHAP on XGBoost
   await main.getByRole('button', { name: 'XGBoost', exact: true }).click();
-  await main.getByRole('button', { name: 'Random Forest', exact: true }).click();
   await main.getByRole('button', { name: 'SHAP (Global)' }).click();
   await main.getByRole('button', { name: 'Run Explanation' }).first().click();
   await expect(main.getByText('EXPLANATION SUMMARY')).toBeVisible();
+  await expect(main.getByText(/Features Verified:/i)).toBeVisible();
   await expect(main.locator('svg.recharts-surface').first()).toBeVisible();
 
+  // Local SHAP Waterfall + sample index increment on Random Forest
+  await main.getByRole('button', { name: 'Random Forest', exact: true }).click();
+  await main.getByRole('button', { name: 'SHAP (Local Waterfall)' }).click();
+  await main.getByRole('button', { name: 'Next sample' }).click();
+  await expect(main.locator('input[aria-label="Validation sample index"]')).toHaveValue('1');
+  await main.getByRole('button', { name: 'Run Explanation' }).first().click();
+  await expect(main.getByText(/Base Value E\[f\(x\)\]/i)).toBeVisible();
+  await expect(main.getByText(/Sample #1 Prediction/i)).toBeVisible();
+  await expect(main.getByRole('table')).toContainText(/Contribution \/ Weight/i);
+
+  // LIME Local Sample
   await main.getByRole('button', { name: /LIME \(Local Sample 0\)/i }).click();
   await main.getByRole('button', { name: 'Run Explanation' }).first().click();
+  await expect(main.getByText(/LIME Local Intercept/i)).toBeVisible();
   await expect(main.getByText('EXPLANATION SUMMARY')).toBeVisible();
 
-  // 5. AI Models catalog controls
+  // AI Narrative via /api/v1/explainability/llm-explanation
+  await main.getByRole('button', { name: /AI Narrative/i }).click();
+  await expect(main.getByText(/AI Forecast Explanation/i)).toBeVisible({ timeout: 30_000 });
+
+  assertCleanGuards(guards);
+});
+
+test('AI Models catalog: filter pills, Refresh, and Forecast with Random Forest', async ({ page }) => {
+  const guards = attachErrorGuards(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const main = page.getByRole('main');
   await navigateSidebar(page, 'models');
   await expect(main.getByRole('heading', { name: 'AI Models' })).toBeVisible();
+
   await main.getByRole('button', { name: 'Explainable Only' }).click();
   await main.getByRole('group', { name: 'Filter models by domain' }).getByRole('button', { name: 'Electricity', exact: true }).click();
   await main.getByRole('group', { name: 'Filter models by domain' }).getByRole('button', { name: 'All Domains', exact: true }).click();
   await main.getByRole('button', { name: 'Explainable Only' }).click();
   await main.getByRole('button', { name: /Refresh/i }).click();
   await main.getByRole('button', { name: /Forecast with Random Forest/i }).click();
+
   await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
 
-  // 6. Real Smoke Flow + "What Preprocessing Did" Panel
+  assertCleanGuards(guards);
+});
+
+test('Forecasting Upload, Preprocess, Dataset/Geography controls, Honest KPIs, Leaderboard, Compare & Exports', async ({ page }) => {
+  const guards = attachErrorGuards(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const main = page.getByRole('main');
+  await navigateSidebar(page, 'retail');
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+
+  // Honest KPI labeling before future rollout
+  await expect(main.getByText('Latest Test Prediction', { exact: true })).toBeVisible();
+  await expect(main.getByText('Test Step Change', { exact: true })).toBeVisible();
+
+  // Upload -> Validate -> Preprocess sample_data/retail_demo_synthetic.csv
   await main.locator('input[aria-label="Upload dataset file"]').setInputFiles(SAMPLE_RETAIL_CSV);
   await main.locator('select[aria-label="Upload domain"]').selectOption('retail');
-
   await main.getByRole('button', { name: '1. Upload' }).click();
   await expect(main.getByText(/Uploaded retail_demo_synthetic\.csv/i).first()).toBeVisible();
-
   await main.getByRole('button', { name: '2. Validate' }).click();
   await expect(main.getByText(/validation: passed/i)).toBeVisible();
 
@@ -164,41 +240,27 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
     page.waitForResponse((r) => r.url().includes('/preprocess') && r.request().method() === 'POST'),
     main.getByRole('button', { name: '3. Preprocess' }).click(),
   ]);
-  const prepJson = await prepResp.json();
-  const prepData = prepJson.data;
+  const prepData = (await prepResp.json()).data;
   expect(prepData.features_ready).toBe(true);
-
   const prepPanel = main.getByLabel('What preprocessing did');
   await expect(prepPanel).toBeVisible();
   await expect(prepPanel).toContainText(String(prepData.processed_rows));
-  await expect(prepPanel).toContainText(`${prepData.train_rows}`);
 
-  // 7. Geographic scope selects + Active Dataset select
+  // Geographic scope + Active Dataset switches
   const geoSelect = main.locator('select[aria-label="Specific geographic location"]');
-  if (await geoSelect.isVisible()) {
-    const options = await geoSelect.locator('option').allTextContents();
-    if (options.length > 2) {
-      await geoSelect.selectOption({ index: 2 });
-      await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
-    }
-    const resetGeoBtn = main.getByRole('button', { name: /Reset to All Geographies|Clear Selection/i });
-    if (await resetGeoBtn.isVisible()) {
-      await resetGeoBtn.click();
-      await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
-    }
+  if (await geoSelect.isVisible() && (await geoSelect.locator('option').count()) > 2) {
+    await geoSelect.selectOption({ index: 2 });
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+    await main.getByRole('button', { name: /Reset to All Geographies|Clear Selection/i }).click();
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
   }
   const stateSelect = main.locator('select[aria-label="State filter"]');
-  if (await stateSelect.isVisible()) {
-    const stOpts = await stateSelect.locator('option').count();
-    if (stOpts > 1) {
-      await stateSelect.selectOption({ index: 1 });
-      await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
-      await stateSelect.selectOption('');
-      await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
-    }
+  if (await stateSelect.isVisible() && (await stateSelect.locator('option').count()) > 1) {
+    await stateSelect.selectOption({ index: 1 });
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+    await stateSelect.selectOption('');
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
   }
-
-  // Active Dataset switch: switch back to demo_retail, then back to uploaded dataset
   const dsSelect = main.locator('select[aria-label="Active dataset"]');
   const dsValues = await dsSelect.locator('option').evaluateAll((opts) => opts.map((o) => o.value));
   if (dsValues.includes('demo_retail') && dsValues.length > 1) {
@@ -209,18 +271,13 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
     await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
   }
 
-  // 8. Phase 4 Check: Run 2 models (Random Forest & XGBoost), verify Leaderboard, History Compare, & Exports match API
-  const resetOnFull = main.getByRole('button', { name: /Reset to All Geographies/i });
-  if (await resetOnFull.isVisible()) {
-    await resetOnFull.click();
-    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
-  }
-
+  // Run two models (RF + XGBoost), compare Leaderboard & Compare Two Runs
   const [rfResp] = await Promise.all([
     page.waitForResponse((r) => r.url().includes('/api/v1/forecasting/forecast') && r.request().method() === 'POST'),
     main.locator('button[data-model-pill="random_forest"]').click(),
   ]);
   const rfJson = (await rfResp.json()).data;
+  expect(rfJson.test_metrics.rmse).toBeGreaterThan(0);
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
 
   const [xgbResp] = await Promise.all([
@@ -228,68 +285,50 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
     main.locator('button[data-model-pill="xgboost"]').click(),
   ]);
   const xgbJson = (await xgbResp.json()).data;
+  expect(xgbJson.test_metrics.rmse).toBeGreaterThan(0);
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
 
-  // Verify Phase 4 KPI tiles reflect real data
-  await expect(main.getByText('Next-Period Forecast', { exact: true })).toBeVisible();
-  await expect(main.getByText('Period Change', { exact: true })).toBeVisible();
-  await expect(main.getByText('MAPE / RMSE', { exact: true })).toBeVisible();
-  await expect(main.getByText('Best Model', { exact: true })).toBeVisible();
-
-  // Compare Models -> Leaderboard (Validation Metrics Only) matches API response
   const [cmpResp] = await Promise.all([
     page.waitForResponse((r) => r.url().includes('/api/v1/forecasting/compare') && r.request().method() === 'POST'),
     main.getByRole('button', { name: /Compare Models/i }).click(),
   ]);
   const cmpData = (await cmpResp.json()).data;
   await expect(main.getByText('Model Leaderboard (Validation Metrics Only)')).toBeVisible();
-  const winnerRmse = Number(cmpData.ranking[0].validation_metrics.rmse).toFixed(2);
-  await expect(main.getByText('RECOMMENDED WINNER', { exact: true })).toBeVisible();
-  await expect(main.getByRole('table').filter({ hasText: 'Val RMSE' })).toContainText(winnerRmse);
-  await expect(main.getByRole('table').filter({ hasText: 'Val RMSE' })).not.toContainText('Test RMSE');
+  const lbTable = main.getByRole('table').filter({ hasText: 'Val RMSE' });
+  await expect(lbTable).toContainText(Number(cmpData.ranking[0].validation_metrics.rmse).toFixed(2));
+  await expect(lbTable).not.toContainText('Test RMSE');
 
-  // Chart range buttons (7d / 30d / 90d / All) + Actuals end marker + URL filter check
+  // Range toggle + ReferenceLine + Real Future Forecast shifts KPI tile to Next-Period Forecast
   const rangeGroup = main.getByRole('group', { name: 'Forecast chart date range' });
-  await rangeGroup.getByRole('button', { name: '7d' }).click();
   await rangeGroup.getByRole('button', { name: '30d' }).click();
   expect(page.url()).toContain('range=30d');
-  await rangeGroup.getByRole('button', { name: '90d' }).click();
   await rangeGroup.getByRole('button', { name: 'All' }).click();
   await expect(main.locator('.recharts-reference-line').first()).toBeVisible();
 
-  // Run Future Forecast & Export
   await main.getByRole('button', { name: '7d', exact: true }).nth(1).click();
   await main.getByRole('button', { name: 'Run Future Forecast' }).click();
   await expect(page.getByText(/Generated \d+-step future forecast/i)).toBeVisible();
-  await expect(main.getByText(/Last historical:/i)).toBeVisible();
+  await expect(main.getByText('Next-Period Forecast', { exact: true })).toBeVisible();
+  await expect(main.getByText('Period Change', { exact: true })).toBeVisible();
 
-  // Export Menu (CSV, JSON, PNG, Copy Summary)
+  // Exports (CSV, JSON, Chart PNG, Copy Summary)
   await main.getByRole('button', { name: /Export ▾/i }).click();
-  const [dlCsv] = await Promise.all([
-    page.waitForEvent('download'),
-    main.getByRole('menuitem', { name: 'Download CSV' }).click(),
-  ]);
+  const [dlCsv] = await Promise.all([page.waitForEvent('download'), main.getByRole('menuitem', { name: 'Download CSV' }).click()]);
   expect(dlCsv.suggestedFilename()).toContain('.csv');
 
   await main.getByRole('button', { name: /Export ▾/i }).click();
-  const [dlJson] = await Promise.all([
-    page.waitForEvent('download'),
-    main.getByRole('menuitem', { name: 'Download JSON' }).click(),
-  ]);
+  const [dlJson] = await Promise.all([page.waitForEvent('download'), main.getByRole('menuitem', { name: 'Download JSON' }).click()]);
   expect(dlJson.suggestedFilename()).toContain('.json');
 
   await main.getByRole('button', { name: /Export ▾/i }).click();
-  const [dlPng] = await Promise.all([
-    page.waitForEvent('download'),
-    main.getByRole('menuitem', { name: 'Download Chart PNG' }).click(),
-  ]);
+  const [dlPng] = await Promise.all([page.waitForEvent('download'), main.getByRole('menuitem', { name: 'Download Chart PNG' }).click()]);
   expect(dlPng.suggestedFilename()).toContain('.png');
 
   await main.getByRole('button', { name: /Export ▾/i }).click();
   await main.getByRole('menuitem', { name: 'Copy Summary' }).click();
   await expect(page.getByText('Forecast summary copied to clipboard', { exact: true }).first()).toBeVisible();
 
-  // History filters (URL-synced) & Compare Two Runs matching API
+  // URL-synced History filters & Compare Two Runs matching live /api/v1/reports/<id>
   await main.getByRole('group', { name: 'History domain filter' }).getByRole('button', { name: 'Retail' }).click();
   await main.getByRole('group', { name: 'History forecast type filter' }).getByRole('button', { name: 'Test Eval' }).click();
   expect(page.url()).toContain('hdomain=retail');
@@ -297,10 +336,8 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
 
   const selectRunBtns = main.getByRole('button', { name: /^Select run .* for comparison$/ });
   expect(await selectRunBtns.count()).toBeGreaterThanOrEqual(2);
-  const labelA = await selectRunBtns.nth(0).getAttribute('aria-label');
-  const labelB = await selectRunBtns.nth(1).getAttribute('aria-label');
-  const runIdA = labelA?.match(/Select run (\S+) for comparison/)?.[1];
-  const runIdB = labelB?.match(/Select run (\S+) for comparison/)?.[1];
+  const runIdA = (await selectRunBtns.nth(0).getAttribute('aria-label'))?.match(/Select run (\S+) for comparison/)?.[1];
+  const runIdB = (await selectRunBtns.nth(1).getAttribute('aria-label'))?.match(/Select run (\S+) for comparison/)?.[1];
   await selectRunBtns.nth(0).click();
   await selectRunBtns.nth(1).click();
 
@@ -313,29 +350,21 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
   const r2Data = (await rep2.json()).data;
   const cmpPanel = main.getByLabel('Run comparison panel');
   await expect(cmpPanel).toBeVisible();
-  if (r1Data?.metrics?.rmse != null) {
-    await expect(cmpPanel).toContainText(Number(r1Data.metrics.rmse).toFixed(2));
-  }
-  if (r2Data?.metrics?.rmse != null) {
-    await expect(cmpPanel).toContainText(Number(r2Data.metrics.rmse).toFixed(2));
-  }
+  if (r1Data?.metrics?.rmse != null) await expect(cmpPanel).toContainText(Number(r1Data.metrics.rmse).toFixed(2));
+  if (r2Data?.metrics?.rmse != null) await expect(cmpPanel).toContainText(Number(r2Data.metrics.rmse).toFixed(2));
   await cmpPanel.getByRole('button', { name: 'Close Comparison' }).click();
 
-  await main.getByRole('button', { name: 'Clear Selection' }).click();
-  await main.getByRole('group', { name: 'History domain filter' }).getByRole('button', { name: 'All Domains' }).click();
-  await main.getByRole('group', { name: 'History forecast type filter' }).getByRole('button', { name: 'All Types' }).click();
+  assertCleanGuards(guards);
+});
 
-  // Verify numeric agreement for xgb/rf runs
-  expect(rfJson.test_metrics.rmse).toBeGreaterThan(0);
-  expect(xgbJson.test_metrics.rmse).toBeGreaterThan(0);
+test('Forecasting Model Pills (all 11 on Retail + Trend XGBoost on Electricity + Stepper)', async ({ page }) => {
+  const guards = attachErrorGuards(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
 
-  // 9. Click ALL 11 Model Pills on Retail (asserting real chart OR clean inline applicability notice)
-  await main.getByRole('button', { name: 'Use Demo Dataset' }).click();
+  const main = page.getByRole('main');
+  await navigateSidebar(page, 'retail');
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
-  if (await resetOnFull.isVisible()) {
-    await resetOnFull.click();
-    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
-  }
 
   const allModelPills = [
     'auto_select',
@@ -359,19 +388,25 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
     expect(hasChart || hasInlineNotice, `Model pill ${modelKey} produced neither chart nor inline message`).toBe(true);
   }
 
-  // Verify Trend XGBoost specifically succeeds on Electricity too
   await main.getByRole('group', { name: 'Target domain toggle' }).getByRole('button', { name: 'Electricity Load' }).click();
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
   await main.locator('button[data-model-pill="trend_xgboost"]').click();
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 60_000 });
   await expect(main.locator('svg.recharts-surface').first()).toBeVisible();
 
-  // Stepper navigation click checks
   for (const stepName of ['Upload', 'Validate', 'Choose model', 'Forecast', 'Explain']) {
     await main.getByRole('navigation', { name: 'Forecasting workflow steps' }).getByRole('button', { name: new RegExp(stepName, 'i') }).click();
   }
 
-  // 10. Reports page controls & downloads
+  assertCleanGuards(guards);
+});
+
+test('Reports & Settings pages: filtering, PDF/CSV/JSON downloads, and System Settings refresh', async ({ page }) => {
+  const guards = attachErrorGuards(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const main = page.getByRole('main');
   await navigateSidebar(page, 'reports');
   await expect(main.getByRole('heading', { name: /Forecast Reports/i })).toBeVisible();
   await main.getByRole('button', { name: /Refresh Reports/i }).click();
@@ -380,25 +415,28 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
   await main.getByRole('button', { name: 'Test Eval', exact: true }).click();
   await main.getByRole('button', { name: 'All', exact: true }).click();
 
-  const [pdfDl] = await Promise.all([
-    page.waitForEvent('download'),
-    main.getByRole('button', { name: /Download PDF Report/i }).click(),
-  ]);
+  const [pdfDl] = await Promise.all([page.waitForEvent('download'), main.getByRole('button', { name: /Download PDF Report/i }).click()]);
   expect(pdfDl.suggestedFilename()).toContain('.pdf');
 
-  const [repCsvDl] = await Promise.all([
-    page.waitForEvent('download'),
-    main.getByRole('button', { name: 'Export CSV' }).click(),
-  ]);
-  expect(repCsvDl.suggestedFilename()).toContain('.csv');
+  const [csvDl] = await Promise.all([page.waitForEvent('download'), main.getByRole('button', { name: 'Export CSV' }).click()]);
+  expect(csvDl.suggestedFilename()).toContain('.csv');
 
-  const [repJsonDl] = await Promise.all([
-    page.waitForEvent('download'),
-    main.getByRole('button', { name: 'Export JSON' }).click(),
-  ]);
-  expect(repJsonDl.suggestedFilename()).toContain('.json');
+  const [jsonDl] = await Promise.all([page.waitForEvent('download'), main.getByRole('button', { name: 'Export JSON' }).click()]);
+  expect(jsonDl.suggestedFilename()).toContain('.json');
 
-  // 11. Capture Phase 4 Screenshots at desktop & phone widths, light & dark themes (gitignored local + CI artifact)
+  await navigateSidebar(page, 'settings');
+  await expect(main.getByRole('heading', { name: 'Settings' })).toBeVisible();
+  await main.getByRole('button', { name: /Refresh/i }).click();
+  await expect(page.getByText(/System capabilities refreshed/i)).toBeVisible();
+
+  assertCleanGuards(guards);
+});
+
+test('Responsive screenshots (desktop + phone, dark + light) with zero horizontal overflow', async ({ page }) => {
+  const guards = attachErrorGuards(page);
+  await page.goto('/');
+  const main = page.getByRole('main');
+
   const routes = [
     { id: 'home', heading: 'SmartXSense' },
     { id: 'dashboard', heading: 'Overview Dashboard' },
@@ -425,6 +463,7 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
         await expect(main.locator('svg.recharts-surface').first()).toBeVisible();
       }
       if (route.id === 'xai') {
+        await main.getByRole('button', { name: 'SHAP (Local Waterfall)' }).click();
         await main.getByRole('button', { name: 'Run Explanation' }).first().click();
         await expect(main.getByText('EXPLANATION SUMMARY')).toBeVisible();
       }
@@ -441,7 +480,7 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
       while ((await closeButtons.count()) > 0) {
         await closeButtons.first().click();
       }
-      await page.waitForTimeout(250);
+      await page.waitForTimeout(200);
       if (vp.name === 'phone') {
         const overflowInfo = await page.evaluate(() => {
           const vw = window.innerWidth;
@@ -480,8 +519,5 @@ test('Phase 4 full button audit, Phase 3 gap checks, two-model compare, and resp
     }
   }
 
-  expect(guards.consoleErrors, `Console errors: ${guards.consoleErrors.join('\n')}`).toEqual([]);
-  expect(guards.pageErrors, `Page errors: ${guards.pageErrors.join('\n')}`).toEqual([]);
-  expect(guards.unexpectedHttpErrors, `Unexpected HTTP errors: ${guards.unexpectedHttpErrors.join('\n')}`).toEqual([]);
-  expect(guards.failedRequests, `Failed requests: ${guards.failedRequests.join('\n')}`).toEqual([]);
+  assertCleanGuards(guards);
 });

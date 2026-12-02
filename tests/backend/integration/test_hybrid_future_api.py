@@ -18,6 +18,11 @@ from app.extensions import db
 from ml_engine.features.artifacts import materialize_forecasting_features
 
 
+@pytest.fixture(autouse=True)
+def _deterministic_rng():
+    np.random.seed(42)
+
+
 class TestConfig:
     TESTING = True
     SECRET_KEY = "test-secret"

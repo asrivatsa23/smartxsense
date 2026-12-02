@@ -1,0 +1,247 @@
+import React from 'react';
+import { COLORS, alpha } from '../../styles/theme';
+import { RunningLabel } from '../common/Spinner';
+import { formatNumber } from './forecastFormatters';
+
+/**
+ * Dataset upload, schema validation, preprocessing preparation, and
+ * transparent "What Preprocessing Did" summary card.
+ */
+export default function DatasetUploadPanel({
+  sectionUploadRef,
+  uploadFile,
+  setUploadFile,
+  uploadDomain,
+  setUploadDomain,
+  uploadLoading,
+  uploadStepBusy,
+  uploadInfo,
+  uploadValidation,
+  uploadProcess,
+  uploadedDatasetId,
+  selectedDatasetId,
+  customFeaturesDir,
+  setUploadedDatasetId,
+  setUploadInfo,
+  setUploadValidation,
+  setUploadProcess,
+  setUploadError,
+  handleUseDemoDataset,
+  handleUploadStep,
+  handleValidateStep,
+  handlePreprocessStep,
+  handleUploadAndPrepare,
+}) {
+  return (
+    <div
+      ref={sectionUploadRef}
+      style={{ marginTop: 4, background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 12, padding: 16 }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+        <div>
+          <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.text.primary }}>Dataset Upload &amp; Preparation</div>
+          <div style={{ fontSize: 12, color: COLORS.text.secondary, marginTop: 2 }}>
+            Upload a CSV/Excel file, validate schema, preprocess feature splits, or reset to built-in demo datasets.
+          </div>
+        </div>
+        <button
+          type="button"
+          className="sx-btn sx-btn-sm"
+          onClick={handleUseDemoDataset}
+          disabled={uploadLoading}
+        >
+          Use Demo Dataset
+        </button>
+      </div>
+
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, alignItems: 'end' }}>
+        <div>
+          <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 6 }}>FILE</label>
+          <input
+            type="file"
+            aria-label="Upload dataset file"
+            accept=".csv,.xlsx"
+            onChange={(e) => {
+              setUploadFile(e.target.files?.[0] || null);
+              setUploadedDatasetId(null);
+              setUploadInfo(null);
+              setUploadValidation(null);
+              setUploadProcess(null);
+              setUploadError(null);
+            }}
+            style={{ width: '100%', color: COLORS.text.secondary, fontSize: 12 }}
+          />
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 6 }}>DOMAIN</label>
+          <select
+            aria-label="Upload domain"
+            value={uploadDomain}
+            onChange={(e) => setUploadDomain(e.target.value)}
+            style={{
+              width: '100%',
+              background: COLORS.bg.card,
+              border: `1px solid ${COLORS.bg.border}`,
+              borderRadius: 8,
+              padding: '8px 10px',
+              color: COLORS.text.primary,
+              fontSize: 13,
+            }}
+          >
+            <option value="retail">Retail</option>
+            <option value="electricity">Electricity</option>
+          </select>
+        </div>
+
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="sx-btn sx-btn-sm"
+            onClick={() => handleUploadStep()}
+            disabled={uploadLoading || !uploadFile}
+          >
+            {uploadStepBusy === 'upload' ? <RunningLabel label="Running..." /> : '1. Upload'}
+          </button>
+          <button
+            type="button"
+            className="sx-btn sx-btn-sm"
+            onClick={() => handleValidateStep()}
+            disabled={uploadLoading || (!uploadedDatasetId && !selectedDatasetId)}
+          >
+            {uploadStepBusy === 'validate' ? <RunningLabel label="Running..." /> : '2. Validate'}
+          </button>
+          <button
+            type="button"
+            className="sx-btn sx-btn-sm"
+            onClick={() => handlePreprocessStep()}
+            disabled={uploadLoading || (!uploadedDatasetId && !selectedDatasetId)}
+          >
+            {uploadStepBusy === 'preprocess' ? <RunningLabel label="Running..." /> : '3. Preprocess'}
+          </button>
+          <button
+            type="button"
+            className="sx-btn sx-btn-primary sx-btn-sm"
+            onClick={handleUploadAndPrepare}
+            disabled={uploadLoading || !uploadFile}
+          >
+            {uploadLoading && !uploadStepBusy ? <RunningLabel label="Running..." /> : 'Upload → Validate → Prepare'}
+          </button>
+        </div>
+      </div>
+
+      {uploadFile && (
+        <div style={{ marginTop: 10, fontSize: 12, color: COLORS.text.secondary }}>
+          Selected: <strong style={{ color: COLORS.text.primary }}>{uploadFile.name}</strong>
+          {' · '}{(uploadFile.size / 1024).toFixed(1)} KB
+        </div>
+      )}
+
+      {uploadInfo && (
+        <div style={{ marginTop: 10, fontSize: 12, color: COLORS.text.secondary, lineHeight: 1.6 }}>
+          Uploaded <strong style={{ color: COLORS.text.primary }}>{uploadInfo.filename}</strong>
+          {' · '}rows {uploadInfo.row_count}
+          {' · '}cols {uploadInfo.column_count}
+          {uploadInfo.columns?.length ? ` · columns: ${uploadInfo.columns.slice(0, 8).join(', ')}${uploadInfo.columns.length > 8 ? '…' : ''}` : ''}
+          {uploadValidation ? ` · validation: ${uploadValidation.is_valid ? 'passed' : 'failed'}` : ''}
+          {uploadProcess ? ` · features_ready: ${uploadProcess.features_ready ? 'yes' : 'no'}` : ''}
+          {customFeaturesDir ? ' · active features_dir set' : ''}
+        </div>
+      )}
+
+      {uploadProcess && (
+        <div
+          aria-label="What preprocessing did"
+          style={{
+            marginTop: 14,
+            padding: 14,
+            borderRadius: 10,
+            background: COLORS.bg.card,
+            border: `1px solid ${alpha(COLORS.success, '44')}`,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <span style={{ fontSize: 13, fontWeight: 800, color: COLORS.text.primary }}>
+              What Preprocessing Did
+            </span>
+            <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: uploadProcess.features_ready ? COLORS.success : COLORS.warning, fontWeight: 700 }}>
+              {uploadProcess.features_ready ? 'Splits Ready' : 'Cleaning Complete'}
+            </span>
+          </div>
+
+          <div className="sx-kpi-grid">
+            {[
+              {
+                label: 'Processed Rows',
+                value: uploadInfo?.row_count != null
+                  ? `${formatNumber(uploadProcess.processed_rows, 0)} (from ${formatNumber(uploadInfo.row_count, 0)} raw)`
+                  : formatNumber(uploadProcess.processed_rows, 0),
+              },
+              {
+                label: 'Train / Val / Test',
+                value: `${formatNumber(uploadProcess.train_rows, 0)} / ${formatNumber(uploadProcess.validation_rows, 0)} / ${formatNumber(uploadProcess.test_rows, 0)}`,
+              },
+              {
+                label: 'Target & Time',
+                value: `${uploadProcess.target || '—'} · ${uploadProcess.time_column || '—'}`,
+              },
+              {
+                label: 'Engineered Features',
+                value: `${(uploadProcess.feature_names || []).length} features`,
+              },
+            ].map((stat) => (
+              <div key={stat.label} style={{ background: COLORS.bg.dark, padding: '8px 10px', borderRadius: 8, border: `1px solid ${COLORS.bg.border}` }}>
+                <div style={{ fontSize: 10, color: COLORS.text.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{stat.label}</div>
+                <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.text.primary, marginTop: 3 }}>{stat.value}</div>
+              </div>
+            ))}
+          </div>
+
+          {uploadProcess.feature_report && (
+            <div style={{ fontSize: 12, color: COLORS.text.secondary, lineHeight: 1.55, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+              {Array.isArray(uploadProcess.feature_report.series_columns) && uploadProcess.feature_report.series_columns.length > 0 && (
+                <span>Series grouping: <strong style={{ color: COLORS.text.primary }}>{uploadProcess.feature_report.series_columns.join(', ')}</strong></span>
+              )}
+              {Array.isArray(uploadProcess.feature_report.excluded_columns) && uploadProcess.feature_report.excluded_columns.length > 0 && (
+                <span>Excluded leakage cols: <strong style={{ color: COLORS.warning }}>{uploadProcess.feature_report.excluded_columns.join(', ')}</strong></span>
+              )}
+              {uploadProcess.feature_report.duplicate_timestamps_removed != null && (
+                <span>Duplicates removed: <strong style={{ color: COLORS.text.primary }}>{uploadProcess.feature_report.duplicate_timestamps_removed}</strong></span>
+              )}
+              {uploadProcess.feature_report.rows_missing_history != null && (
+                <span>Warm-up lag rows: <strong style={{ color: COLORS.text.primary }}>{uploadProcess.feature_report.rows_missing_history}</strong></span>
+              )}
+            </div>
+          )}
+
+          {Array.isArray(uploadProcess.feature_names) && uploadProcess.feature_names.length > 0 && (
+            <div className="sx-pill-group">
+              {uploadProcess.feature_names.slice(0, 14).map((fname) => (
+                <span
+                  key={fname}
+                  style={{
+                    fontSize: 11,
+                    fontFamily: 'var(--font-mono)',
+                    padding: '2px 8px',
+                    borderRadius: 6,
+                    background: COLORS.bg.dark,
+                    border: `1px solid ${COLORS.bg.border}`,
+                    color: COLORS.text.secondary,
+                  }}
+                >
+                  {fname}
+                </span>
+              ))}
+              {uploadProcess.feature_names.length > 14 && (
+                <span style={{ fontSize: 11, color: COLORS.text.muted }}>+{uploadProcess.feature_names.length - 14} more</span>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

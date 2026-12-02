@@ -33,6 +33,7 @@ storage/uploads/
 # Generated Reports
 reports/generated_pdf/
 reports/generated_csv/
+result/
 
 # ML Artifacts (generated model binaries stay local; directory structure retained on disk)
 ml_engine/artifacts/

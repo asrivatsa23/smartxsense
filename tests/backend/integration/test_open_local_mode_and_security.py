@@ -157,18 +157,18 @@ def test_rate_limiting_ml_and_llm_endpoints(tmp_path):
     with app.app_context():
         client = app.test_client()
 
-        # First 2 ML calls reach validation/service (400 due to missing features_dir); 3rd is rate-limited (429).
+        # First 2 ML calls reach validation (400); 3rd is rate-limited (429).
         for _ in range(2):
-            res = client.post("/api/v1/forecasting/forecast", json={"domain": "retail", "model": "random_forest"})
+            res = client.post("/api/v1/forecasting/forecast", json={"domain": "retail", "model": "unknown_rate_limit_model"})
             assert res.status_code == 400
-        limited_ml = client.post("/api/v1/forecasting/forecast", json={"domain": "retail", "model": "random_forest"})
+        limited_ml = client.post("/api/v1/forecasting/forecast", json={"domain": "retail", "model": "unknown_rate_limit_model"})
         assert limited_ml.status_code == 429
         assert "Retry-After" in limited_ml.headers
 
         # 1st LLM call hits service; 2nd is rate-limited (429).
-        first_llm = client.post("/api/v1/explainability/llm-explanation", json={"domain": "retail", "model": "random_forest"})
+        first_llm = client.post("/api/v1/explainability/llm-explanation", json={"domain": "retail", "model": "unknown_rate_limit_model"})
         assert first_llm.status_code == 400
-        limited_llm = client.post("/api/v1/explainability/llm-explanation", json={"domain": "retail", "model": "random_forest"})
+        limited_llm = client.post("/api/v1/explainability/llm-explanation", json={"domain": "retail", "model": "unknown_rate_limit_model"})
         assert limited_llm.status_code == 429
 
         db.session.remove()
@@ -192,6 +192,72 @@ def test_json_payload_validation_rejects_non_object_bodies(tmp_path):
 
             res_bad_field = client.post(endpoint, json={"domain": 123})
             assert res_bad_field.status_code == 400
+
+        db.session.remove()
+        db.drop_all()
+
+
+def test_cors_restricted_to_frontend_origins(tmp_path):
+    assert Config.CORS_ORIGINS == ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+    class CorsTestConfig:
+        TESTING = True
+        AUTH_REQUIRED = False
+        SECRET_KEY = "cors-test-secret"
+        JWT_SECRET_KEY = "cors-test-jwt-secret-at-least-32-bytes"
+        SQLALCHEMY_DATABASE_URI = "sqlite://"
+        SQLALCHEMY_TRACK_MODIFICATIONS = False
+        CORS_ORIGINS = Config.CORS_ORIGINS
+        UPLOAD_FOLDER = str(tmp_path / "uploads")
+        PROCESSED_DATA_FOLDER = str(tmp_path / "processed")
+        FEATURES_DATA_FOLDER = str(tmp_path / "features")
+
+    app = create_app(CorsTestConfig)
+    with app.app_context():
+        db.create_all()
+        client = app.test_client()
+
+        allowed_local = client.get("/api/v1/health", headers={"Origin": "http://localhost:5173"})
+        assert allowed_local.headers.get("Access-Control-Allow-Origin") == "http://localhost:5173"
+
+        allowed_ip = client.get("/api/v1/health", headers={"Origin": "http://127.0.0.1:5173"})
+        assert allowed_ip.headers.get("Access-Control-Allow-Origin") == "http://127.0.0.1:5173"
+
+        disallowed_port = client.get("/api/v1/health", headers={"Origin": "http://localhost:5174"})
+        assert "Access-Control-Allow-Origin" not in disallowed_port.headers
+
+        disallowed_evil = client.get("/api/v1/health", headers={"Origin": "https://evil.example.com"})
+        assert "Access-Control-Allow-Origin" not in disallowed_evil.headers
+
+        db.session.remove()
+        db.drop_all()
+
+
+def test_non_json_post_bodies_rejected(tmp_path):
+    app = _make_app(tmp_path, auth_required=False)
+    with app.app_context():
+        client = app.test_client()
+
+        res_text = client.post(
+            "/api/v1/forecasting/forecast",
+            data="domain=retail&model=random_forest",
+            content_type="text/plain",
+        )
+        assert res_text.status_code == 400
+        assert res_text.get_json()["status"] == "error"
+
+        res_form = client.post(
+            "/api/v1/datasets/demo_retail/validate",
+            data={"schema_type": "retail_v1"},
+            content_type="application/x-www-form-urlencoded",
+        )
+        assert res_form.status_code == 400
+
+        res_raw = client.post(
+            "/api/v1/explainability/explain",
+            data="not json at all",
+        )
+        assert res_raw.status_code == 400
 
         db.session.remove()
         db.drop_all()

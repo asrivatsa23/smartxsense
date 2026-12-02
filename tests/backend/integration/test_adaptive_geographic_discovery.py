@@ -80,7 +80,7 @@ def test_client(tmp_path):
 
 def test_retail_geographic_behavior_preserved():
     """Ensure existing Retail row-based location discovery and filtering remain unchanged."""
-    demo_retail_dir = ROOT / "ml_engine" / "data" / "features" / "retail" / "features_1c0c92ff-264e-4398-b83c-e0e082b956b4"
+    demo_retail_dir = ROOT / "ml_engine" / "data" / "features" / "retail" / "demo_retail"
     train_df = pd.read_parquet(demo_retail_dir / "train.parquet")
     geo = get_geographic_hierarchy(train_df)
 
@@ -468,15 +468,13 @@ def test_pdf_report_preserves_unspecified_unit_and_target_name():
 # 12. Real Pipeline Simulation with India Power Raw (if available)
 # ===========================================================================
 
+@pytest.mark.skipif(
+    not (ROOT / "tests" / "fixtures" / "india_power_raw (1).csv").exists(),
+    reason="External local CSV file india_power_raw (1).csv is outside the repository",
+)
 def test_india_power_raw_pipeline_simulation():
-    """If india_power_raw (1).csv exists on the system, run full pipeline simulation."""
-    candidate_paths = [
-        Path(os.path.expanduser("~")) / "Downloads" / "india_power_raw (1).csv",
-        ROOT / "tests" / "fixtures" / "india_power_raw (1).csv",
-    ]
-    raw_path = next((p for p in candidate_paths if p.exists()), None)
-    if not raw_path:
-        pytest.skip("india_power_raw (1).csv not found in Downloads or fixtures; skipping live file test.")
+    """If india_power_raw (1).csv fixture exists in tests/fixtures/, run full pipeline simulation."""
+    raw_path = ROOT / "tests" / "fixtures" / "india_power_raw (1).csv"
 
     df = pd.read_csv(raw_path)
     assert len(df) == 503

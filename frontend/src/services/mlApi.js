@@ -5,8 +5,8 @@
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
 export const DOMAIN_FEATURE_ARTIFACTS = {
-  retail: 'ml_engine/data/features/retail/features_1c0c92ff-264e-4398-b83c-e0e082b956b4',
-  electricity: 'ml_engine/data/features/electricity/features_23889e57-aa6d-4a50-930c-874f6a963a25',
+  retail: 'demo_retail',
+  electricity: 'demo_electricity',
 };
 
 export const FUTURE_HORIZON_PRESETS = {

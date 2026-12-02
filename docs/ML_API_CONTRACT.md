@@ -26,7 +26,7 @@ Train/predict with a single model or hybrid ensemble and receive evaluation metr
 ```json
 {
   "domain": "retail",
-  "features_dir": "ml_engine/data/features/retail/features_1c0c92ff-264e-4398-b83c-e0e082b956b4",
+  "features_dir": "demo_retail",
   "model": "random_forest",
   "n_estimators": 200,
   "prediction_limit": 100
@@ -114,7 +114,7 @@ Compare candidate forecasting models based strictly on **validation metrics** an
 ```json
 {
   "domain": "electricity",
-  "features_dir": "ml_engine/data/features/electricity/features_23889e57-aa6d-4a50-930c-874f6a963a25",
+  "features_dir": "demo_electricity",
   "selection_metric": "rmse",
   "models": ["arima", "random_forest", "xgboost", "hybrid"]
 }
@@ -173,7 +173,7 @@ Generate SHAP feature importances or LIME local feature attributions for tree-ba
 ```json
 {
   "domain": "retail",
-  "features_dir": "ml_engine/data/features/retail/features_1c0c92ff-264e-4398-b83c-e0e082b956b4",
+  "features_dir": "demo_retail",
   "model": "random_forest",
   "explanation_type": "global",
   "method": "shap"
@@ -226,7 +226,7 @@ Out-of-sample horizon forecasts. Responses never include future actuals.
 ```json
 {
   "domain": "retail",
-  "features_dir": "ml_engine/data/features/retail/features_1c0c92ff-264e-4398-b83c-e0e082b956b4",
+  "features_dir": "demo_retail",
   "model": "random_forest",
   "horizon": 7
 }

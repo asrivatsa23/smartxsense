@@ -71,7 +71,7 @@ def test_models_catalog_exposes_all_10_models(client):
 
 def test_electricity_portfolio_applicability_and_execution(client):
     """Verify that all 10 models are eligible on electricity and execute successfully."""
-    elec_dir = Path("ml_engine/data/features/electricity/features_23889e57-aa6d-4a50-930c-874f6a963a25")
+    elec_dir = Path("ml_engine/data/features/electricity/demo_electricity")
     app_report = assess_model_applicability(elec_dir / "train.parquet", target_column="demand_mw", domain="electricity")
     models_app = app_report["models"]
 
@@ -108,7 +108,7 @@ def test_electricity_portfolio_applicability_and_execution(client):
 
 def test_retail_portfolio_applicability_and_data_driven_rejection(client):
     """Verify that retail evaluates all 10 models and provides data-driven explanations."""
-    retail_dir = Path("ml_engine/data/features/retail/features_1c0c92ff-264e-4398-b83c-e0e082b956b4")
+    retail_dir = Path("ml_engine/data/features/retail/demo_retail")
     app_report = assess_model_applicability(retail_dir / "train.parquet", target_column="sales", domain="retail")
     models_app = app_report["models"]
 

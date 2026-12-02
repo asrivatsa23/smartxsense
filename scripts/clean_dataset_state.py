@@ -2,7 +2,7 @@ import shutil
 import sqlite3
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parent.parent
 
 def clean_database():
     print("=== Cleaning Database Tables ===")
@@ -29,8 +29,8 @@ def clean_database():
 def clean_feature_dirs():
     print("=== Cleaning Stale Feature Directories ===")
     demo_dirs = {
-        "features_1c0c92ff-264e-4398-b83c-e0e082b956b4",
-        "features_23889e57-aa6d-4a50-930c-874f6a963a25",
+        "demo_retail",
+        "demo_electricity",
     }
     
     for domain in ["retail", "electricity"]:

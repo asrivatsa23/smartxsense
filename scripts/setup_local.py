@@ -8,6 +8,7 @@ It prepares a fresh clone for open local mode (no login required):
   1. creates backend/.env with random development secrets (only if missing)
   2. creates the database tables (flask db upgrade)
   3. initializes the built-in local user record in SQLite
+  4. builds demo feature datasets (demo_retail and demo_electricity) if missing
 
 Safe to run more than once. By default, SmartXSense runs in open local mode
 (AUTH_REQUIRED=false) bound strictly to 127.0.0.1.
@@ -71,15 +72,29 @@ def init_local_user() -> None:
     app = create_app()
     with app.app_context():
         user = ensure_local_user()
-        print(f"[3/3] local workspace user ready ({user.email}, role={user.role})")
+        print(f"[3/4] local workspace user ready ({user.email}, role={user.role})")
+
+
+def ensure_demo_features() -> None:
+    retail_train = ROOT / "ml_engine" / "data" / "features" / "retail" / "demo_retail" / "train.parquet"
+    elec_train = ROOT / "ml_engine" / "data" / "features" / "electricity" / "demo_electricity" / "train.parquet"
+    if retail_train.exists() and elec_train.exists():
+        print("[4/4] demo feature artifacts already present - keeping them")
+        return
+    sys.path.insert(0, str(ROOT))
+    from scripts.build_demo_features import build_all
+
+    paths = build_all()
+    print(f"[4/4] built demo feature artifacts: {', '.join(paths.keys())}")
 
 
 def main() -> None:
     ensure_env_file()
     run_migrations()
     init_local_user()
-    print("\nDone. Start the backend:  cd backend && python run.py")
-    print("Then the frontend:        cd frontend && npm install && npm run dev")
+    ensure_demo_features()
+    print("\nDone. Start both servers with start.bat (Windows) or ./scripts/start_demo.sh (macOS/Linux),")
+    print("or manually:  cd backend && python run.py   and   cd frontend && npm run dev")
     print("Open http://localhost:5173 (no sign-in required).")
 
 

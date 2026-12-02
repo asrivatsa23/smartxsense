@@ -2,7 +2,7 @@
 
 import logging
 
-from flask import Flask
+from flask import Flask, jsonify, request
 
 from .config import (
     Config,
@@ -29,6 +29,7 @@ def create_app(config_class=Config):
     app.config.setdefault("GROQ_MODEL", DEFAULT_GROQ_MODEL)
     app.config.setdefault("OLLAMA_BASE_URL", "http://localhost:11434")
     app.config.setdefault("OLLAMA_MODEL", "qwen3:8b")
+    app.config.setdefault("CORS_ORIGINS", ["http://localhost:5173", "http://127.0.0.1:5173"])
     app.config.setdefault("RATE_LIMIT_ENABLED", not bool(app.config.get("TESTING", False)))
     app.config.setdefault("RATE_LIMIT_WINDOW_SECONDS", 60)
     app.config.setdefault("RATE_LIMIT_ML_MAX", 30)
@@ -45,6 +46,32 @@ def create_app(config_class=Config):
     migrate.init_app(app, db)
     jwt.init_app(app)
     cors.init_app(app, resources={r"/api/*": {"origins": app.config["CORS_ORIGINS"]}})
+
+    @app.before_request
+    def _reject_non_json_post_bodies():
+        """Reject non-JSON POST payloads on JSON API endpoints (except multipart upload)."""
+        if request.method != "POST" or not request.path.startswith("/api/"):
+            return None
+        if request.path == "/api/v1/datasets/upload":
+            return None
+
+        raw_body = request.get_data(cache=True)
+        has_body = bool(raw_body and raw_body.strip())
+        content_type = (request.mimetype or "").strip().lower()
+
+        if has_body and not request.is_json:
+            return jsonify({
+                "status": "error",
+                "code": 400,
+                "message": "Invalid or missing JSON payload: POST requests to this endpoint must send JSON (Content-Type: application/json).",
+            }), 400
+        if content_type and content_type != "application/json" and not content_type.endswith("+json"):
+            return jsonify({
+                "status": "error",
+                "code": 400,
+                "message": "Invalid Content-Type: expected application/json.",
+            }), 400
+        return None
 
     from .api.auth import auth_bp
     from .api.dashboard import dashboard_bp

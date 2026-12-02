@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
-from ml_engine.history.forecast_history import list_forecast_history, resolve_history_root
+from sqlalchemy.exc import SQLAlchemyError
+
+from ml_engine.history.forecast_history import ForecastHistoryError, list_forecast_history, resolve_history_root
 from ml_engine.models.trainer import DOMAIN_TARGET_MAP
+
+logger = logging.getLogger(__name__)
 
 
 def _check_database() -> str:
@@ -21,29 +26,24 @@ def _check_database() -> str:
 
         db.session.execute(text("SELECT 1"))
         return "available"
-    except Exception:
+    except (SQLAlchemyError, RuntimeError) as exc:
+        logger.warning("Database health check failed: %s", exc)
         return "unavailable"
 
 
 def get_health_status() -> dict[str, Any]:
     """Return subsystem availability without expensive ML work."""
     backend = "ok"
-    ml_engine = "unavailable"
+    ml_engine = "available" if DOMAIN_TARGET_MAP else "unavailable"
     history_store = "unavailable"
-    database = "unavailable"
-
-    try:
-        if DOMAIN_TARGET_MAP:
-            ml_engine = "available"
-    except Exception:
-        ml_engine = "unavailable"
 
     try:
         root = resolve_history_root()
         root.mkdir(parents=True, exist_ok=True)
         list_forecast_history(limit=1, history_root=root)
         history_store = "available"
-    except Exception:
+    except (ForecastHistoryError, OSError, ValueError) as exc:
+        logger.warning("History store health check degraded: %s", exc)
         history_store = "degraded"
 
     database = _check_database()

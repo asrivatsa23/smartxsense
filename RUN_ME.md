@@ -1,6 +1,6 @@
 # How to run SmartXSense locally
 
-You need **Python 3.10+** (tested with 3.13) and **Node.js 18+** (tested with 22).
+You need **Python 3.10+** (tested with 3.11) and **Node.js 18+** (tested with 24).
 Open **two terminals**, both starting in this project folder.
 
 ## Terminal 1 - backend (Flask API)
@@ -30,9 +30,11 @@ python run.py
 ```
 
 Notes
-- `pip install` downloads PyTorch, which is large (several GB with the default Linux build). The first install can take a while.
-- `scripts/setup_local.py` runs once: it creates `backend/.env`, creates the database tables and creates a demo login. It is safe to run again.
-- The backend runs at http://127.0.0.1:5000. Check it: http://127.0.0.1:5000/api/v1/health
+- `pip install` downloads PyTorch, which can take a while on the first run.
+- `scripts/setup_local.py` runs once: it creates `backend/.env` (from the configuration template in `.env.example`), creates the database tables, and initializes the local workspace user. It is safe to run again.
+- By default SmartXSense runs in **open local mode** (`AUTH_REQUIRED=false`) bound to `http://127.0.0.1:5000` — no login or token is required.
+- If you bind to a non-local address (`HOST=0.0.0.0`), the server refuses to start in open mode unless you either enable authentication (`AUTH_REQUIRED=true`) or explicitly set `ALLOW_PUBLIC_OPEN_MODE=true`.
+- Check backend health: http://127.0.0.1:5000/api/v1/health
 
 ## Terminal 2 - frontend (React)
 
@@ -42,13 +44,7 @@ npm install
 npm run dev
 ```
 
-Open **http://localhost:5173** and sign in with:
-
-| Email | Password |
-| --- | --- |
-| `demo@smartxsense.local` | `Demo@12345` |
-
-(Local development only. Change or delete this account before sharing the app.)
+Open **http://localhost:5173** — the app opens straight to the dashboard with no sign-in required.
 
 ## Try it
 
@@ -66,6 +62,6 @@ python -m pytest tests/backend -q -p no:cacheprovider
 
 ## Troubleshooting
 
-- **Login shows an error / 500:** run `python scripts/setup_local.py` (database tables are missing).
+- **Missing secret error on startup:** run `python scripts/setup_local.py` or copy `.env.example` to `.env` and set `SECRET_KEY`.
 - **"ModuleNotFoundError: torch":** `pip install -r requirements.txt` did not finish; run it again inside `backend` with the venv active.
 - **Browser cannot reach the API:** make sure the backend is on port 5000, or set `VITE_API_BASE_URL` for the frontend.

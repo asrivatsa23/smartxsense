@@ -1,18 +1,18 @@
 """JWT authentication endpoints."""
 
 from flask import jsonify, request
-from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from ...extensions import jwt
 from ...services.auth_service import (
     AuthError,
     access_expiry_seconds,
     api_timestamp,
-    current_user,
+    auth_required,
     error_payload,
     login_user,
     refresh_access_token,
     register_user,
+    resolve_request_user,
     serialize_user,
 )
 from . import auth_bp
@@ -83,10 +83,11 @@ def refresh():
 
 
 @auth_bp.get("/me")
-@jwt_required()
+@auth_required()
 def me():
     try:
-        return jsonify({"status": "success", "code": 200, "data": serialize_user(current_user(get_jwt_identity()), include_preferences=True)})
+        user = resolve_request_user()
+        return jsonify({"status": "success", "code": 200, "data": serialize_user(user, include_preferences=True)})
     except AuthError as error:
         return _error_response(error)
 

@@ -6,6 +6,7 @@ Does not invent metrics or expose arbitrary filesystem paths.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from ml_engine.history.forecast_history import (
@@ -21,6 +22,8 @@ from ml_engine.models.capability_matrix import (
 from ml_engine.models.trainer import DOMAIN_TARGET_MAP
 from .forecast_summary_service import build_forecast_summary
 
+logger = logging.getLogger(__name__)
+
 
 class AppSummaryError(ValueError):
     def __init__(self, message: str, code: int = 400) -> None:
@@ -32,9 +35,8 @@ class AppSummaryError(ValueError):
 def _safe_history_runs(limit: int = 100) -> list[dict[str, Any]]:
     try:
         return list_forecast_history(limit=limit)
-    except ForecastHistoryError:
-        return []
-    except Exception:
+    except (ForecastHistoryError, OSError, ValueError) as err:
+        logger.warning("Failed to list forecast history for summary: %s", err)
         return []
 
 
@@ -117,7 +119,8 @@ def list_reports(*, domain: str | None = None, limit: int = 20) -> dict[str, Any
         runs = list_forecast_history(domain=domain_clean, limit=limit)
     except ForecastHistoryError as err:
         raise AppSummaryError(err.message, code=err.code) from err
-    except Exception:
+    except (OSError, ValueError) as err:
+        logger.warning("Unable to read forecast history while listing reports: %s", err)
         runs = []
 
     reports = []
@@ -146,7 +149,8 @@ def get_report(run_id: str) -> dict[str, Any]:
         record = get_forecast_run(run_id)
     except ForecastHistoryError as err:
         raise AppSummaryError(err.message, code=err.code) from err
-    except Exception as err:
+    except (OSError, ValueError, KeyError) as err:
+        logger.warning("Report %s lookup failed: %s", run_id, err)
         raise AppSummaryError("Report not found", code=404) from err
 
     clean = {key: value for key, value in record.items() if key != "predictions"}

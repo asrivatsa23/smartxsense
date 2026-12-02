@@ -10,9 +10,14 @@ from __future__ import annotations
 
 import html
 import io
+import logging
 import re
 from pathlib import Path
 from typing import Any
+
+from ml_engine.history.forecast_history import ForecastHistoryError
+
+logger = logging.getLogger(__name__)
 
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import letter
@@ -1527,9 +1532,12 @@ def build_pdf_document(report: dict[str, Any]) -> io.BytesIO:
 
 def generate_pdf_for_run_id(run_id: str, *, history_root: Path | str | None = None) -> io.BytesIO:
     """Load report record by run_id and return a compiled PDF BytesIO stream."""
+    from .app_summary_service import AppSummaryError
+
     try:
         report = get_report(run_id)
-    except Exception as err:
+    except (AppSummaryError, ForecastHistoryError, OSError, ValueError) as err:
+        logger.warning("Report '%s' lookup failed during PDF generation: %s", run_id, err)
         raise ForecastHistoryError(f"Report '{run_id}' not found for PDF generation: {err}", code=404) from err
 
     return build_pdf_document(report)

@@ -8,7 +8,6 @@ import ExplainabilityPage from "./components/xai/ExplainabilityPage";
 import ModelsCatalogPage from "./components/models/ModelsCatalogPage";
 import ReportsPage from "./components/reports/ReportsPage";
 import SystemSettingsPage from "./components/settings/SystemSettingsPage";
-import { fetchAuthenticatedUser, login, refreshAccessToken } from "./services/mlApi";
 import { COLORS, SHADOW, alpha } from "./styles/theme";
 import useTheme from "./hooks/useTheme";
 
@@ -81,7 +80,7 @@ const Sidebar = ({ active, setActive, collapsed, setCollapsed }) => (
 );
 
 // ─── Top Bar ──────────────────────────────────────────────────────────────────
-const TopBar = ({ page, showNotifs, setShowNotifs, user, theme, onToggleTheme }) => {
+const TopBar = ({ page, showNotifs, setShowNotifs, theme, onToggleTheme }) => {
   const [search, setSearch] = useState("");
   return (
     <div style={{
@@ -97,8 +96,7 @@ const TopBar = ({ page, showNotifs, setShowNotifs, user, theme, onToggleTheme })
             outline: "none",
           }} />
       </div>
-      <GlowBadge color={COLORS.success}>Local</GlowBadge>
-      <GlowBadge color={COLORS.primary}>{user?.role || "analyst"}</GlowBadge>
+      <GlowBadge color={COLORS.success}>Open Local</GlowBadge>
       <div style={{ fontSize: 12, color: COLORS.text.muted, fontFamily: "var(--font-mono)" }}>
         {new Date().toLocaleString()}
       </div>
@@ -126,60 +124,8 @@ const TopBar = ({ page, showNotifs, setShowNotifs, user, theme, onToggleTheme })
           background: COLORS.accent,
         }} />
       </button>
-      <div style={{
-        width: 36, height: 36, borderRadius: "50%",
-        background: `linear-gradient(135deg, ${COLORS.primary}, ${COLORS.secondary})`,
-        display: "flex", alignItems: "center", justifyContent: "center", fontSize: 14, fontWeight: 700,
-        color: "#fff", cursor: "pointer",
-      }}>A</div>
-      <button
-        onClick={() => {
-          window.localStorage.removeItem('smartxsense_access_token');
-          window.localStorage.removeItem('smartxsense_refresh_token');
-          window.dispatchEvent(new CustomEvent('smartxsense:session-expired'));
-        }}
-        title="Sign out"
-        style={{
-          background: "transparent",
-          border: `1px solid ${COLORS.bg.border}`,
-          borderRadius: 8,
-          padding: "6px 12px",
-          color: COLORS.text.secondary,
-          cursor: "pointer",
-          fontSize: 12,
-          fontWeight: 600,
-        }}
-      >
-        Sign out
-      </button>
     </div>
   );
-};
-
-const LoginPage = ({ onLogin, error }) => {
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [submitting, setSubmitting] = useState(false);
-  const submit = async (event) => {
-    event.preventDefault();
-    setSubmitting(true);
-    await onLogin(email, password);
-    setSubmitting(false);
-  };
-  return <div style={{ minHeight: '100vh', background: COLORS.bg.dark, display: 'grid', placeItems: 'center', padding: 24 }}>
-    <form onSubmit={submit} style={{ width: '100%', maxWidth: 380, background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 16, padding: 28 }}>
-      <h1 style={{ margin: 0, color: COLORS.text.primary }}>SmartXSense</h1>
-      <p style={{ color: COLORS.text.secondary, fontSize: 14 }}>Sign in to load your assigned workspace. Your account role controls dataset administration.</p>
-      <label style={{ display: 'block', color: COLORS.text.secondary, fontSize: 13, marginTop: 16 }}>Email
-        <input required type="email" value={email} onChange={(e) => setEmail(e.target.value)} style={{ width: '100%', marginTop: 6, padding: 10, borderRadius: 8, border: `1px solid ${COLORS.bg.border}`, background: COLORS.bg.dark, color: COLORS.text.primary }} />
-      </label>
-      <label style={{ display: 'block', color: COLORS.text.secondary, fontSize: 13, marginTop: 14 }}>Password
-        <input required type="password" value={password} onChange={(e) => setPassword(e.target.value)} style={{ width: '100%', marginTop: 6, padding: 10, borderRadius: 8, border: `1px solid ${COLORS.bg.border}`, background: COLORS.bg.dark, color: COLORS.text.primary }} />
-      </label>
-      {error && <div style={{ marginTop: 12, color: COLORS.accent, fontSize: 13 }}>{error}</div>}
-      <button disabled={submitting} type="submit" style={{ width: '100%', marginTop: 18, padding: 11, border: 0, borderRadius: 8, cursor: 'pointer', fontWeight: 700, background: COLORS.primary, color: 'var(--on-primary)' }}>{submitting ? 'Signing in…' : 'Sign in'}</button>
-    </form>
-  </div>;
 };
 
 // ─── Notification Panel ───────────────────────────────────────────────────────
@@ -358,107 +304,9 @@ const HomePage = ({ setActive }) => {
 // ─── Main App ──────────────────────────────────────────────────────────────────
 export default function App() {
   const { theme, toggleTheme } = useTheme();
-  const [active, setActive] = useState("home");
+  const [active, setActive] = useState("dashboard");
   const [collapsed, setCollapsed] = useState(false);
   const [showNotifs, setShowNotifs] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [user, setUser] = useState(null);
-  const [accessToken, setAccessToken] = useState(() => window.localStorage.getItem('smartxsense_access_token'));
-  const [loginError, setLoginError] = useState(null);
-
-  useEffect(() => {
-    // Loading animation
-    const t = setTimeout(() => setLoading(false), 1200);
-    return () => clearTimeout(t);
-  }, []);
-
-  useEffect(() => {
-    const handleExpired = () => {
-      window.localStorage.removeItem('smartxsense_access_token');
-      window.localStorage.removeItem('smartxsense_refresh_token');
-      setAccessToken(null);
-      setUser(null);
-      setLoginError('Your session has expired. Please sign in again.');
-    };
-
-    const handleRefreshed = (e) => {
-      if (e.detail?.accessToken) {
-        setAccessToken(e.detail.accessToken);
-      }
-    };
-
-    window.addEventListener('smartxsense:session-expired', handleExpired);
-    window.addEventListener('smartxsense:token-refreshed', handleRefreshed);
-    return () => {
-      window.removeEventListener('smartxsense:session-expired', handleExpired);
-      window.removeEventListener('smartxsense:token-refreshed', handleRefreshed);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!accessToken) return;
-    fetchAuthenticatedUser(accessToken)
-      .then(setUser)
-      .catch(async () => {
-        const refreshed = await refreshAccessToken();
-        if (refreshed) {
-          setAccessToken(refreshed);
-          try {
-            const u = await fetchAuthenticatedUser(refreshed);
-            setUser(u);
-            return;
-          } catch {
-            // fall through to clear state
-          }
-        }
-        window.localStorage.removeItem('smartxsense_access_token');
-        window.localStorage.removeItem('smartxsense_refresh_token');
-        setAccessToken(null);
-        setUser(null);
-      });
-  }, [accessToken]);
-
-  const handleLogin = async (email, password) => {
-    setLoginError(null);
-    try {
-      const session = await login({ email, password });
-      window.localStorage.setItem('smartxsense_access_token', session.access_token);
-      if (session.refresh_token) {
-        window.localStorage.setItem('smartxsense_refresh_token', session.refresh_token);
-      }
-      setAccessToken(session.access_token);
-      setUser(session.user);
-    } catch (error) {
-      setLoginError(error.message || 'Unable to sign in.');
-    }
-  };
-
-  // Loading screen
-  if (loading) return (
-    <div style={{
-      minHeight: "100vh", background: COLORS.bg.dark, display: "flex", flexDirection: "column",
-      alignItems: "center", justifyContent: "center", fontFamily: "var(--font-sans)",
-    }}>
-      <div style={{ fontSize: 48, marginBottom: 24, animation: "spin 2s linear infinite" }}>⚡</div>
-      <div style={{ fontSize: 28, fontWeight: 900, color: COLORS.text.primary }}>
-        <span style={{ color: COLORS.primary }}>SmartX</span><span style={{ color: COLORS.secondary }}>Sense</span>
-      </div>
-      <div style={{ fontSize: 14, color: COLORS.text.muted, marginTop: 8 }}>Loading forecasting platform…</div>
-      <div style={{ marginTop: 32, width: 200, height: 3, background: COLORS.bg.border, borderRadius: 3, overflow: "hidden" }}>
-        <div style={{
-          height: "100%", borderRadius: 3,
-          background: `linear-gradient(90deg, ${COLORS.primary}, ${COLORS.secondary})`,
-          animation: "load 1.2s ease-out forwards",
-        }} />
-      </div>
-      <style>{`
-        @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
-        @keyframes load { from { width: 0%; } to { width: 100%; } }
-      `}</style>
-    </div>
-  );
-
-  if (!user) return <LoginPage onLogin={handleLogin} error={loginError} />;
 
   const sideW = collapsed ? 64 : 220;
   const isHome = active === "home";
@@ -466,9 +314,9 @@ export default function App() {
   const pageComponents = {
     home: <HomePage setActive={setActive} />,
     dashboard: <OverviewDashboard onNavigate={setActive} />,
-    retail: <ForecastDashboard initialDomain="retail" userRole={user?.role} accessToken={accessToken} />,
-    electricity: <ForecastDashboard initialDomain="electricity" userRole={user?.role} accessToken={accessToken} />,
-    forecast: <ForecastDashboard initialDomain="retail" userRole={user?.role} accessToken={accessToken} />,
+    retail: <ForecastDashboard initialDomain="retail" />,
+    electricity: <ForecastDashboard initialDomain="electricity" />,
+    forecast: <ForecastDashboard initialDomain="retail" />,
     xai: <ExplainabilityPage />,
     models: <ModelsCatalogPage />,
     reports: <ReportsPage />,
@@ -492,9 +340,9 @@ export default function App() {
 
       {/* Main Content */}
       <div style={{ marginLeft: sideW, transition: "margin-left 0.3s ease", minHeight: "100vh" }}>
-        {/* TopBar always visible except home hero */}
+        {/* TopBar always visible */}
         <div style={{ position: "sticky", top: 0, zIndex: 50 }}>
-          <TopBar page={active} showNotifs={showNotifs} setShowNotifs={setShowNotifs} user={user} theme={theme} onToggleTheme={toggleTheme} />
+          <TopBar page={active} showNotifs={showNotifs} setShowNotifs={setShowNotifs} theme={theme} onToggleTheme={toggleTheme} />
         </div>
 
         {/* Notification Panel */}

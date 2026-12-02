@@ -19,6 +19,7 @@ from app.extensions import db  # noqa: E402
 def client(tmp_path):
     class TestConfig:
         TESTING = True
+        AUTH_REQUIRED = True
         SECRET_KEY = "test-secret"
         JWT_SECRET_KEY = "test-jwt-secret-key-that-is-at-least-32-bytes"
         JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=1)

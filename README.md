@@ -87,9 +87,9 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Then, from the project root, run `python scripts/setup_local.py` once. It creates `backend/.env` (random dev secrets), creates the database tables, and adds a demo login. See [RUN_ME.md](RUN_ME.md) for the full step-by-step guide.
+Then, from the project root, run `python scripts/setup_local.py` once. It creates `backend/.env` (random dev secrets), creates the database tables, and initializes open local mode. See [RUN_ME.md](RUN_ME.md) for the full step-by-step guide.
 
-(Manual alternative: create `backend/.env` from `backend/.env.example`, then run `flask db upgrade` inside `backend` with `FLASK_APP=run.py`.)
+(Manual alternative: create `.env` from [.env.example](.env.example), then run `flask db upgrade` inside `backend` with `FLASK_APP=run.py`.)
 
 ### Frontend
 

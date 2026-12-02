@@ -14,6 +14,8 @@ const APPLICABILITY_KEYWORDS = [
   'insufficient_sequence_history',
   'fewer_than_two_components',
   'interleaved_panel',
+  'no_hourly_lag_structure',
+  'not applicable to this dataset',
   'unsuitable time-series structure',
   'minimum 10 required',
   'insufficient observations',
@@ -160,9 +162,13 @@ export function parseApplicabilityDetails(errMessage, context = null) {
   }
 
   // Build user-friendly criterion string
+  const lowerErr = errMessage.toLowerCase();
   let criterion = '';
   let exactCriterion = '';
-  if (splitMatch) {
+  if (lowerErr.includes('no_hourly_lag_structure')) {
+    criterion = 'Requires canonical hourly lag features (lag_24, lag_168) and continuous hourly resolution (such as the Electricity Load domain).';
+    exactCriterion = criterion;
+  } else if (splitMatch) {
     criterion = `Available data has only ${splitMatch[1]} unique timestamp(s); minimum ${splitMatch[2]} required for chronological splitting.`;
     exactCriterion = `Selected scope has only ${splitMatch[1]} unique timestamp(s); minimum ${splitMatch[2]} required for chronological splitting.`;
   } else if (isAutoSelect) {
@@ -171,6 +177,9 @@ export function parseApplicabilityDetails(errMessage, context = null) {
       exactCriterion = minRequired !== null
         ? `${trainObs} usable training observations available; minimum ${minRequired} required.`
         : criterion;
+    } else if (lowerErr.includes('interleaved_panel')) {
+      criterion = 'Dataset contains an interleaved multi-entity panel; select a single location/geography or switch to a multi-series tabular/hybrid model.';
+      exactCriterion = criterion;
     } else {
       criterion = 'Available training history does not satisfy the minimum requirements of the applicable models.';
       exactCriterion = criterion;
@@ -183,6 +192,9 @@ export function parseApplicabilityDetails(errMessage, context = null) {
     } else if (trainObs !== null) {
       exactCriterion = `${trainObs} usable training observations available; minimum model requirements are not met.`;
       criterion = exactCriterion;
+    } else if (lowerErr.includes('interleaved_panel')) {
+      criterion = 'Dataset contains an interleaved multi-entity panel; select a single location/geography or switch to a multi-series tabular/hybrid model.';
+      exactCriterion = criterion;
     } else {
       criterion = 'Available training history does not satisfy the minimum requirements of the applicable models.';
       exactCriterion = criterion;

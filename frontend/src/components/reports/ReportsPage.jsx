@@ -37,9 +37,30 @@ export default function ReportsPage({ initialRunId = null } = {}) {
   const [detailFailed, setDetailFailed] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
 
-  // Filters
-  const [domainFilter, setDomainFilter] = useState('all');
-  const [typeFilter, setTypeFilter] = useState('all');
+  // Filters (kept in URL query params)
+  const initialFilters = (() => {
+    if (typeof window === 'undefined') return { domain: 'all', type: 'all' };
+    const p = new URLSearchParams(window.location.search);
+    const rd = p.get('rdomain');
+    const rt = p.get('rtype');
+    return {
+      domain: ['all', 'retail', 'electricity'].includes(rd) ? rd : 'all',
+      type: ['all', 'test_evaluation', 'future'].includes(rt) ? rt : 'all',
+    };
+  })();
+  const [domainFilter, setDomainFilter] = useState(initialFilters.domain);
+  const [typeFilter, setTypeFilter] = useState(initialFilters.type);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (domainFilter === 'all') params.delete('rdomain');
+    else params.set('rdomain', domainFilter);
+    if (typeFilter === 'all') params.delete('rtype');
+    else params.set('rtype', typeFilter);
+    const query = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${query ? `?${query}` : ''}`);
+  }, [domainFilter, typeFilter]);
 
   // Export action state
   const [actionLoading, setActionLoading] = useState(null);

@@ -31,6 +31,16 @@ async function parseJsonResponse(response) {
     );
   }
   if (!response.ok || data.status === 'error') {
+    if (response.status === 429) {
+      const retryAfter = response.headers?.get?.('Retry-After');
+      const waitHint = retryAfter ? ` (try again in ~${retryAfter}s)` : '';
+      const err = new Error(`Too many forecast requests right now — please wait a moment before retrying${waitHint}.`);
+      err.status = 429;
+      err.isRateLimit = true;
+      err.data = data.data;
+      err.raw = data;
+      throw err;
+    }
     const details = data.errors ? ` ${JSON.stringify(data.errors)}` : '';
     const baseMessage = data.message || `Request failed with status ${response.status}`;
     // Include HTTP status code so the UI can display: "HTTP 500 — ..."

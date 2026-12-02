@@ -11,6 +11,7 @@ import {
   buildForecastJsonString,
   buildFutureForecastCsv,
   buildTestForecastCsv,
+  formatForecastSummaryText,
   sanitizeForecastJson,
   sanitizeFilenamePart,
 } from './forecastExport.js';
@@ -108,5 +109,20 @@ describe('forecastExport helpers', () => {
 
   it('rejects empty JSON export input', () => {
     assert.throws(() => buildForecastJsonString(null), /No forecast data/);
+  });
+
+  it('formats plain-text forecast summary with real metrics and rejects empty input', () => {
+    assert.throws(() => formatForecastSummaryText({}), /Run a forecast/);
+    const text = formatForecastSummaryText({
+      forecastData: sampleTestForecast,
+      futureData: sampleFutureForecast,
+      compareData: { recommended_model: 'random_forest' },
+      domain: 'retail',
+    });
+    assert.ok(text.includes('SmartXSense Forecast Summary'));
+    assert.ok(text.includes('Domain: retail'));
+    assert.ok(text.includes('RMSE: 2.00'));
+    assert.ok(text.includes('Validation Leaderboard Winner: random forest'));
+    assert.ok(text.includes('Next Projected Value'));
   });
 });

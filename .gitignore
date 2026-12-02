@@ -54,6 +54,7 @@ __pycache__/
 frontend/.vite/
 frontend/test-results/
 frontend/playwright-report/
+docs/screenshots/phase-*/
 *.tmp
 *.temp
 exports/

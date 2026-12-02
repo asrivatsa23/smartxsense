@@ -66,6 +66,17 @@
   margin: 0 auto;
 }
 
+.sx-content > * {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.recharts-responsive-container {
+  max-width: 100%;
+  overflow: hidden;
+}
+
 .sx-mobile-backdrop {
   display: none;
 }
@@ -80,6 +91,7 @@
   min-width: 0;
   max-width: 100%;
   overflow-x: hidden;
+  overflow-wrap: anywhere;
 }
 
 .sx-card > * {
@@ -325,7 +337,13 @@
   width: 100%;
   max-width: 100%;
   overflow-x: auto;
+  overflow-wrap: normal;
+  word-break: normal;
   -webkit-overflow-scrolling: touch;
+}
+
+.sx-table-wrap th {
+  white-space: nowrap;
 }
 
 /* Empty state */

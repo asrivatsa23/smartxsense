@@ -666,10 +666,31 @@ const HomePage = ({ setActive }) => {
   );
 };
 
+const VALID_PAGE_IDS = new Set(NAV_ITEMS.map((n) => n.id));
+
+function readInitialUrlParams() {
+  if (typeof window === "undefined") {
+    return { page: "dashboard", domain: "retail", model: "auto_select", report: null };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const rawPage = params.get("page");
+  const page = VALID_PAGE_IDS.has(rawPage) ? rawPage : "dashboard";
+  const rawDomain = params.get("domain");
+  const domain = rawPage === "electricity"
+    ? "electricity"
+    : rawDomain === "electricity" || rawDomain === "retail"
+      ? rawDomain
+      : "retail";
+  const model = params.get("model") || "auto_select";
+  const report = params.get("report") || null;
+  return { page, domain, model, report };
+}
+
 function AppShell() {
   const { theme, toggleTheme } = useTheme();
   const { showToast } = useToast();
-  const [active, setActive] = useState("dashboard");
+  const initialUrl = useMemo(() => readInitialUrlParams(), []);
+  const [active, setActive] = useState(initialUrl.page);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
@@ -677,8 +698,34 @@ function AppShell() {
   const [recentRuns, setRecentRuns] = useState([]);
   const [liveModels, setLiveModels] = useState([]);
   const [activityLoading, setActivityLoading] = useState(false);
-  const [forecastTarget, setForecastTarget] = useState({ domain: "retail", model: "auto_select", nonce: 0 });
-  const [selectedReportRunId, setSelectedReportRunId] = useState(null);
+  const [forecastTarget, setForecastTarget] = useState({
+    domain: initialUrl.domain,
+    model: initialUrl.model,
+    nonce: 0,
+  });
+  const [selectedReportRunId, setSelectedReportRunId] = useState(initialUrl.report);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    params.set("page", active);
+    if (["retail", "electricity", "forecast"].includes(active)) {
+      params.set("domain", forecastTarget.domain);
+      if (forecastTarget.model && forecastTarget.model !== "auto_select") {
+        params.set("model", forecastTarget.model);
+      } else {
+        params.delete("model");
+      }
+    }
+    if (active === "reports" && selectedReportRunId) {
+      params.set("report", selectedReportRunId);
+    } else if (active !== "reports") {
+      params.delete("report");
+    }
+    const query = params.toString();
+    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}`;
+    window.history.replaceState(null, "", nextUrl);
+  }, [active, forecastTarget.domain, forecastTarget.model, selectedReportRunId]);
 
   const loadShellTelemetry = useCallback(async ({ announce = false } = {}) => {
     setActivityLoading(true);

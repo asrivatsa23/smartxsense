@@ -213,3 +213,110 @@ export function exportFutureForecastJson(futureData) {
   downloadTextFile(filename, json, 'application/json;charset=utf-8');
   return filename;
 }
+
+/**
+ * Format a plain-text forecast summary strictly from live API objects.
+ */
+export function formatForecastSummaryText({ forecastData, futureData = null, compareData = null, domain = 'retail' } = {}) {
+  if (!forecastData && !futureData) {
+    throw new Error('Run a forecast before copying a summary.');
+  }
+  const activeDomain = forecastData?.domain || futureData?.domain || domain;
+  const activeModel = forecastData?.model || futureData?.model || '—';
+  const lines = [
+    `SmartXSense Forecast Summary`,
+    `Domain: ${activeDomain}`,
+    `Model: ${String(activeModel).replace(/_/g, ' ')}`,
+  ];
+  if (forecastData?.dataset_context?.dataset_name) {
+    lines.push(`Dataset: ${forecastData.dataset_context.dataset_name}`);
+  }
+  if (forecastData?.dataset_context?.geography_label) {
+    lines.push(`Scope: ${forecastData.dataset_context.geography_label}`);
+  }
+  if (forecastData?.test_metrics) {
+    const m = forecastData.test_metrics;
+    const fmt = (v, d = 2) => (v == null || Number.isNaN(Number(v)) ? '—' : Number(v).toFixed(d));
+    const fmtPct = (v) => {
+      if (v == null || Number.isNaN(Number(v))) return '—';
+      const n = Number(v);
+      return `${(n < 50 ? n * 100 : n).toFixed(2)}%`;
+    };
+    lines.push(
+      `Held-out Test Metrics -> RMSE: ${fmt(m.rmse)} | MAE: ${fmt(m.mae)} | MAPE: ${fmtPct(m.mape)} | R²: ${fmt(m.r2, 4)}`
+    );
+  }
+  if (compareData?.recommended_model) {
+    lines.push(`Validation Leaderboard Winner: ${String(compareData.recommended_model).replace(/_/g, ' ')}`);
+  }
+  if (futureData?.predictions?.length > 0) {
+    const first = futureData.predictions[0];
+    lines.push(
+      `Next Projected Value (${first.timestamp}): ${Number(first.predicted).toFixed(2)} (Horizon: ${futureData.horizon ?? futureData.predictions.length})`
+    );
+  } else if (forecastData?.predictions?.length > 0) {
+    const last = forecastData.predictions[forecastData.predictions.length - 1];
+    lines.push(`Latest Test Prediction (${last.timestamp}): ${Number(last.predicted).toFixed(2)}`);
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Render an SVG chart container (Recharts) onto Canvas and download as PNG.
+ */
+export async function exportChartContainerPng(containerEl, filename = 'smartxsense_chart.png') {
+  if (typeof document === 'undefined' || !containerEl) {
+    throw new Error('Chart element is not available to export.');
+  }
+  const svg = containerEl.querySelector('svg.recharts-surface') || containerEl.querySelector('svg');
+  if (!svg) {
+    throw new Error('No chart SVG is rendered yet.');
+  }
+
+  const rect = svg.getBoundingClientRect();
+  const width = Math.max(600, Math.round(rect.width || 900));
+  const height = Math.max(300, Math.round(rect.height || 360));
+  const clone = svg.cloneNode(true);
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  clone.setAttribute('width', String(width));
+  clone.setAttribute('height', String(height));
+
+  const bgColor =
+    getComputedStyle(document.documentElement).getPropertyValue('--bg-card').trim() || '#0d1530';
+  const serialized = new XMLSerializer().serializeToString(clone);
+  const svgBlob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
+  const svgUrl = URL.createObjectURL(svgBlob);
+
+  try {
+    const img = new Image();
+    await new Promise((resolve, reject) => {
+      img.onload = resolve;
+      img.onerror = () => reject(new Error('Unable to rasterize chart SVG to PNG.'));
+      img.src = svgUrl;
+    });
+
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context is unavailable.');
+    ctx.fillStyle = bgColor;
+    ctx.fillRect(0, 0, width, height);
+    ctx.drawImage(img, 0, 0, width, height);
+
+    const pngBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png'));
+    if (!pngBlob) throw new Error('PNG encoding failed.');
+    const pngUrl = URL.createObjectURL(pngBlob);
+    const anchor = document.createElement('a');
+    anchor.href = pngUrl;
+    anchor.download = filename;
+    anchor.rel = 'noopener';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(pngUrl);
+    return filename;
+  } finally {
+    URL.revokeObjectURL(svgUrl);
+  }
+}

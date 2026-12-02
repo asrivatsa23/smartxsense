@@ -149,7 +149,7 @@ class Config:
     # Rate Limiting
     RATE_LIMIT_ENABLED = _env_bool("RATE_LIMIT_ENABLED", True)
     RATE_LIMIT_WINDOW_SECONDS = _env_int("RATE_LIMIT_WINDOW_SECONDS", 60)
-    RATE_LIMIT_ML_MAX = _env_int("RATE_LIMIT_ML_PER_MINUTE", 30)
+    RATE_LIMIT_ML_MAX = _env_int("RATE_LIMIT_ML_PER_MINUTE", 120)
     RATE_LIMIT_LLM_MAX = _env_int("RATE_LIMIT_LLM_PER_MINUTE", 20)
 
     # LLM Explanation Layer Configuration

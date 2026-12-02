@@ -1,7 +1,8 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
-  LineChart, Line, BarChart, Bar, Cell,
-  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer
+  ComposedChart, Area, LineChart, Line, BarChart, Bar, Cell,
+  XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
+  ReferenceLine, Brush
 } from 'recharts';
 import {
   runForecast,
@@ -9,6 +10,7 @@ import {
   explainForecast,
   runFutureForecast,
   fetchForecastHistory,
+  fetchReport,
   fetchDatasets,
   profileDataset,
   fetchDatasetGeography,
@@ -21,10 +23,12 @@ import {
   preprocessDataset,
 } from '../../services/mlApi';
 import {
+  exportChartContainerPng,
   exportFutureForecastCsv,
   exportFutureForecastJson,
   exportTestForecastCsv,
   exportTestForecastJson,
+  formatForecastSummaryText,
 } from '../../utils/forecastExport';
 import {
   isApplicabilityNaError,
@@ -337,7 +341,35 @@ export default function ForecastDashboard({
   const sectionModelRef = useRef(null);
   const sectionForecastRef = useRef(null);
   const sectionExplainRef = useRef(null);
+  const forecastChartWrapRef = useRef(null);
+  const exportMenuRef = useRef(null);
   const didMountRef = useRef(false);
+
+  // URL-synced Phase 4 Dashboard controls
+  const initialQuery = useMemo(() => {
+    if (typeof window === 'undefined') {
+      return { range: 'all', hdomain: 'all', htype: 'all' };
+    }
+    const p = new URLSearchParams(window.location.search);
+    const r = p.get('range');
+    const hd = p.get('hdomain');
+    const ht = p.get('htype');
+    return {
+      range: ['7d', '30d', '90d', 'all'].includes(r) ? r : 'all',
+      hdomain: ['all', 'retail', 'electricity'].includes(hd) ? hd : 'all',
+      htype: ['all', 'test_evaluation', 'future'].includes(ht) ? ht : 'all',
+    };
+  }, []);
+
+  const [chartRange, setChartRange] = useState(initialQuery.range);
+  const [brushWindow, setBrushWindow] = useState({ startIndex: undefined, endIndex: undefined });
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
+
+  const [historyDomainFilter, setHistoryDomainFilter] = useState(initialQuery.hdomain);
+  const [historyTypeFilter, setHistoryTypeFilter] = useState(initialQuery.htype);
+  const [compareRunIds, setCompareRunIds] = useState([]);
+  const [runCompareLoading, setRunCompareLoading] = useState(false);
+  const [runCompareReports, setRunCompareReports] = useState(null);
 
   // Persistent Dataset Registry State
   const [datasetsList, setDatasetsList] = useState([]);
@@ -458,6 +490,7 @@ export default function ForecastDashboard({
 
   const handleExport = (kind, format) => {
     setExportStatus(null);
+    setExportMenuOpen(false);
     try {
       let filename;
       if (kind === 'test') {
@@ -478,6 +511,123 @@ export default function ForecastDashboard({
       const msg = err.message || 'Export failed.';
       setExportStatus(msg);
       showToast({ type: 'error', title: 'Export Failed', message: msg });
+    }
+  };
+
+  const handleExportChartPng = async () => {
+    setExportMenuOpen(false);
+    try {
+      const mName = String(forecastData?.model || model || 'forecast').replace(/[^a-z0-9_-]+/gi, '_');
+      const filename = `smartxsense_${domain}_${mName}_chart.png`;
+      await exportChartContainerPng(forecastChartWrapRef.current, filename);
+      setExportStatus(`Downloaded ${filename}`);
+      showToast({ type: 'success', message: `Downloaded ${filename}` });
+    } catch (err) {
+      const msg = err.message || 'Chart PNG export failed.';
+      setExportStatus(msg);
+      showToast({ type: 'error', title: 'PNG Export Failed', message: msg });
+    }
+  };
+
+  const handleCopySummary = async () => {
+    setExportMenuOpen(false);
+    try {
+      const summaryText = formatForecastSummaryText({
+        forecastData,
+        futureData,
+        compareData,
+        domain,
+      });
+      let copied = false;
+      if (navigator?.clipboard?.writeText) {
+        try {
+          await navigator.clipboard.writeText(summaryText);
+          copied = true;
+        } catch {
+          copied = false;
+        }
+      }
+      if (!copied) {
+        const ta = document.createElement('textarea');
+        ta.value = summaryText;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        ta.remove();
+      }
+      if (!copied) {
+        throw new Error('Clipboard access is restricted by browser settings.');
+      }
+      setExportStatus('Forecast summary copied to clipboard');
+      showToast({ type: 'success', message: 'Forecast summary copied to clipboard.' });
+    } catch (err) {
+      const msg = err.message || 'Unable to copy forecast summary.';
+      setExportStatus(msg);
+      showToast({ type: 'error', title: 'Copy Failed', message: msg });
+    }
+  };
+
+  useEffect(() => {
+    const closeExport = (e) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setExportMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', closeExport);
+    return () => document.removeEventListener('mousedown', closeExport);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (chartRange === 'all') params.delete('range');
+    else params.set('range', chartRange);
+    if (historyDomainFilter === 'all') params.delete('hdomain');
+    else params.set('hdomain', historyDomainFilter);
+    if (historyTypeFilter === 'all') params.delete('htype');
+    else params.set('htype', historyTypeFilter);
+    params.set('domain', domain);
+    if (model && model !== 'auto_select') params.set('model', model);
+    else params.delete('model');
+    const q = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${q ? `?${q}` : ''}`);
+  }, [chartRange, historyDomainFilter, historyTypeFilter, domain, model]);
+
+  const toggleRunSelection = (runId) => {
+    setCompareRunIds((prev) => {
+      if (prev.includes(runId)) return prev.filter((id) => id !== runId);
+      if (prev.length >= 2) return [prev[1], runId];
+      return [...prev, runId];
+    });
+  };
+
+  const handleCompareTwoRuns = async () => {
+    if (compareRunIds.length !== 2) {
+      showToast({ type: 'warning', message: 'Select two history runs to compare.' });
+      return;
+    }
+    setRunCompareLoading(true);
+    try {
+      const [repA, repB] = await Promise.all([
+        fetchReport(compareRunIds[0]),
+        fetchReport(compareRunIds[1]),
+      ]);
+      setRunCompareReports([repA, repB]);
+      showToast({
+        type: 'success',
+        message: `Comparing ${String(repA.model || '').replace(/_/g, ' ')} vs ${String(repB.model || '').replace(/_/g, ' ')}.`,
+      });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Run Comparison Failed',
+        message: err.message || 'Unable to load both selected forecast runs.',
+      });
+    } finally {
+      setRunCompareLoading(false);
     }
   };
 
@@ -689,7 +839,9 @@ export default function ForecastDashboard({
           recModel = actualModel;
           setAutoSelectedModel(recModel);
         } catch (err) {
-          console.error('Auto-select comparison failed:', err);
+          if (!isApplicabilityNaError(err.message)) {
+            console.error('Auto-select comparison failed:', err);
+          }
           if (requestToken !== domainRequestToken.current) return;
           if (isApplicabilityNaError(err.message)) {
             const details = parseApplicabilityDetails(err.message, err.data || activeGeoMeta);
@@ -758,8 +910,11 @@ export default function ForecastDashboard({
         }
       }
     } catch (err) {
-      console.error('Forecast error:', err);
-      const formatted = isApplicabilityNaError(err.message)
+      const isExpectedApplicability = isApplicabilityNaError(err.message);
+      if (!isExpectedApplicability) {
+        console.error('Forecast error:', err);
+      }
+      const formatted = isExpectedApplicability
         ? formatUserFacingError(err.message, err.data || activeGeoMeta, activeLoc)
         : (err.message || 'Forecast request failed. Please verify backend service.');
       setForecastError(formatted);
@@ -1036,21 +1191,98 @@ export default function ForecastDashboard({
   const chartData = forecastData?.predictions?.map((item) => {
     const act = item.actual !== undefined && item.actual !== null ? Number(item.actual) : null;
     const pred = item.predicted !== undefined && item.predicted !== null ? Number(item.predicted) : null;
+    const lower = item.lower_bound != null ? Number(item.lower_bound) : (item.lower != null ? Number(item.lower) : null);
+    const upper = item.upper_bound != null ? Number(item.upper_bound) : (item.upper != null ? Number(item.upper) : null);
     const absErr = act !== null && pred !== null ? Math.abs(act - pred) : null;
     return {
       rawTimestamp: item.timestamp,
       timestamp: formatTimestamp(item.timestamp),
       actual: act,
       predicted: pred,
+      futurePredicted: null,
+      intervalBand: lower !== null && upper !== null ? [lower, upper] : null,
+      lowerBound: lower,
+      upperBound: upper,
       absError: absErr,
     };
   }) || [];
 
-  const futureChartData = futureData?.predictions?.map((item) => ({
-    rawTimestamp: item.timestamp,
-    timestamp: formatTimestamp(item.timestamp),
-    predicted: item.predicted !== undefined && item.predicted !== null ? Number(item.predicted) : null,
-  })) || [];
+  const futureChartData = futureData?.predictions?.map((item) => {
+    const lower = item.lower_bound != null ? Number(item.lower_bound) : (item.lower != null ? Number(item.lower) : null);
+    const upper = item.upper_bound != null ? Number(item.upper_bound) : (item.upper != null ? Number(item.upper) : null);
+    return {
+      rawTimestamp: item.timestamp,
+      timestamp: formatTimestamp(item.timestamp),
+      predicted: item.predicted !== undefined && item.predicted !== null ? Number(item.predicted) : null,
+      lowerBound: lower,
+      upperBound: upper,
+    };
+  }) || [];
+
+  const unifiedSeries = useMemo(() => {
+    const base = [...chartData];
+    if (futureData && futureData.domain === domain && futureChartData.length > 0) {
+      futureChartData.forEach((fp) => {
+        base.push({
+          rawTimestamp: fp.rawTimestamp,
+          timestamp: fp.timestamp,
+          actual: null,
+          predicted: null,
+          futurePredicted: fp.predicted,
+          intervalBand: fp.lowerBound !== null && fp.upperBound !== null ? [fp.lowerBound, fp.upperBound] : null,
+          lowerBound: fp.lowerBound,
+          upperBound: fp.upperBound,
+          absError: null,
+        });
+      });
+    }
+    return base;
+  }, [chartData, futureData, domain, futureChartData]);
+
+  const rangedSeries = useMemo(() => {
+    if (chartRange === 'all' || unifiedSeries.length === 0) return unifiedSeries;
+    const days = chartRange === '7d' ? 7 : chartRange === '30d' ? 30 : 90;
+    const lastTs = new Date(unifiedSeries[unifiedSeries.length - 1]?.rawTimestamp).getTime();
+    if (!Number.isFinite(lastTs)) {
+      return unifiedSeries.slice(-days);
+    }
+    const cutoff = lastTs - days * 86_400_000;
+    const filtered = unifiedSeries.filter((pt) => {
+      const t = new Date(pt.rawTimestamp).getTime();
+      return !Number.isFinite(t) || t >= cutoff;
+    });
+    return filtered.length > 0 ? filtered : unifiedSeries;
+  }, [unifiedSeries, chartRange]);
+
+  useEffect(() => {
+    setBrushWindow({ startIndex: undefined, endIndex: undefined });
+  }, [chartRange, forecastData, futureData, domain]);
+
+  const lastActualPoint = useMemo(() => {
+    for (let i = rangedSeries.length - 1; i >= 0; i -= 1) {
+      if (rangedSeries[i].actual !== null && rangedSeries[i].actual !== undefined) {
+        return rangedSeries[i];
+      }
+    }
+    return null;
+  }, [rangedSeries]);
+
+  const hasChartIntervals = useMemo(
+    () => rangedSeries.some((pt) => pt.lowerBound !== null && pt.upperBound !== null),
+    [rangedSeries],
+  );
+
+  const filteredHistoryRuns = useMemo(() => (
+    historyRuns.filter((run) => {
+      if (historyDomainFilter !== 'all' && String(run.domain || '').toLowerCase() !== historyDomainFilter) {
+        return false;
+      }
+      if (historyTypeFilter !== 'all' && run.forecast_type !== historyTypeFilter) {
+        return false;
+      }
+      return true;
+    })
+  ), [historyRuns, historyDomainFilter, historyTypeFilter]);
 
   const activeModelKey = (forecastData?.model && forecastData.model !== 'auto_select'
     ? forecastData.model
@@ -1600,6 +1832,7 @@ export default function ForecastDashboard({
                       )}
                     </div>
                     <select
+                      aria-label="Specific geographic location"
                       value={selectedLocation || ''}
                       onChange={(e) => {
                         const loc = e.target.value;
@@ -1643,6 +1876,7 @@ export default function ForecastDashboard({
                           {lvl.label}
                         </label>
                         <select
+                          aria-label={`Geographic filter ${lvl.label}`}
                           value={geoFilters[lvl.level_key] || ''}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -1690,6 +1924,7 @@ export default function ForecastDashboard({
                       <div>
                         <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 4 }}>STATE</label>
                         <select
+                          aria-label="State filter"
                           value={geoFilters.state || ''}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -1741,6 +1976,7 @@ export default function ForecastDashboard({
                       <div>
                         <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 4 }}>CITY / AREA</label>
                         <select
+                          aria-label="City filter"
                           value={geoFilters.city || ''}
                           onChange={(e) => {
                             const val = e.target.value;
@@ -1878,6 +2114,100 @@ export default function ForecastDashboard({
               {customFeaturesDir ? ` · active features_dir set` : ''}
             </div>
           )}
+
+          {uploadProcess && (
+            <div
+              aria-label="What preprocessing did"
+              style={{
+                marginTop: 14,
+                padding: 14,
+                borderRadius: 10,
+                background: COLORS.bg.card,
+                border: `1px solid ${alpha(COLORS.success, '44')}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <span style={{ fontSize: 13, fontWeight: 800, color: COLORS.text.primary }}>
+                  What Preprocessing Did
+                </span>
+                <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: uploadProcess.features_ready ? COLORS.success : COLORS.warning, fontWeight: 700 }}>
+                  {uploadProcess.features_ready ? 'Splits Ready' : 'Cleaning Complete'}
+                </span>
+              </div>
+
+              <div className="sx-kpi-grid">
+                {[
+                  {
+                    label: 'Processed Rows',
+                    value: uploadInfo?.row_count != null
+                      ? `${formatNumber(uploadProcess.processed_rows, 0)} (from ${formatNumber(uploadInfo.row_count, 0)} raw)`
+                      : formatNumber(uploadProcess.processed_rows, 0),
+                  },
+                  {
+                    label: 'Train / Val / Test',
+                    value: `${formatNumber(uploadProcess.train_rows, 0)} / ${formatNumber(uploadProcess.validation_rows, 0)} / ${formatNumber(uploadProcess.test_rows, 0)}`,
+                  },
+                  {
+                    label: 'Target & Time',
+                    value: `${uploadProcess.target || '—'} · ${uploadProcess.time_column || '—'}`,
+                  },
+                  {
+                    label: 'Engineered Features',
+                    value: `${(uploadProcess.feature_names || []).length} features`,
+                  },
+                ].map((stat) => (
+                  <div key={stat.label} style={{ background: COLORS.bg.dark, padding: '8px 10px', borderRadius: 8, border: `1px solid ${COLORS.bg.border}` }}>
+                    <div style={{ fontSize: 10, color: COLORS.text.muted, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{stat.label}</div>
+                    <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.text.primary, marginTop: 3 }}>{stat.value}</div>
+                  </div>
+                ))}
+              </div>
+
+              {uploadProcess.feature_report && (
+                <div style={{ fontSize: 12, color: COLORS.text.secondary, lineHeight: 1.55, display: 'flex', gap: 14, flexWrap: 'wrap' }}>
+                  {Array.isArray(uploadProcess.feature_report.series_columns) && uploadProcess.feature_report.series_columns.length > 0 && (
+                    <span>Series grouping: <strong style={{ color: COLORS.text.primary }}>{uploadProcess.feature_report.series_columns.join(', ')}</strong></span>
+                  )}
+                  {Array.isArray(uploadProcess.feature_report.excluded_columns) && uploadProcess.feature_report.excluded_columns.length > 0 && (
+                    <span>Excluded leakage cols: <strong style={{ color: COLORS.warning }}>{uploadProcess.feature_report.excluded_columns.join(', ')}</strong></span>
+                  )}
+                  {uploadProcess.feature_report.duplicate_timestamps_removed != null && (
+                    <span>Duplicates removed: <strong style={{ color: COLORS.text.primary }}>{uploadProcess.feature_report.duplicate_timestamps_removed}</strong></span>
+                  )}
+                  {uploadProcess.feature_report.rows_missing_history != null && (
+                    <span>Warm-up lag rows: <strong style={{ color: COLORS.text.primary }}>{uploadProcess.feature_report.rows_missing_history}</strong></span>
+                  )}
+                </div>
+              )}
+
+              {Array.isArray(uploadProcess.feature_names) && uploadProcess.feature_names.length > 0 && (
+                <div className="sx-pill-group">
+                  {uploadProcess.feature_names.slice(0, 14).map((fname) => (
+                    <span
+                      key={fname}
+                      style={{
+                        fontSize: 11,
+                        fontFamily: 'var(--font-mono)',
+                        padding: '2px 8px',
+                        borderRadius: 6,
+                        background: COLORS.bg.dark,
+                        border: `1px solid ${COLORS.bg.border}`,
+                        color: COLORS.text.secondary,
+                      }}
+                    >
+                      {fname}
+                    </span>
+                  ))}
+                  {uploadProcess.feature_names.length > 14 && (
+                    <span style={{ fontSize: 11, color: COLORS.text.muted }}>+{uploadProcess.feature_names.length - 14} more</span>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {/* ─── Auto Select Explanation Banner ─── */}
@@ -1925,8 +2255,8 @@ export default function ForecastDashboard({
       {/* ─── Forecast Summary Context Banner ─── */}
       {forecastData?.dataset_context && (
         <div
+          className="sx-card"
           style={{
-            background: COLORS.bg.card,
             border: `1px solid ${alpha(COLORS.primary, '44')}`,
             borderRadius: 12,
             padding: '12px 16px',
@@ -1937,18 +2267,18 @@ export default function ForecastDashboard({
             gap: 12,
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', minWidth: 0, maxWidth: '100%' }}>
             <span style={{ fontSize: 20 }}>📋</span>
-            <div>
+            <div style={{ minWidth: 0, maxWidth: '100%' }}>
               <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.text.primary }}>
                 Forecast Summary Context: {forecastData.dataset_context.dataset_name}
               </div>
-              <div style={{ fontSize: 12, color: COLORS.text.secondary, marginTop: 2 }}>
+              <div style={{ fontSize: 12, color: COLORS.text.secondary, marginTop: 2, overflowWrap: 'anywhere' }}>
                 Dataset ID: <strong style={{ color: COLORS.primary, fontFamily: "var(--font-mono)" }}>{forecastData.dataset_context.dataset_id}</strong> | Hash: <strong style={{ color: COLORS.secondary, fontFamily: "var(--font-mono)" }}>{forecastData.dataset_context.dataset_hash}</strong> | Target: <strong style={{ color: COLORS.primary }}>{forecastData.dataset_context.target}</strong> | Scope: <strong style={{ color: COLORS.success }}>{forecastData.dataset_context.geography_label}</strong> {forecastData.dataset_context.rows_used > 0 ? `(${formatNumber(forecastData.dataset_context.rows_used, 0)} rows used)` : ''}
               </div>
             </div>
           </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
             <span style={{ fontSize: 12, color: COLORS.text.secondary }}>Model: <strong style={{ color: COLORS.text.primary, textTransform: 'capitalize' }}>{forecastData.dataset_context.model}</strong></span>
             <span
               style={{
@@ -1969,7 +2299,7 @@ export default function ForecastDashboard({
 
       {/* ─── 2. Compact Forecast Summary Header ─── */}
       {forecastData && (
-        <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 14, padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+        <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 14, padding: '16px 20px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12, minWidth: 0, maxWidth: '100%' }}>
           <div>
             <span style={{ fontSize: 16, fontWeight: 800, color: COLORS.text.primary }}>
               {domain === 'retail' ? 'Retail Sales Demand Forecast' : 'Electricity System Load Forecast'}
@@ -1979,44 +2309,55 @@ export default function ForecastDashboard({
             </div>
           </div>
           <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-            <span style={{ background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, color: COLORS.primary, padding: '4px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700, fontFamily: "var(--font-mono)" }}>
+            <span style={{ background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, color: modelColor(activeModelKey), padding: '4px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700, fontFamily: "var(--font-mono)" }}>
               Model: {forecastData.model?.replace('_', ' ').toUpperCase()}
             </span>
             <span style={{ background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, color: COLORS.success, padding: '4px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700, fontFamily: "var(--font-mono)" }}>
               {forecastData.prediction_count || chartData.length} Forecast Points
             </span>
-            <button
-              type="button"
-              onClick={() => handleExport('test', 'csv')}
-              style={{
-                background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
-                color: COLORS.text.primary,
-                borderRadius: 8,
-                padding: '6px 12px',
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              Export CSV
-            </button>
-            <button
-              type="button"
-              onClick={() => handleExport('test', 'json')}
-              style={{
-                background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
-                color: COLORS.primary,
-                borderRadius: 8,
-                padding: '6px 12px',
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
-            >
-              Export JSON
-            </button>
+            <div ref={exportMenuRef} style={{ position: 'relative' }}>
+              <button
+                type="button"
+                className="sx-btn sx-btn-sm"
+                aria-haspopup="menu"
+                aria-expanded={exportMenuOpen}
+                onClick={() => setExportMenuOpen((prev) => !prev)}
+              >
+                Export ▾
+              </button>
+              {exportMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Export forecast menu"
+                  className="sx-card"
+                  style={{
+                    position: 'absolute',
+                    right: 0,
+                    top: 'calc(100% + 6px)',
+                    minWidth: 185,
+                    zIndex: 55,
+                    padding: 6,
+                    boxShadow: 'var(--shadow-pop)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <button type="button" role="menuitem" className="sx-btn sx-btn-sm" style={{ justifyContent: 'flex-start' }} onClick={() => handleExport('test', 'csv')}>
+                    Download CSV
+                  </button>
+                  <button type="button" role="menuitem" className="sx-btn sx-btn-sm" style={{ justifyContent: 'flex-start' }} onClick={() => handleExport('test', 'json')}>
+                    Download JSON
+                  </button>
+                  <button type="button" role="menuitem" className="sx-btn sx-btn-sm" style={{ justifyContent: 'flex-start' }} onClick={handleExportChartPng}>
+                    Download Chart PNG
+                  </button>
+                  <button type="button" role="menuitem" className="sx-btn sx-btn-sm" style={{ justifyContent: 'flex-start' }} onClick={handleCopySummary}>
+                    Copy Summary
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -2027,96 +2368,106 @@ export default function ForecastDashboard({
         </div>
       )}
 
-      {/* ─── 3. Metric Cards with Tooltip Explanations ─── */}
-      {/* ─── 3. Metric Cards & Baseline Comparison ─── */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14 }}>
-        {[
-          {
-            label: 'MAE',
-            title: 'Mean Absolute Error',
-            value: formatNumber(forecastData?.test_metrics?.mae),
-            desc: 'Average absolute prediction error between forecast and actuals.',
-            color: COLORS.primary,
-          },
-          {
-            label: 'RMSE',
-            title: 'Root Mean Squared Error',
-            value: formatNumber(forecastData?.test_metrics?.rmse),
-            sub: forecastData?.baseline_metrics ? (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                <span>Baseline: {formatNumber(forecastData.baseline_metrics.rmse)}</span>
-                {forecastData.improvement_pct != null && (
-                  <TrendValue value={Number(forecastData.improvement_pct)} suffix="% vs baseline" />
-                )}
-              </span>
-            ) : null,
-            desc: 'Root mean squared error penalizing larger forecasting deviations.',
-            color: COLORS.secondary,
-          },
-          {
-            label: 'MAPE',
-            title: 'Mean Abs % Error',
-            value: formatMape(forecastData?.test_metrics?.mape),
-            desc: 'Average percentage forecasting error across test horizon.',
-            color: COLORS.warning,
-          },
-          {
-            label: 'SMAPE / WAPE',
-            title: 'Symmetric & Weighted MAPE',
-            value: `${formatMape(forecastData?.test_metrics?.smape)} / ${formatMape(forecastData?.test_metrics?.wape)}`,
-            desc: 'Symmetric (SMAPE) and Weighted (WAPE) percentage errors (stable near zero).',
-            color: COLORS.success,
-          },
-          {
-            label: 'R² Score',
-            title: 'Coefficient of Determination',
-            value: formatNumber(forecastData?.test_metrics?.r2, 4),
-            desc: 'Explained variance / goodness of fit (1.0 = perfect fit).',
-            color: (forecastData?.test_metrics?.r2 ?? 0) < 0 ? COLORS.accent : COLORS.warning,
-          },
-          {
-            label: 'Forecast Quality',
-            title: 'Overall Model Readiness',
-            value: forecastData?.forecast_quality || ((forecastData?.test_metrics?.r2 ?? 0) < 0 ? 'Needs Improvement' : 'Good'),
-            desc: 'Validation-checked model readiness status.',
-            color: (forecastData?.forecast_quality === 'Needs Improvement' || (forecastData?.test_metrics?.r2 ?? 0) < 0) ? COLORS.accent : COLORS.success,
-          },
-        ].map((m, idx) => (
-          <div
-            key={idx}
-            style={{
-              background: COLORS.bg.card,
-              border: `1px solid ${COLORS.bg.border}`,
-              borderRadius: 14,
-              padding: '16px',
-              position: 'relative',
-              display: 'flex',
-              flexDirection: 'column',
-              justifyContent: 'space-between',
-            }}
-          >
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, textTransform: 'uppercase', letterSpacing: '0.08em' }}>
-                  {m.label}
-                </span>
-                <span style={{ fontSize: 11, color: COLORS.text.muted }} title={m.desc}>ℹ️</span>
-              </div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: m.color, fontFamily: "var(--font-mono)", margin: '6px 0' }}>
-                {forecastLoading ? '...' : m.value}
-              </div>
-              {m.sub && (
-                <div style={{ fontSize: 10, color: COLORS.text.muted, marginTop: 2 }}>
-                  {m.sub}
+      {/* ─── 3. Phase 4 KPI Tiles & Accuracy Summary ─── */}
+      {(() => {
+        const nextFuture = futureData && futureData.domain === domain && futureData.predictions?.[0];
+        const testPreds = forecastData?.predictions || [];
+        const latestTestPt = testPreds.length > 0 ? testPreds[testPreds.length - 1] : null;
+        const prevTestPt = testPreds.length > 1 ? testPreds[testPreds.length - 2] : null;
+
+        const nextPeriodValue = nextFuture ? Number(nextFuture.predicted) : (latestTestPt ? Number(latestTestPt.predicted) : null);
+        const nextPeriodTs = nextFuture ? nextFuture.timestamp : latestTestPt?.timestamp;
+        const nextPeriodSource = nextFuture ? 'Future rollout (h+1)' : (latestTestPt ? 'Latest test horizon' : 'Run a forecast');
+
+        const baseCompareVal = nextFuture
+          ? (latestTestPt?.actual ?? latestTestPt?.predicted ?? null)
+          : (prevTestPt?.predicted ?? null);
+        const periodChangePct =
+          nextPeriodValue != null && baseCompareVal != null && Math.abs(Number(baseCompareVal)) > 1e-9
+            ? ((nextPeriodValue - Number(baseCompareVal)) / Math.abs(Number(baseCompareVal))) * 100
+            : null;
+
+        const bestModelName = compareData?.recommended_model || forecastData?.selected_model || (activeModelKey !== 'auto_select' ? activeModelKey : null);
+
+        return (
+          <div className="sx-kpi-grid">
+            {[
+              {
+                label: 'Next-Period Forecast',
+                value: nextPeriodValue != null ? formatNumber(nextPeriodValue) : '—',
+                sub: nextPeriodTs ? `${nextPeriodSource} · ${formatTimestamp(nextPeriodTs)}` : nextPeriodSource,
+                desc: 'Predicted demand at next forecast horizon step.',
+                color: modelColor(activeModelKey),
+              },
+              {
+                label: 'Period Change',
+                value: periodChangePct != null ? <TrendValue value={Number(periodChangePct)} suffix="%" /> : '—',
+                sub: baseCompareVal != null ? `Prior period: ${formatNumber(baseCompareVal)}` : 'Run forecast to compute delta',
+                desc: 'Percent change relative to preceding demand observation/step.',
+                color: periodChangePct == null ? COLORS.text.muted : (periodChangePct >= 0 ? COLORS.success : COLORS.accent),
+              },
+              {
+                label: 'MAPE / RMSE',
+                value: forecastData?.test_metrics
+                  ? `${formatMape(forecastData.test_metrics.mape)} / ${formatNumber(forecastData.test_metrics.rmse)}`
+                  : '—',
+                sub: forecastData?.baseline_metrics ? (
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                    <span>Baseline RMSE: {formatNumber(forecastData.baseline_metrics.rmse)}</span>
+                    {forecastData.improvement_pct != null && (
+                      <TrendValue value={Number(forecastData.improvement_pct)} suffix="% vs baseline" />
+                    )}
+                  </span>
+                ) : null,
+                desc: 'Held-out percentage error and root mean squared error.',
+                color: COLORS.secondary,
+              },
+              {
+                label: 'Best Model',
+                value: bestModelName ? String(bestModelName).replace(/_/g, ' ') : '—',
+                sub: compareData?.recommended_model
+                  ? `Validation RMSE winner (${formatNumber(compareData?.ranking?.[0]?.validation_metrics?.rmse)})`
+                  : 'Click Compare Models for full ranking',
+                desc: 'Optimal model chosen from validation metrics or active selection.',
+                color: bestModelName ? modelColor(bestModelName) : COLORS.primary,
+              },
+              {
+                label: 'MAE',
+                value: formatNumber(forecastData?.test_metrics?.mae),
+                desc: 'Mean absolute error on held-out test observations.',
+                color: COLORS.primary,
+              },
+              {
+                label: 'R² Score',
+                value: formatNumber(forecastData?.test_metrics?.r2, 4),
+                sub: forecastData?.test_metrics ? `SMAPE ${formatMape(forecastData.test_metrics.smape)} · WAPE ${formatMape(forecastData.test_metrics.wape)}` : null,
+                desc: 'Explained variance (1.0 = perfect fit) with SMAPE/WAPE.',
+                color: (forecastData?.test_metrics?.r2 ?? 0) < 0 ? COLORS.accent : COLORS.warning,
+              },
+            ].map((m, idx) => (
+              <div key={idx} className="sx-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, textTransform: 'uppercase', letterSpacing: '0.07em' }}>
+                      {m.label}
+                    </span>
+                    <span style={{ fontSize: 11, color: COLORS.text.muted }} title={m.desc}>ℹ</span>
+                  </div>
+                  <div style={{ fontSize: 19, fontWeight: 800, color: m.color, fontFamily: 'var(--font-mono)', margin: '6px 0', textTransform: 'capitalize' }}>
+                    {forecastLoading ? '…' : m.value}
+                  </div>
+                  {m.sub && (
+                    <div style={{ fontSize: 10.5, color: COLORS.text.muted, marginTop: 2 }}>{m.sub}</div>
+                  )}
                 </div>
-              )}
-            </div>
-            <div style={{ fontSize: 10, color: COLORS.text.muted, marginTop: 6, lineHeight: 1.3 }}>
-              {m.desc}
-            </div>
+                <div style={{ fontSize: 10, color: COLORS.text.muted, marginTop: 6, lineHeight: 1.35 }}>
+                  {m.desc}
+                </div>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
+        );
+      })()}
       <div style={{ fontSize: 11, color: COLORS.text.muted, marginTop: -6, marginBottom: 8, fontStyle: 'italic' }}>
         * Note: MAPE can become unstable when actual demand values are zero or very small. SMAPE and WAPE are therefore also reported.
       </div>
@@ -2137,8 +2488,8 @@ export default function ForecastDashboard({
       {/* ─── AI Explanation / Explainable AI Section ─── */}
       {forecastData?.llm_explanation && (
         <div
+          className="sx-card"
           style={{
-            background: COLORS.bg.card,
             border: `1px solid ${alpha(COLORS.primary, '66')}`,
             borderRadius: 16,
             padding: 24,
@@ -2198,7 +2549,7 @@ export default function ForecastDashboard({
                   R²: <strong style={{ color: COLORS.text.primary }}>{forecastData.llm_explanation.structured_summary.performance_summary?.r2_description}</strong>
                   <br />
                   Baseline Imp: {forecastData.llm_explanation.structured_summary.performance_summary?.baseline_improvement_pct != null
-                    ? <TrendValue value={Number(forecastData.llm_explanation.structured_summary.performance_summary.baseline_improvement_pct)}>{`${forecastData.llm_explanation.structured_summary.performance_summary.baseline_improvement_pct}%`}</TrendValue>
+                    ? <TrendValue value={Number(forecastData.llm_explanation.structured_summary.performance_summary.baseline_improvement_pct)} suffix="%" />
                     : <strong>N/A</strong>}
                 </div>
               </div>
@@ -2271,7 +2622,7 @@ export default function ForecastDashboard({
 
       {/* ─── 5. Actual vs Predicted Line Chart ─── */}
       <div ref={sectionForecastRef} className="sx-card" style={{ padding: 24 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
           <div>
             <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span>Actual vs Predicted Demand Series (Held-Out Test Set)</span>
@@ -2282,63 +2633,134 @@ export default function ForecastDashboard({
               )}
             </h3>
             <p style={{ fontSize: 12, color: COLORS.text.secondary, margin: '2px 0 0' }}>
-              Comparison of actual ground truth observations against model forecasts
+              {rangedSeries.length} points plotted · {hasChartIntervals ? 'Confidence band provided by backend' : 'Intervals not provided by backend for this model'}
             </p>
           </div>
-          {forecastData?.total_test_predictions && (
-            <span style={{ fontSize: 12, color: COLORS.text.muted, fontFamily: "var(--font-mono)" }}>
-              Showing {chartData.length} of {forecastData.total_test_predictions} test observations
-            </span>
-          )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div className="sx-segmented" role="group" aria-label="Forecast chart date range">
+              {[
+                { id: '7d', label: '7d' },
+                { id: '30d', label: '30d' },
+                { id: '90d', label: '90d' },
+                { id: 'all', label: 'All' },
+              ].map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`sx-seg-btn ${chartRange === opt.id ? 'is-active' : ''}`}
+                  aria-pressed={chartRange === opt.id}
+                  onClick={() => setChartRange(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            {(brushWindow.startIndex !== undefined || brushWindow.endIndex !== undefined) && (
+              <button
+                type="button"
+                className="sx-btn sx-btn-sm"
+                onClick={() => setBrushWindow({ startIndex: undefined, endIndex: undefined })}
+              >
+                Reset Zoom
+              </button>
+            )}
+          </div>
         </div>
 
-
         {forecastLoading ? (
-          <CardSkeleton height={340} />
-        ) : chartData.length > 0 ? (
-          <ResponsiveContainer width="100%" height={340}>
-            <LineChart data={chartData} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} opacity={0.6} />
-              <XAxis
-                dataKey="timestamp"
-                tick={{ fill: COLORS.text.muted, fontSize: 11 }}
-                interval="preserveStartEnd"
-                minTickGap={20}
-              />
-              <YAxis tick={{ fill: COLORS.text.muted, fontSize: 11 }} domain={['auto', 'auto']} />
-              <Tooltip
-                contentStyle={customTooltipStyle}
-                formatter={(val, name) => [formatNumber(val), name]}
-                labelFormatter={(label, payload) => {
-                  const pt = payload && payload[0]?.payload;
-                  if (pt && pt.absError !== null) {
-                    return `${label} (Abs Error: ${formatNumber(pt.absError)})`;
-                  }
-                  return label;
-                }}
-              />
-              <Legend wrapperStyle={{ fontSize: 13, color: COLORS.text.secondary, paddingTop: 10 }} />
-              <Line
-                type="monotone"
-                dataKey="actual"
-                name="Actual Ground Truth"
-                stroke={COLORS.text.primary}
-                strokeWidth={2}
-                dot={false}
-                activeDot={{ r: 5 }}
-              />
-              <Line
-                type="monotone"
-                dataKey="predicted"
-                name="Predicted Forecast"
-                stroke={modelColor(activeModelKey)}
-                strokeWidth={2.5}
-                strokeDasharray="4 4"
-                dot={false}
-                activeDot={{ r: 5 }}
-              />
-            </LineChart>
-          </ResponsiveContainer>
+          <CardSkeleton height={360} />
+        ) : rangedSeries.length > 0 ? (
+          <div ref={forecastChartWrapRef}>
+            <ResponsiveContainer width="100%" height={370}>
+              <ComposedChart data={rangedSeries} margin={{ top: 18, right: 20, left: 10, bottom: 16 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} opacity={0.6} />
+                <XAxis
+                  dataKey="timestamp"
+                  tick={{ fill: COLORS.text.muted, fontSize: 11 }}
+                  interval="preserveStartEnd"
+                  minTickGap={20}
+                />
+                <YAxis tick={{ fill: COLORS.text.muted, fontSize: 11 }} domain={['auto', 'auto']} />
+                <Tooltip
+                  contentStyle={customTooltipStyle}
+                  formatter={(val, name) => {
+                    if (Array.isArray(val)) {
+                      return [`${formatNumber(val[0])} – ${formatNumber(val[1])}`, 'Confidence Band'];
+                    }
+                    return [formatNumber(val), name];
+                  }}
+                  labelFormatter={(label, payload) => {
+                    const pt = payload && payload[0]?.payload;
+                    if (pt && pt.absError !== null) {
+                      return `${label} (Abs Error: ${formatNumber(pt.absError)})`;
+                    }
+                    return label;
+                  }}
+                />
+                <Legend wrapperStyle={{ fontSize: 13, color: COLORS.text.secondary, paddingTop: 10 }} />
+                {hasChartIntervals && (
+                  <Area
+                    type="monotone"
+                    dataKey="intervalBand"
+                    name="Prediction Interval"
+                    stroke="none"
+                    fill={alpha(modelColor(activeModelKey), '24')}
+                  />
+                )}
+                {lastActualPoint && (
+                  <ReferenceLine
+                    x={lastActualPoint.timestamp}
+                    stroke={COLORS.warning}
+                    strokeDasharray="4 4"
+                    label={{ value: 'Actuals end', position: 'insideTopRight', fill: COLORS.warning, fontSize: 11 }}
+                  />
+                )}
+                <Line
+                  type="monotone"
+                  dataKey="actual"
+                  name="Actual Ground Truth"
+                  stroke={COLORS.text.primary}
+                  strokeWidth={2}
+                  dot={false}
+                  activeDot={{ r: 5 }}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="predicted"
+                  name="Predicted Forecast"
+                  stroke={modelColor(activeModelKey)}
+                  strokeWidth={2.5}
+                  strokeDasharray="4 4"
+                  dot={false}
+                  activeDot={{ r: 5 }}
+                />
+                {rangedSeries.some((pt) => pt.futurePredicted !== null) && (
+                  <Line
+                    type="monotone"
+                    dataKey="futurePredicted"
+                    name="Future Forecast"
+                    stroke={modelColor(futureModel)}
+                    strokeWidth={2.5}
+                    dot={{ r: 2.5 }}
+                    activeDot={{ r: 5 }}
+                  />
+                )}
+                <Brush
+                  dataKey="timestamp"
+                  height={24}
+                  stroke={COLORS.primary}
+                  fill="var(--bg-inner)"
+                  startIndex={brushWindow.startIndex}
+                  endIndex={brushWindow.endIndex}
+                  onChange={(rangeObj) => {
+                    if (rangeObj && rangeObj.startIndex !== undefined && rangeObj.endIndex !== undefined) {
+                      setBrushWindow({ startIndex: rangeObj.startIndex, endIndex: rangeObj.endIndex });
+                    }
+                  }}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
         ) : (
           <EmptyState
             icon="↗"
@@ -2530,41 +2952,202 @@ export default function ForecastDashboard({
         )}
       </div>
 
-      {/* ─── 5c. Forecast History ─── */}
+      {/* ─── 5c. Forecast History & Run Comparison ─── */}
       <div className="sx-card" style={{ padding: 24 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 10 }}>
           <div>
             <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0 }}>
               Forecast History
             </h3>
             <p style={{ fontSize: 12, color: COLORS.text.secondary, margin: '4px 0 0' }}>
-              Recent successful forecast runs (metadata only — prediction arrays are not stored).
+              Select any two runs to compare metrics and forecast series side by side. Filters persist in the URL.
             </p>
           </div>
-          <button
-            type="button"
-            className="sx-btn sx-btn-sm"
-            onClick={() => loadForecastHistory({ announce: true })}
-            disabled={historyLoading}
-          >
-            {historyLoading ? <RunningLabel label="Running..." /> : '↻ Refresh History'}
-          </button>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button
+              type="button"
+              className="sx-btn sx-btn-primary sx-btn-sm"
+              onClick={handleCompareTwoRuns}
+              disabled={compareRunIds.length !== 2 || runCompareLoading}
+            >
+              {runCompareLoading ? <RunningLabel label="Running..." /> : `Compare Two Runs (${compareRunIds.length}/2)`}
+            </button>
+            {compareRunIds.length > 0 && (
+              <button
+                type="button"
+                className="sx-btn sx-btn-sm"
+                onClick={() => {
+                  setCompareRunIds([]);
+                  setRunCompareReports(null);
+                }}
+              >
+                Clear Selection
+              </button>
+            )}
+            <button
+              type="button"
+              className="sx-btn sx-btn-sm"
+              onClick={() => loadForecastHistory({ announce: true })}
+              disabled={historyLoading}
+            >
+              {historyLoading ? <RunningLabel label="Running..." /> : '↻ Refresh History'}
+            </button>
+          </div>
         </div>
 
-        {!historyError && !historyLoading && historyRuns.length === 0 && (
+        <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 14, alignItems: 'center' }}>
+          <div className="sx-segmented" role="group" aria-label="History domain filter">
+            {[
+              { id: 'all', label: 'All Domains' },
+              { id: 'retail', label: 'Retail' },
+              { id: 'electricity', label: 'Electricity' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`sx-seg-btn ${historyDomainFilter === opt.id ? 'is-active' : ''}`}
+                aria-pressed={historyDomainFilter === opt.id}
+                onClick={() => setHistoryDomainFilter(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="sx-segmented" role="group" aria-label="History forecast type filter">
+            {[
+              { id: 'all', label: 'All Types' },
+              { id: 'test_evaluation', label: 'Test Eval' },
+              { id: 'future', label: 'Future' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`sx-seg-btn ${historyTypeFilter === opt.id ? 'is-active' : ''}`}
+                aria-pressed={historyTypeFilter === opt.id}
+                onClick={() => setHistoryTypeFilter(opt.id)}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {runCompareReports && runCompareReports.length === 2 && (() => {
+          const [repA, repB] = runCompareReports;
+          const ptsA = repA.forecast_data?.points || [];
+          const ptsB = repB.forecast_data?.points || [];
+          const maxLen = Math.min(Math.max(ptsA.length, ptsB.length), 60);
+          const mergedComparePts = Array.from({ length: maxLen }, (_, idx) => ({
+            step: ptsA[idx]?.timestamp ? formatTimestamp(ptsA[idx].timestamp) : (ptsB[idx]?.timestamp ? formatTimestamp(ptsB[idx].timestamp) : `#${idx + 1}`),
+            runA: ptsA[idx]?.predicted != null ? Number(ptsA[idx].predicted) : null,
+            runB: ptsB[idx]?.predicted != null ? Number(ptsB[idx].predicted) : null,
+          }));
+          const rmseA = repA.metrics?.rmse;
+          const rmseB = repB.metrics?.rmse;
+          const maeA = repA.metrics?.mae;
+          const maeB = repB.metrics?.mae;
+          const rmseDiffPct = rmseA != null && rmseB != null && Math.abs(rmseA) > 1e-9 ? ((rmseB - rmseA) / Math.abs(rmseA)) * 100 : null;
+          const maeDiffPct = maeA != null && maeB != null && Math.abs(maeA) > 1e-9 ? ((maeB - maeA) / Math.abs(maeA)) * 100 : null;
+
+          return (
+            <div
+              aria-label="Run comparison panel"
+              style={{
+                marginBottom: 18,
+                padding: 16,
+                borderRadius: 12,
+                background: COLORS.bg.dark,
+                border: `1px solid ${alpha(COLORS.primary, '55')}`,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 14,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ fontSize: 14, fontWeight: 800, color: COLORS.text.primary }}>
+                  Comparing Two Forecast Runs
+                </div>
+                <button type="button" className="sx-btn sx-btn-sm" onClick={() => setRunCompareReports(null)}>
+                  Close Comparison
+                </button>
+              </div>
+
+              <div className="sx-table-wrap">
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                  <thead>
+                    <tr style={{ borderBottom: `1px solid ${COLORS.bg.border}`, color: COLORS.text.muted, textAlign: 'left' }}>
+                      <th style={{ padding: '8px 10px' }}>Metric</th>
+                      <th style={{ padding: '8px 10px', color: modelColor(repA.model), textTransform: 'capitalize' }}>
+                        Run A: {String(repA.model || '').replace(/_/g, ' ')} ({repA.domain})
+                      </th>
+                      <th style={{ padding: '8px 10px', color: modelColor(repB.model), textTransform: 'capitalize' }}>
+                        Run B: {String(repB.model || '').replace(/_/g, ' ')} ({repB.domain})
+                      </th>
+                      <th style={{ padding: '8px 10px' }}>Delta (B vs A)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}` }}>RMSE</td>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, fontFamily: 'var(--font-mono)' }}>{formatNumber(rmseA)}</td>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, fontFamily: 'var(--font-mono)' }}>{formatNumber(rmseB)}</td>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}` }}>
+                        {rmseDiffPct != null ? <TrendValue value={rmseDiffPct} higherIsBetter={false} suffix="%" /> : '—'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}` }}>MAE</td>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, fontFamily: 'var(--font-mono)' }}>{formatNumber(maeA)}</td>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, fontFamily: 'var(--font-mono)' }}>{formatNumber(maeB)}</td>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}` }}>
+                        {maeDiffPct != null ? <TrendValue value={maeDiffPct} higherIsBetter={false} suffix="%" /> : '—'}
+                      </td>
+                    </tr>
+                    <tr>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}` }}>MAPE / R²</td>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, fontFamily: 'var(--font-mono)' }}>{formatMape(repA.metrics?.mape)} / {formatNumber(repA.metrics?.r2, 3)}</td>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, fontFamily: 'var(--font-mono)' }}>{formatMape(repB.metrics?.mape)} / {formatNumber(repB.metrics?.r2, 3)}</td>
+                      <td style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, color: COLORS.text.muted }}>
+                        {ptsA.length} pts vs {ptsB.length} pts
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+
+              {mergedComparePts.length > 0 && (
+                <ResponsiveContainer width="100%" height={220}>
+                  <LineChart data={mergedComparePts} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
+                    <XAxis dataKey="step" tick={{ fill: COLORS.text.muted, fontSize: 10 }} minTickGap={20} />
+                    <YAxis tick={{ fill: COLORS.text.muted, fontSize: 10 }} domain={['auto', 'auto']} />
+                    <Tooltip contentStyle={customTooltipStyle} />
+                    <Legend wrapperStyle={{ fontSize: 12 }} />
+                    <Line type="monotone" dataKey="runA" name={`Run A: ${String(repA.model || '').replace(/_/g, ' ')}`} stroke={modelColor(repA.model)} strokeWidth={2} dot={false} />
+                    <Line type="monotone" dataKey="runB" name={`Run B: ${String(repB.model || '').replace(/_/g, ' ')}`} stroke={modelColor(repB.model)} strokeWidth={2} strokeDasharray="5 3" dot={false} />
+                  </LineChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          );
+        })()}
+
+        {!historyError && !historyLoading && filteredHistoryRuns.length === 0 && (
           <EmptyState
             compact
             icon="▤"
-            title="No forecast runs yet"
-            description="Completed test and future forecast runs appear here automatically."
+            title="No matching forecast runs"
+            description="Adjust history filters or run a forecast to populate history."
           />
         )}
 
-        {historyRuns.length > 0 && (
+        {filteredHistoryRuns.length > 0 && (
           <div className="sx-table-wrap">
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead>
                 <tr style={{ color: COLORS.text.secondary, textAlign: 'left' }}>
+                  <th style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, fontWeight: 700 }}>Compare</th>
                   <th style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, fontWeight: 700 }}>Time</th>
                   <th style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, fontWeight: 700 }}>Domain</th>
                   <th style={{ padding: '8px 10px', borderBottom: `1px solid ${COLORS.bg.border}`, fontWeight: 700 }}>Model</th>
@@ -2573,7 +3156,7 @@ export default function ForecastDashboard({
                 </tr>
               </thead>
               <tbody>
-                {historyRuns.map((run) => {
+                {filteredHistoryRuns.map((run) => {
                   const ts = run.timestamp ? new Date(run.timestamp) : null;
                   const timeLabel = ts && !Number.isNaN(ts.getTime())
                     ? ts.toLocaleString(undefined, {
@@ -2587,6 +3170,7 @@ export default function ForecastDashboard({
                     ? 'Future Forecast'
                     : 'Test Evaluation';
                   const modelLabel = String(run.model || '').replace(/_/g, ' ');
+                  const isPicked = compareRunIds.includes(run.run_id);
                   let metricsLabel = `${run.prediction_count || 0} points`;
                   if (run.forecast_type === 'future' && run.horizon != null) {
                     metricsLabel = `Horizon ${run.horizon} · ${run.prediction_count || 0} points`;
@@ -2596,10 +3180,26 @@ export default function ForecastDashboard({
                     metricsLabel = [rmse, mape].filter(Boolean).join(' · ') || metricsLabel;
                   }
                   return (
-                    <tr key={run.run_id} style={{ color: COLORS.text.primary }}>
+                    <tr key={run.run_id} style={{ color: COLORS.text.primary, background: isPicked ? alpha(COLORS.primary, '12') : 'transparent' }}>
+                      <td style={{ padding: '10px', borderBottom: `1px solid ${COLORS.bg.border}` }}>
+                        <button
+                          type="button"
+                          className={`sx-btn sx-btn-sm ${isPicked ? 'sx-btn-primary' : ''}`}
+                          aria-pressed={isPicked}
+                          aria-label={`Select run ${run.run_id} for comparison`}
+                          onClick={() => toggleRunSelection(run.run_id)}
+                        >
+                          {isPicked ? '✓ Selected' : 'Select'}
+                        </button>
+                      </td>
                       <td style={{ padding: '10px', borderBottom: `1px solid ${COLORS.bg.border}`, whiteSpace: 'nowrap' }}>{timeLabel}</td>
                       <td style={{ padding: '10px', borderBottom: `1px solid ${COLORS.bg.border}`, textTransform: 'capitalize' }}>{run.domain}</td>
-                      <td style={{ padding: '10px', borderBottom: `1px solid ${COLORS.bg.border}`, textTransform: 'capitalize' }}>{modelLabel}</td>
+                      <td style={{ padding: '10px', borderBottom: `1px solid ${COLORS.bg.border}`, textTransform: 'capitalize' }}>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                          <span style={{ width: 8, height: 8, borderRadius: '50%', background: modelColor(run.model) }} />
+                          {modelLabel}
+                        </span>
+                      </td>
                       <td style={{ padding: '10px', borderBottom: `1px solid ${COLORS.bg.border}` }}>{typeLabel}</td>
                       <td style={{ padding: '10px', borderBottom: `1px solid ${COLORS.bg.border}`, color: COLORS.text.secondary }}>{metricsLabel}</td>
                     </tr>
@@ -2611,13 +3211,13 @@ export default function ForecastDashboard({
         )}
       </div>
 
-      {/* ─── 6. Model Comparison & Validation Benchmark ─── */}
+      {/* ─── 6. Model Leaderboard (Validation Metrics Only) ─── */}
       <div className="sx-card" style={{ padding: 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0 }}>
-                Validation-Driven Model Benchmark
+                Model Leaderboard (Validation Metrics Only)
               </h3>
               <span style={{ background: alpha(COLORS.success, '22'), color: COLORS.success, border: `1px solid ${alpha(COLORS.success, '44')}`, borderRadius: 6, padding: '2px 8px', fontSize: 10, fontWeight: 700 }}>
                 Selected on Validation Set
@@ -2685,7 +3285,7 @@ export default function ForecastDashboard({
               </ResponsiveContainer>
             </div>
 
-            {/* Ranking Table */}
+            {/* Ranking Table (Validation Metrics Only) */}
             <div className="sx-table-wrap">
               <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                 <thead>
@@ -2696,7 +3296,7 @@ export default function ForecastDashboard({
                     <th style={{ padding: '10px 12px' }}>Val MAE</th>
                     <th style={{ padding: '10px 12px' }}>Val MAPE</th>
                     <th style={{ padding: '10px 12px' }}>Val R²</th>
-                    <th style={{ padding: '10px 12px' }}>Test RMSE</th>
+                    <th style={{ padding: '10px 12px', textAlign: 'right' }}>Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -2751,8 +3351,17 @@ export default function ForecastDashboard({
                         <td style={{ padding: '12px', fontFamily: "var(--font-mono)", color: COLORS.text.secondary }}>
                           {formatNumber(row.validation_metrics?.r2, 3)}
                         </td>
-                        <td style={{ padding: '12px', fontFamily: "var(--font-mono)", color: COLORS.text.muted }}>
-                          {formatNumber(row.test_metrics?.rmse)}
+                        <td style={{ padding: '12px', textAlign: 'right' }}>
+                          <button
+                            type="button"
+                            className="sx-btn sx-btn-sm"
+                            onClick={() => {
+                              setModel(row.model);
+                              handleRunForecast(row.model, domain);
+                            }}
+                          >
+                            Run Model
+                          </button>
                         </td>
                       </tr>
                     );

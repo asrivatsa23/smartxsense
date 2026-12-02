@@ -52,6 +52,8 @@ pytest-cache-files-*/
 .ruff_cache/
 __pycache__/
 frontend/.vite/
+frontend/test-results/
+frontend/playwright-report/
 *.tmp
 *.temp
 exports/

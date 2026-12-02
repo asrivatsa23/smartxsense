@@ -1,21 +1,33 @@
 import React, { useEffect, useState } from 'react';
 import { fetchSystemSettings } from '../../services/mlApi';
-import { COLORS, alpha } from "../../styles/theme";
-
+import { COLORS, modelColor } from '../../styles/theme';
+import { useToast } from '../common/ToastContext';
+import { CardSkeleton } from '../common/Skeleton';
+import { RunningLabel } from '../common/Spinner';
+import EmptyState from '../common/EmptyState';
 
 export default function SystemSettingsPage() {
+  const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [data, setData] = useState(null);
 
-  const load = async () => {
+  const load = async ({ announce = false } = {}) => {
     setLoading(true);
-    setError(null);
+    setLoadFailed(false);
     try {
       setData(await fetchSystemSettings());
+      if (announce) {
+        showToast({ type: 'success', message: 'System capabilities refreshed.' });
+      }
     } catch (err) {
-      setError(err.message || 'Unable to load system information.');
+      setLoadFailed(true);
       setData(null);
+      showToast({
+        type: 'error',
+        title: 'Settings Load Failed',
+        message: err.message || 'Unable to load system information.',
+      });
     } finally {
       setLoading(false);
     }
@@ -26,30 +38,44 @@ export default function SystemSettingsPage() {
   }, []);
 
   return (
-    <div style={{ maxWidth: 760 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, marginBottom: 20, flexWrap: 'wrap' }}>
+    <div style={{ maxWidth: 820, display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div className="sx-page-header">
         <div>
-          <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900, color: COLORS.text.primary }}>Settings</h2>
+          <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900, color: COLORS.text.primary, letterSpacing: '-0.02em' }}>
+            Settings
+          </h2>
           <p style={{ margin: '6px 0 0', fontSize: 13, color: COLORS.text.secondary }}>
-            Read-only system information from the live application.
+            Live runtime status, open-local mode telemetry, and backend capability flags.
           </p>
         </div>
-        <button type="button" onClick={load} disabled={loading} style={refreshStyle(loading)}>
-          {loading ? 'Refreshing…' : 'Refresh'}
+        <button type="button" className="sx-btn" onClick={() => load({ announce: true })} disabled={loading}>
+          {loading ? <RunningLabel label="Running..." /> : '↻ Refresh'}
         </button>
       </div>
 
-      {error && (
-        <div style={{ background: alpha(COLORS.accent, '18'), border: `1px solid ${alpha(COLORS.accent, '44')}`, borderRadius: 12, padding: 14, color: COLORS.accent, marginBottom: 16 }}>
-          {error}
-        </div>
+      {loading && !data && (
+        <>
+          <CardSkeleton height={160} />
+          <CardSkeleton height={160} />
+        </>
       )}
 
-      {loading && !data && <div style={{ color: COLORS.text.secondary }}>Loading system information…</div>}
+      {!loading && loadFailed && !data && (
+        <EmptyState
+          icon="!"
+          title="System settings unavailable"
+          description="Could not reach the backend settings endpoint."
+          action={
+            <button type="button" className="sx-btn sx-btn-primary" onClick={() => load({ announce: true })}>
+              Retry
+            </button>
+          }
+        />
+      )}
 
       {data && (
         <>
-          <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 14, padding: 18, marginBottom: 16 }}>
+          <div className="sx-card" style={{ padding: 18 }}>
             <div style={{ fontWeight: 700, marginBottom: 12 }}>System Information</div>
             {[
               ['Name', data.application],
@@ -61,20 +87,45 @@ export default function SystemSettingsPage() {
             ))}
           </div>
 
-          <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 14, padding: 18, marginBottom: 16 }}>
+          <div className="sx-card" style={{ padding: 18 }}>
             <div style={{ fontWeight: 700, marginBottom: 12 }}>Application Capabilities</div>
             <Row label="Domains" value={(data.supported_domains || []).join(', ')} />
-            <Row label="Models" value={(data.supported_models || []).join(', ')} />
+            <div style={{ paddingTop: 10 }}>
+              <div style={{ fontSize: 12, color: COLORS.text.muted, marginBottom: 8 }}>Registered Models</div>
+              <div className="sx-pill-group">
+                {(data.supported_models || []).map((mKey) => (
+                  <span
+                    key={mKey}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      fontSize: 12,
+                      fontWeight: 600,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      border: `1px solid ${COLORS.bg.border}`,
+                      background: COLORS.bg.dark,
+                      color: COLORS.text.primary,
+                      textTransform: 'capitalize',
+                    }}
+                  >
+                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: modelColor(mKey) }} />
+                    {String(mKey).replace(/_/g, ' ')}
+                  </span>
+                ))}
+              </div>
+            </div>
           </div>
 
-          <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 14, padding: 18, marginBottom: 16 }}>
+          <div className="sx-card" style={{ padding: 18 }}>
             <div style={{ fontWeight: 700, marginBottom: 12 }}>API Availability</div>
             {Object.entries(data.apis || {}).map(([key, value]) => (
               <Row key={key} label={key.replace(/_/g, ' ')} value={value ? 'Available' : 'Unavailable'} ok={Boolean(value)} />
             ))}
           </div>
 
-          <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 14, padding: 18 }}>
+          <div className="sx-card" style={{ padding: 18 }}>
             <div style={{ fontWeight: 700, marginBottom: 12 }}>Capability Flags</div>
             {Object.entries(data.capabilities || {}).map(([key, value]) => (
               <Row key={key} label={key.replace(/_/g, ' ')} value={value ? 'Enabled' : 'Disabled'} ok={Boolean(value)} />
@@ -93,17 +144,9 @@ function Row({ label, value, ok }) {
   return (
     <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, padding: '8px 0', borderBottom: '1px solid var(--bg-border)', fontSize: 13 }}>
       <span style={{ color: 'var(--text-muted)', textTransform: 'capitalize' }}>{label}</span>
-      <span style={{ color: ok === false ? 'var(--c-accent)' : ok ? 'var(--c-success)' : 'var(--text-primary)', textAlign: 'right' }}>{String(value)}</span>
+      <span style={{ color: ok === false ? 'var(--c-accent)' : ok ? 'var(--c-success)' : 'var(--text-primary)', textAlign: 'right', fontWeight: ok !== undefined ? 700 : 500 }}>
+        {String(value)}
+      </span>
     </div>
   );
 }
-
-const refreshStyle = (disabled) => ({
-  background: 'var(--bg-dark)',
-  border: '1px solid var(--bg-border)',
-  color: 'var(--c-primary)',
-  borderRadius: 10,
-  padding: '8px 14px',
-  fontWeight: 700,
-  cursor: disabled ? 'not-allowed' : 'pointer',
-});

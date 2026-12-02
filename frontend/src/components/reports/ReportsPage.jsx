@@ -5,7 +5,11 @@ import {
   fetchReport,
   fetchReports,
 } from '../../services/mlApi';
-import { COLORS, alpha } from "../../styles/theme";
+import { COLORS, alpha, modelColor } from '../../styles/theme';
+import { useToast } from '../common/ToastContext';
+import { CardSkeleton } from '../common/Skeleton';
+import { RunningLabel } from '../common/Spinner';
+import EmptyState from '../common/EmptyState';
 
 
 const formatMape = (val) => {
@@ -23,13 +27,14 @@ const formatNumber = (val, decimals = 2) => {
   });
 };
 
-export default function ReportsPage() {
+export default function ReportsPage({ initialRunId = null } = {}) {
+  const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [reports, setReports] = useState([]);
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedId, setSelectedId] = useState(initialRunId);
   const [detail, setDetail] = useState(null);
-  const [detailError, setDetailError] = useState(null);
+  const [detailFailed, setDetailFailed] = useState(false);
   const [detailLoading, setDetailLoading] = useState(false);
 
   // Filters
@@ -38,20 +43,29 @@ export default function ReportsPage() {
 
   // Export action state
   const [actionLoading, setActionLoading] = useState(null);
-  const [actionMessage, setActionMessage] = useState(null);
 
-  const load = async () => {
+  const load = async ({ announce = false } = {}) => {
     setLoading(true);
-    setError(null);
+    setLoadFailed(false);
     try {
       const res = await fetchReports({ limit: 50 });
-      setReports(res.reports || []);
-      if (!selectedId && res.reports?.length > 0) {
-        openReport(res.reports[0].run_id);
+      const list = res.reports || [];
+      setReports(list);
+      const preferred = initialRunId || selectedId || list[0]?.run_id || null;
+      if (preferred) {
+        openReport(preferred);
+      }
+      if (announce) {
+        showToast({ type: 'success', message: `Loaded ${list.length} forecast audit reports.` });
       }
     } catch (err) {
-      setError(err.message || 'Unable to load reports.');
+      setLoadFailed(true);
       setReports([]);
+      showToast({
+        type: 'error',
+        title: 'Reports Load Failed',
+        message: err.message || 'Unable to load reports.',
+      });
     } finally {
       setLoading(false);
     }
@@ -61,17 +75,27 @@ export default function ReportsPage() {
     load();
   }, []);
 
+  useEffect(() => {
+    if (initialRunId && initialRunId !== selectedId) {
+      openReport(initialRunId);
+    }
+  }, [initialRunId]);
+
   const openReport = async (runId) => {
     setSelectedId(runId);
     setDetailLoading(true);
-    setDetailError(null);
-    setActionMessage(null);
+    setDetailFailed(false);
     try {
       const data = await fetchReport(runId);
       setDetail(data);
     } catch (err) {
       setDetail(null);
-      setDetailError(err.message || 'Unable to load report detail.');
+      setDetailFailed(true);
+      showToast({
+        type: 'error',
+        title: 'Report Detail Failed',
+        message: err.message || 'Unable to load report detail.',
+      });
     } finally {
       setDetailLoading(false);
     }
@@ -79,12 +103,11 @@ export default function ReportsPage() {
 
   const handleDownloadPdf = async (runId) => {
     setActionLoading('pdf');
-    setActionMessage(null);
     try {
       await downloadReportPdf(runId);
-      setActionMessage({ type: 'success', text: 'PDF audit report downloaded successfully.' });
+      showToast({ type: 'success', message: 'PDF audit report downloaded.' });
     } catch (err) {
-      setActionMessage({ type: 'error', text: err.message || 'Failed to download PDF.' });
+      showToast({ type: 'error', title: 'PDF Export Failed', message: err.message || 'Failed to download PDF.' });
     } finally {
       setActionLoading(null);
     }
@@ -92,12 +115,15 @@ export default function ReportsPage() {
 
   const handleExportData = async (runId, format) => {
     setActionLoading(format);
-    setActionMessage(null);
     try {
       await exportReportData(runId, format);
-      setActionMessage({ type: 'success', text: `${format.toUpperCase()} export downloaded successfully.` });
+      showToast({ type: 'success', message: `${format.toUpperCase()} export downloaded.` });
     } catch (err) {
-      setActionMessage({ type: 'error', text: err.message || `Failed to export ${format.toUpperCase()}.` });
+      showToast({
+        type: 'error',
+        title: 'Export Failed',
+        message: err.message || `Failed to export ${format.toUpperCase()}.`,
+      });
     } finally {
       setActionLoading(null);
     }
@@ -110,9 +136,9 @@ export default function ReportsPage() {
   });
 
   return (
-    <div style={{ maxWidth: 1400, margin: '0 auto', color: COLORS.text.primary }}>
+    <div style={{ maxWidth: 1400, margin: '0 auto', color: COLORS.text.primary, display: 'flex', flexDirection: 'column', gap: 18 }}>
       {/* Header */}
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
+      <div className="sx-page-header">
         <div>
           <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900, letterSpacing: '-0.02em', color: COLORS.text.primary }}>
             Forecast Reports &amp; Audit Log
@@ -123,34 +149,18 @@ export default function ReportsPage() {
         </div>
         <button
           type="button"
-          onClick={load}
+          className="sx-btn"
+          onClick={() => load({ announce: true })}
           disabled={loading}
-          style={{
-            background: COLORS.bg.card,
-            border: `1px solid ${COLORS.bg.border}`,
-            color: COLORS.primary,
-            borderRadius: 10,
-            padding: '8px 16px',
-            fontSize: 13,
-            fontWeight: 700,
-            cursor: loading ? 'not-allowed' : 'pointer',
-            transition: 'all 0.2s',
-          }}
         >
-          {loading ? 'Refreshing…' : '↻ Refresh Reports'}
+          {loading ? <RunningLabel label="Running..." /> : '↻ Refresh Reports'}
         </button>
       </div>
 
-      {error && (
-        <div style={{ background: alpha(COLORS.accent, '18'), border: `1px solid ${alpha(COLORS.accent, '44')}`, borderRadius: 12, padding: 14, color: COLORS.accent, marginBottom: 16 }}>
-          {error}
-        </div>
-      )}
-
       {/* Main Grid: Left Runs Sidebar / Right Detail Panel */}
-      <div style={{ display: 'grid', gridTemplateColumns: '380px 1fr', gap: 20, alignItems: 'start' }}>
+      <div className="sx-reports-grid">
         {/* Left Column: Filter & Runs List */}
-        <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 14, padding: 16 }}>
+        <div className="sx-card" style={{ padding: 16 }}>
           {/* Domain Filters */}
           <div style={{ marginBottom: 12 }}>
             <div style={{ fontSize: 11, fontWeight: 800, color: COLORS.text.muted, letterSpacing: '0.05em', marginBottom: 6 }}>
@@ -221,17 +231,30 @@ export default function ReportsPage() {
           {/* Runs Scroll List */}
           <div style={{ maxHeight: 'calc(100vh - 280px)', overflowY: 'auto', paddingRight: 4 }}>
             {loading && reports.length === 0 && (
-              <div style={{ color: COLORS.text.secondary, padding: 20, textAlign: 'center' }}>Loading reports…</div>
+              <CardSkeleton height={180} />
             )}
-            {!loading && filteredReports.length === 0 && (
-              <div style={{ color: COLORS.text.muted, padding: 20, textAlign: 'center', fontSize: 13 }}>
-                No forecast runs match the active filters.
-              </div>
+            {!loading && loadFailed && reports.length === 0 && (
+              <EmptyState
+                compact
+                icon="!"
+                title="Unable to load reports"
+                description="Verify backend availability and retry."
+                action={<button type="button" className="sx-btn sx-btn-sm" onClick={() => load({ announce: true })}>Retry</button>}
+              />
+            )}
+            {!loading && !loadFailed && filteredReports.length === 0 && (
+              <EmptyState
+                compact
+                icon="▤"
+                title="No matching runs"
+                description="Adjust domain or type filters or run a new forecast."
+              />
             )}
             {filteredReports.map((report) => {
               const isSelected = selectedId === report.run_id;
               const isFuture = report.forecast_type === 'future';
               const isElec = report.domain === 'electricity';
+              const mColor = modelColor(report.model);
 
               return (
                 <button
@@ -243,6 +266,7 @@ export default function ReportsPage() {
                     textAlign: 'left',
                     background: isSelected ? alpha(COLORS.primary, '18') : COLORS.bg.innerBox,
                     border: `1px solid ${isSelected ? COLORS.primary : COLORS.bg.border}`,
+                    borderLeft: `3px solid ${mColor}`,
                     borderRadius: 10,
                     padding: 12,
                     marginBottom: 8,
@@ -305,23 +329,23 @@ export default function ReportsPage() {
         </div>
 
         {/* Right Column: Comprehensive Report Detail View */}
-        <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 14, padding: 20 }}>
+        <div className="sx-card" style={{ padding: 20 }}>
           {!selectedId && (
-            <div style={{ color: COLORS.text.muted, fontSize: 14, textAlign: 'center', padding: '60px 20px' }}>
-              Select a forecast report from the list to view its complete audit analysis.
-            </div>
+            <EmptyState
+              icon="▤"
+              title="No report selected"
+              description="Choose a forecast run from the list on the left to inspect evaluation metrics and export PDF, CSV, or JSON."
+            />
           )}
 
-          {detailLoading && (
-            <div style={{ color: COLORS.primary, padding: '40px 20px', textAlign: 'center', fontSize: 14 }}>
-              Loading report details…
-            </div>
-          )}
+          {detailLoading && <CardSkeleton height={320} />}
 
-          {detailError && (
-            <div style={{ color: COLORS.accent, background: alpha(COLORS.accent, '14'), padding: 14, borderRadius: 10, border: `1px solid ${alpha(COLORS.accent, '33')}` }}>
-              {detailError}
-            </div>
+          {!detailLoading && detailFailed && (
+            <EmptyState
+              icon="!"
+              title="Unable to load report detail"
+              description="Click the run again or refresh the report list."
+            />
           )}
 
           {detail && !detailLoading && (
@@ -370,79 +394,32 @@ export default function ReportsPage() {
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button
                     type="button"
+                    className="sx-btn sx-btn-primary sx-btn-sm"
                     onClick={() => handleDownloadPdf(detail.run_id)}
                     disabled={actionLoading === 'pdf'}
-                    style={{
-                      background: COLORS.primary,
-                      color: COLORS.bg.dark,
-                      border: 'none',
-                      borderRadius: 8,
-                      padding: '7px 14px',
-                      fontSize: 12,
-                      fontWeight: 800,
-                      cursor: actionLoading === 'pdf' ? 'not-allowed' : 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 6,
-                    }}
                   >
-                    {actionLoading === 'pdf' ? 'Generating PDF…' : '↓ Download PDF Report'}
+                    {actionLoading === 'pdf' ? <RunningLabel label="Running..." /> : '↓ Download PDF Report'}
                   </button>
 
                   <button
                     type="button"
+                    className="sx-btn sx-btn-sm"
                     onClick={() => handleExportData(detail.run_id, 'csv')}
                     disabled={actionLoading === 'csv'}
-                    style={{
-                      background: 'transparent',
-                      color: COLORS.text.primary,
-                      border: `1px solid ${COLORS.bg.border}`,
-                      borderRadius: 8,
-                      padding: '7px 12px',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: actionLoading === 'csv' ? 'not-allowed' : 'pointer',
-                    }}
                   >
-                    Export CSV
+                    {actionLoading === 'csv' ? <RunningLabel label="Running..." /> : 'Export CSV'}
                   </button>
 
                   <button
                     type="button"
+                    className="sx-btn sx-btn-sm"
                     onClick={() => handleExportData(detail.run_id, 'json')}
                     disabled={actionLoading === 'json'}
-                    style={{
-                      background: 'transparent',
-                      color: COLORS.text.primary,
-                      border: `1px solid ${COLORS.bg.border}`,
-                      borderRadius: 8,
-                      padding: '7px 12px',
-                      fontSize: 12,
-                      fontWeight: 700,
-                      cursor: actionLoading === 'json' ? 'not-allowed' : 'pointer',
-                    }}
                   >
-                    Export JSON
+                    {actionLoading === 'json' ? <RunningLabel label="Running..." /> : 'Export JSON'}
                   </button>
                 </div>
               </div>
-
-              {actionMessage && (
-                <div
-                  style={{
-                    marginBottom: 16,
-                    padding: '8px 14px',
-                    borderRadius: 8,
-                    fontSize: 12,
-                    fontWeight: 600,
-                    background: actionMessage.type === 'success' ? alpha(COLORS.success, '18') : alpha(COLORS.accent, '18'),
-                    border: `1px solid ${alpha(actionMessage.type === 'success' ? COLORS.success : COLORS.accent, '44')}`,
-                    color: actionMessage.type === 'success' ? COLORS.success : COLORS.accent,
-                  }}
-                >
-                  {actionMessage.text}
-                </div>
-              )}
 
               {/* 1. Forecast Summary Card */}
               {detail.forecast_summary && (
@@ -663,7 +640,7 @@ export default function ReportsPage() {
                     </span>
                   </div>
 
-                  <div style={{ maxHeight: 220, overflowY: 'auto', background: COLORS.bg.innerBox, borderRadius: 10, border: `1px solid ${COLORS.bg.border}` }}>
+                  <div className="sx-table-wrap" style={{ maxHeight: 220, overflowY: 'auto', background: COLORS.bg.innerBox, borderRadius: 10, border: `1px solid ${COLORS.bg.border}` }}>
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                       <thead style={{ position: 'sticky', top: 0, background: COLORS.bg.cardHeader }}>
                         <tr style={{ borderBottom: `1px solid ${COLORS.bg.border}`, color: COLORS.text.muted, textAlign: 'left' }}>

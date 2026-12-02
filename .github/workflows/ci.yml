@@ -31,8 +31,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements-dev.txt
 
-      - name: Generate demo feature datasets
-        run: python scripts/build_demo_features.py
+      - name: Initialize local config, database, and demo features
+        run: python scripts/setup_local.py
 
       - name: Run ML engine tests
         run: python -m pytest tests/ml_engine -q -p no:cacheprovider
@@ -100,8 +100,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r backend/requirements-dev.txt
 
-      - name: Generate demo feature datasets
-        run: python scripts/build_demo_features.py
+      - name: Initialize local config, database, and demo features
+        run: python scripts/setup_local.py
 
       - name: Install frontend dependencies
         working-directory: frontend

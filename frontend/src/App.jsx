@@ -1,358 +1,813 @@
 // SmartXSense: Explainable Hybrid Demand Forecasting Dashboard
-// Main shell + navigation. Operational pages load live API data.
+// Main shell + navigation. All pages and controls load live API data.
 
-import { useState, useEffect } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ForecastDashboard from "./components/forecasting/ForecastDashboard";
 import OverviewDashboard from "./components/overview/OverviewDashboard";
 import ExplainabilityPage from "./components/xai/ExplainabilityPage";
 import ModelsCatalogPage from "./components/models/ModelsCatalogPage";
 import ReportsPage from "./components/reports/ReportsPage";
 import SystemSettingsPage from "./components/settings/SystemSettingsPage";
-import { COLORS, SHADOW, alpha } from "./styles/theme";
+import { COLORS, alpha, modelColor } from "./styles/theme";
 import useTheme from "./hooks/useTheme";
+import { ToastProvider, useToast } from "./components/common/ToastContext";
+import { Spinner } from "./components/common/Spinner";
+import EmptyState from "./components/common/EmptyState";
+import { fetchDashboardSummary, fetchHealthStatus, fetchModelsCatalog } from "./services/mlApi";
 
-
-const notifications = [
-  { id: 1, type: "info", msg: "Demo tip: Retail → Random Forest → Forecast is the core evaluation path.", time: "Guide" },
-  { id: 2, type: "info", msg: "Compare / Auto Select chooses models using validation RMSE only.", time: "Guide" },
-  { id: 3, type: "info", msg: "Future forecasts never include actual values — predicted series only.", time: "Guide" },
-  { id: 4, type: "info", msg: "History and exports store metadata/client downloads — not server filesystem paths.", time: "Guide" },
-];
-
-// ─── Shared Components ────────────────────────────────────────────────────────
 const GlowBadge = ({ children, color = COLORS.primary }) => (
-  <span style={{
-    background: alpha(color, '22'), color, border: `1px solid ${alpha(color, '44')}`,
-    borderRadius: 6, padding: "2px 10px", fontSize: 11, fontWeight: 700,
-    letterSpacing: "0.05em", textTransform: "uppercase",
-  }}>{children}</span>
+  <span
+    style={{
+      background: alpha(color, "1F"),
+      color,
+      border: `1px solid ${alpha(color, "44")}`,
+      borderRadius: 999,
+      padding: "3px 10px",
+      fontSize: 11,
+      fontWeight: 700,
+      letterSpacing: "0.04em",
+      textTransform: "uppercase",
+      whiteSpace: "nowrap",
+    }}
+  >
+    {children}
+  </span>
 );
 
-
-
-
-// ─── Navigation Sidebar ───────────────────────────────────────────────────────
 const NAV_ITEMS = [
-  { id: "home", icon: "🏠", label: "Home" },
-  { id: "dashboard", icon: "📊", label: "Dashboard" },
-  { id: "retail", icon: "🛒", label: "Retail" },
-  { id: "electricity", icon: "⚡", label: "Electricity" },
-  { id: "forecast", icon: "📈", label: "Forecasts" },
-  { id: "xai", icon: "🔍", label: "Explainability" },
-  { id: "models", icon: "🤖", label: "AI Models" },
-  { id: "reports", icon: "📄", label: "Reports" },
-  { id: "settings", icon: "⚙️", label: "Settings" },
+  { id: "home", icon: "⌂", label: "Home", keywords: "landing overview intro capabilities" },
+  { id: "dashboard", icon: "◫", label: "Dashboard", keywords: "kpi metrics summary runs" },
+  { id: "retail", icon: "◪", label: "Retail", keywords: "sales store retail upload forecast" },
+  { id: "electricity", icon: "⚡", label: "Electricity", keywords: "grid load mw power forecast" },
+  { id: "forecast", icon: "↗", label: "Forecasts", keywords: "predict future model compare benchmark" },
+  { id: "xai", icon: "◎", label: "Explainability", keywords: "shap lime drivers attribution" },
+  { id: "models", icon: "◈", label: "AI Models", keywords: "random forest xgboost hybrid arima lstm" },
+  { id: "reports", icon: "▤", label: "Reports", keywords: "pdf csv json audit export" },
+  { id: "settings", icon: "⚙", label: "Settings", keywords: "health api version status capabilities" },
 ];
 
-const Sidebar = ({ active, setActive, collapsed, setCollapsed }) => (
-  <div style={{
-    width: collapsed ? 64 : 220, minHeight: "100vh", background: COLORS.bg.card,
-    borderRight: `1px solid ${COLORS.bg.border}`, display: "flex", flexDirection: "column",
-    transition: "width 0.3s ease", position: "fixed", top: 0, left: 0, zIndex: 100, overflow: "hidden",
-  }}>
-    <div style={{ padding: collapsed ? "20px 16px" : "20px 20px", borderBottom: `1px solid ${COLORS.bg.border}`, display: "flex", alignItems: "center", gap: 10 }}>
-      <div style={{ width: 34, height: 34, borderRadius: 10, background: `linear-gradient(135deg, ${COLORS.primary}, ${COLORS.secondary})`, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 16, flexShrink: 0 }}>⚡</div>
-      {!collapsed && <span style={{ fontWeight: 900, fontSize: 15, color: COLORS.text.primary, whiteSpace: "nowrap", fontFamily: "var(--font-sans)", letterSpacing: "-0.02em" }}>SmartXSense</span>}
-    </div>
-    <nav style={{ flex: 1, padding: "12px 8px" }}>
-      {NAV_ITEMS.map(item => (
-        <button key={item.id} onClick={() => setActive(item.id)} style={{
-          width: "100%", display: "flex", alignItems: "center", gap: 12, padding: collapsed ? "10px 14px" : "10px 14px",
-          borderRadius: 10, border: "none", cursor: "pointer", marginBottom: 2,
-          background: active === item.id ? `linear-gradient(135deg, ${alpha(COLORS.primary, '22')}, ${alpha(COLORS.secondary, '22')})` : "transparent",
-          color: active === item.id ? COLORS.primary : COLORS.text.secondary,
-          fontWeight: active === item.id ? 700 : 400, fontSize: 14, transition: "all 0.15s",
-          borderLeft: active === item.id ? `3px solid ${COLORS.primary}` : "3px solid transparent",
-          textAlign: "left", whiteSpace: "nowrap",
-        }}>
-          <span style={{ fontSize: 18, flexShrink: 0 }}>{item.icon}</span>
-          {!collapsed && item.label}
-        </button>
-      ))}
-    </nav>
-    <button onClick={() => setCollapsed(!collapsed)} style={{
-      margin: 8, border: `1px solid ${COLORS.bg.border}`, borderRadius: 10, background: "transparent",
-      color: COLORS.text.secondary, cursor: "pointer", padding: "8px 12px", fontSize: 13,
-    }}>
-      {collapsed ? "→" : "← Collapse"}
-    </button>
-  </div>
-);
-
-// ─── Top Bar ──────────────────────────────────────────────────────────────────
-const TopBar = ({ page, showNotifs, setShowNotifs, theme, onToggleTheme }) => {
-  const [search, setSearch] = useState("");
-  return (
-    <div style={{
-      height: 62, background: COLORS.bg.card, borderBottom: `1px solid ${COLORS.bg.border}`,
-      display: "flex", alignItems: "center", padding: "0 24px", gap: 16,
-    }}>
-      <div style={{ flex: 1, position: "relative" }}>
-        <span style={{ position: "absolute", left: 12, top: "50%", transform: "translateY(-50%)", color: COLORS.text.muted }}>🔍</span>
-        <input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search forecasts, models, regions…"
-          style={{
-            width: "100%", maxWidth: 360, background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`,
-            borderRadius: 10, padding: "8px 12px 8px 36px", color: COLORS.text.primary, fontSize: 14,
-            outline: "none",
-          }} />
-      </div>
-      <GlowBadge color={COLORS.success}>Open Local</GlowBadge>
-      <div style={{ fontSize: 12, color: COLORS.text.muted, fontFamily: "var(--font-mono)" }}>
-        {new Date().toLocaleString()}
-      </div>
-      <button
-        onClick={onToggleTheme}
-        aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
-        aria-pressed={theme === "light"}
-        title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+const Sidebar = ({ active, onSelectPage, collapsed, setCollapsed, mobileOpen, setMobileOpen }) => (
+  <>
+    <div
+      className={`sx-mobile-backdrop ${mobileOpen ? "is-open" : ""}`}
+      onClick={() => setMobileOpen(false)}
+      aria-hidden={!mobileOpen}
+    />
+    <aside
+      aria-label="Primary navigation"
+      className={`sx-sidebar ${collapsed ? "is-collapsed" : ""} ${mobileOpen ? "is-mobile-open" : ""}`}
+    >
+      <div
         style={{
-          background: "transparent", border: `1px solid ${COLORS.bg.border}`, borderRadius: 10,
-          padding: "7px 12px", color: COLORS.text.secondary, cursor: "pointer", fontSize: 16,
-          display: "flex", alignItems: "center", gap: 6,
+          padding: collapsed ? "18px 14px" : "18px 18px",
+          borderBottom: `1px solid ${COLORS.bg.border}`,
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 10,
         }}
       >
-        <span aria-hidden="true">{theme === "dark" ? "☀️" : "🌙"}</span>
-        <span style={{ fontSize: 12, fontWeight: 600 }}>{theme === "dark" ? "Light" : "Dark"}</span>
+        <button
+          type="button"
+          onClick={() => onSelectPage("dashboard")}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 10,
+            background: "transparent",
+            border: "none",
+            padding: 0,
+            cursor: "pointer",
+            color: COLORS.text.primary,
+          }}
+        >
+          <div
+            style={{
+              width: 34,
+              height: 34,
+              borderRadius: 10,
+              background: `linear-gradient(135deg, ${COLORS.primary}, ${COLORS.secondary})`,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              fontSize: 16,
+              color: "#fff",
+              fontWeight: 800,
+              flexShrink: 0,
+            }}
+          >
+            ⚡
+          </div>
+          {!collapsed && (
+            <span
+              style={{
+                fontWeight: 800,
+                fontSize: 15,
+                color: COLORS.text.primary,
+                whiteSpace: "nowrap",
+                letterSpacing: "-0.02em",
+              }}
+            >
+              SmartXSense
+            </span>
+          )}
+        </button>
+
+        {mobileOpen && (
+          <button
+            type="button"
+            className="sx-btn sx-btn-sm sx-mobile-menu-btn"
+            aria-label="Close navigation menu"
+            onClick={() => setMobileOpen(false)}
+          >
+            ✕
+          </button>
+        )}
+      </div>
+
+      <nav style={{ flex: 1, padding: "12px 8px" }}>
+        {NAV_ITEMS.map((item) => {
+          const isCurrent = active === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              data-nav-id={item.id}
+              aria-current={isCurrent ? "page" : undefined}
+              onClick={() => {
+                onSelectPage(item.id);
+                setMobileOpen(false);
+              }}
+              title={collapsed ? item.label : undefined}
+              style={{
+                width: "100%",
+                display: "flex",
+                alignItems: "center",
+                gap: 12,
+                padding: "10px 12px",
+                borderRadius: 10,
+                border: "none",
+                cursor: "pointer",
+                marginBottom: 3,
+                background: isCurrent
+                  ? `linear-gradient(135deg, ${alpha(COLORS.primary, "24")}, ${alpha(COLORS.secondary, "1C")})`
+                  : "transparent",
+                color: isCurrent ? COLORS.primary : COLORS.text.secondary,
+                fontWeight: isCurrent ? 700 : 500,
+                fontSize: 13.5,
+                borderLeft: isCurrent ? `3px solid ${COLORS.primary}` : "3px solid transparent",
+                textAlign: "left",
+                whiteSpace: "nowrap",
+              }}
+            >
+              <span style={{ fontSize: 16, width: 20, textAlign: "center", flexShrink: 0 }} aria-hidden="true">
+                {item.icon}
+              </span>
+              {!collapsed && <span>{item.label}</span>}
+            </button>
+          );
+        })}
+      </nav>
+
+      <button
+        type="button"
+        className="sx-btn sx-btn-sm"
+        aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+        onClick={() => setCollapsed(!collapsed)}
+        style={{ margin: 10, justifyContent: "center" }}
+      >
+        {collapsed ? "→" : "← Collapse"}
       </button>
-      <button onClick={() => setShowNotifs(!showNotifs)} style={{
-        position: "relative", background: "transparent", border: `1px solid ${COLORS.bg.border}`,
-        borderRadius: 10, padding: "7px 12px", color: COLORS.text.secondary, cursor: "pointer", fontSize: 16,
-      }}>
-        🔔
-        <span style={{
-          position: "absolute", top: 4, right: 4, width: 8, height: 8, borderRadius: "50%",
-          background: COLORS.accent,
-        }} />
-      </button>
-    </div>
+    </aside>
+  </>
+);
+
+const TopBar = ({
+  onSelectPage,
+  onSelectRun,
+  onSelectModel,
+  showActivity,
+  setShowActivity,
+  theme,
+  onToggleTheme,
+  onOpenMobileMenu,
+  healthState,
+  liveModels,
+  recentRuns,
+}) => {
+  const [search, setSearch] = useState("");
+  const [searchFocused, setSearchFocused] = useState(false);
+  const searchWrapRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutside = (e) => {
+      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target)) {
+        setSearchFocused(false);
+      }
+    };
+    document.addEventListener("mousedown", handleOutside);
+    return () => document.removeEventListener("mousedown", handleOutside);
+  }, []);
+
+  const searchResults = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return [];
+    const results = [];
+
+    for (const item of NAV_ITEMS) {
+      if (item.label.toLowerCase().includes(q) || item.keywords.includes(q)) {
+        results.push({
+          key: `nav-${item.id}`,
+          kind: "Page",
+          title: item.label,
+          sub: `Navigate to ${item.label}`,
+          color: COLORS.primary,
+          action: () => onSelectPage(item.id),
+        });
+      }
+    }
+
+    for (const m of liveModels) {
+      const label = `${m.name || ""} ${m.key || ""} ${m.model_type || ""}`.toLowerCase();
+      if (label.includes(q)) {
+        results.push({
+          key: `model-${m.key}`,
+          kind: "Model",
+          title: m.name || m.key,
+          sub: `Forecast with ${m.name || m.key}`,
+          color: modelColor(m.key),
+          action: () => onSelectModel(m.key, m.domains?.[0] || "retail"),
+        });
+      }
+    }
+
+    for (const run of recentRuns) {
+      const text = `${run.domain || ""} ${run.model || ""} ${run.run_id || ""}`.toLowerCase();
+      if (text.includes(q)) {
+        results.push({
+          key: `run-${run.run_id}`,
+          kind: "Run",
+          title: `${String(run.model || "").replace(/_/g, " ")} (${run.domain})`,
+          sub: `Open report ${run.run_id}`,
+          color: modelColor(run.model),
+          action: () => onSelectRun(run.run_id),
+        });
+      }
+    }
+
+    return results.slice(0, 8);
+  }, [search, liveModels, recentRuns, onSelectPage, onSelectModel, onSelectRun]);
+
+  const isHealthy = healthState?.overall === "ok" || healthState?.backend === "ok" || healthState?.status === "ok";
+
+  return (
+    <header className="sx-topbar">
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <button
+          type="button"
+          className="sx-btn sx-btn-sm sx-mobile-menu-btn"
+          aria-label="Open navigation menu"
+          onClick={onOpenMobileMenu}
+        >
+          ☰ Menu
+        </button>
+      </div>
+
+      <div ref={searchWrapRef} className="sx-topbar-search" style={{ flex: 1, maxWidth: 420, position: "relative" }}>
+        <span
+          aria-hidden="true"
+          style={{ position: "absolute", left: 11, top: "50%", transform: "translateY(-50%)", color: COLORS.text.muted, fontSize: 13 }}
+        >
+          ⌕
+        </span>
+        <input
+          type="search"
+          aria-label="Quick search pages, models, or runs"
+          value={search}
+          onFocus={() => setSearchFocused(true)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setSearchFocused(true);
+          }}
+          placeholder="Jump to page, model, or run…"
+          style={{
+            width: "100%",
+            background: COLORS.bg.dark,
+            border: `1px solid ${COLORS.bg.border}`,
+            borderRadius: 10,
+            padding: "8px 32px 8px 32px",
+            color: COLORS.text.primary,
+            fontSize: 13,
+          }}
+        />
+        {search && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            onClick={() => setSearch("")}
+            style={{
+              position: "absolute",
+              right: 8,
+              top: "50%",
+              transform: "translateY(-50%)",
+              background: "transparent",
+              border: "none",
+              color: COLORS.text.muted,
+              cursor: "pointer",
+              fontSize: 15,
+            }}
+          >
+            ×
+          </button>
+        )}
+
+        {searchFocused && search.trim().length > 0 && (
+          <div
+            role="listbox"
+            aria-label="Search results"
+            className="sx-card"
+            style={{
+              position: "absolute",
+              top: "calc(100% + 6px)",
+              left: 0,
+              right: 0,
+              zIndex: 60,
+              padding: 6,
+              maxHeight: 320,
+              overflowY: "auto",
+              boxShadow: "var(--shadow-elev)",
+            }}
+          >
+            {searchResults.length === 0 ? (
+              <div style={{ padding: "10px 12px", fontSize: 12, color: COLORS.text.muted }}>
+                No matching pages, models, or runs for "{search}".
+              </div>
+            ) : (
+              searchResults.map((item) => (
+                <button
+                  key={item.key}
+                  type="button"
+                  role="option"
+                  aria-selected="false"
+                  onClick={() => {
+                    item.action();
+                    setSearch("");
+                    setSearchFocused(false);
+                  }}
+                  style={{
+                    width: "100%",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 10,
+                    padding: "8px 10px",
+                    borderRadius: 8,
+                    border: "none",
+                    background: "transparent",
+                    cursor: "pointer",
+                    textAlign: "left",
+                    color: COLORS.text.primary,
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 600, textTransform: "capitalize" }}>{item.title}</div>
+                    <div style={{ fontSize: 11, color: COLORS.text.muted }}>{item.sub}</div>
+                  </div>
+                  <span
+                    style={{
+                      fontSize: 10,
+                      fontWeight: 700,
+                      color: item.color,
+                      border: `1px solid ${alpha(item.color, "44")}`,
+                      background: alpha(item.color, "18"),
+                      borderRadius: 6,
+                      padding: "2px 7px",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {item.kind}
+                  </span>
+                </button>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+
+      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <button
+          type="button"
+          className="sx-btn sx-btn-sm"
+          onClick={() => onSelectPage("settings")}
+          title="View system health and capabilities"
+        >
+          <span
+            aria-hidden="true"
+            style={{
+              width: 8,
+              height: 8,
+              borderRadius: "50%",
+              background: healthState ? (isHealthy ? COLORS.success : COLORS.warning) : COLORS.text.muted,
+            }}
+          />
+          <span>{healthState ? (isHealthy ? "API Online" : "API Check") : "Connecting"}</span>
+        </button>
+
+        <GlowBadge color={COLORS.success}>Open Local</GlowBadge>
+
+        <button
+          type="button"
+          className="sx-btn sx-btn-sm"
+          onClick={onToggleTheme}
+          aria-label={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          aria-pressed={theme === "light"}
+          title={theme === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+        >
+          <span aria-hidden="true">{theme === "dark" ? "☀️" : "🌙"}</span>
+          <span>{theme === "dark" ? "Light" : "Dark"}</span>
+        </button>
+
+        <button
+          type="button"
+          className="sx-btn sx-btn-sm"
+          aria-label="Toggle recent activity panel"
+          aria-expanded={showActivity}
+          onClick={() => setShowActivity(!showActivity)}
+        >
+          <span>Activity</span>
+          <span
+            style={{
+              fontSize: 11,
+              fontFamily: "var(--font-mono)",
+              padding: "1px 6px",
+              borderRadius: 999,
+              background: alpha(COLORS.primary, "22"),
+              color: COLORS.primary,
+            }}
+          >
+            {recentRuns.length}
+          </span>
+        </button>
+      </div>
+    </header>
   );
 };
 
-// ─── Notification Panel ───────────────────────────────────────────────────────
-const NotifPanel = ({ onClose }) => (
-  <div style={{
-    position: "fixed", top: 70, right: 20, width: 360, background: COLORS.bg.card,
-    border: `1px solid ${COLORS.bg.border}`, borderRadius: 16, zIndex: 200,
-    boxShadow: SHADOW.pop,
-  }}>
-    <div style={{ padding: "14px 18px", borderBottom: `1px solid ${COLORS.bg.border}`, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-      <span style={{ fontWeight: 700, color: COLORS.text.primary, fontSize: 14 }}>Tips (static)</span>
-      <button onClick={onClose} style={{ background: "transparent", border: "none", color: COLORS.text.muted, cursor: "pointer", fontSize: 18 }}>×</button>
-    </div>
-    {notifications.map(n => (
-      <div key={n.id} style={{ padding: "12px 18px", borderBottom: `1px solid ${alpha(COLORS.bg.border, '20')}`, display: "flex", gap: 12 }}>
-        <span style={{ fontSize: 18 }}>
-          {n.type === "alert" ? "🚨" : n.type === "success" ? "✅" : n.type === "warning" ? "⚠️" : "ℹ️"}
-        </span>
-        <div>
-          <div style={{ fontSize: 13, color: COLORS.text.primary, lineHeight: 1.4 }}>{n.msg}</div>
-          <div style={{ fontSize: 11, color: COLORS.text.muted, marginTop: 4 }}>{n.time}</div>
-        </div>
+const ActivityPanel = ({ runs, healthState, loading, onRefresh, onClose, onSelectRun, onSelectPage }) => (
+  <div
+    role="dialog"
+    aria-label="Live Activity and System Health"
+    className="sx-card"
+    style={{
+      position: "fixed",
+      top: 66,
+      right: 16,
+      width: "min(370px, calc(100vw - 24px))",
+      zIndex: 70,
+      boxShadow: "var(--shadow-elev)",
+      overflow: "hidden",
+    }}
+  >
+    <div
+      style={{
+        padding: "12px 16px",
+        borderBottom: `1px solid ${COLORS.bg.border}`,
+        display: "flex",
+        justifyContent: "space-between",
+        alignItems: "center",
+        gap: 8,
+      }}
+    >
+      <span style={{ fontWeight: 700, color: COLORS.text.primary, fontSize: 14 }}>
+        Live Activity &amp; Health
+      </span>
+      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+        <button type="button" className="sx-btn sx-btn-sm" onClick={onRefresh} disabled={loading}>
+          {loading ? <Spinner size={12} /> : "Refresh"}
+        </button>
+        <button
+          type="button"
+          aria-label="Close activity panel"
+          onClick={onClose}
+          style={{
+            background: "transparent",
+            border: "none",
+            color: COLORS.text.muted,
+            cursor: "pointer",
+            fontSize: 18,
+            padding: "2px 6px",
+          }}
+        >
+          ×
+        </button>
       </div>
-    ))}
+    </div>
+
+    <div style={{ padding: "10px 16px", borderBottom: `1px solid ${COLORS.bg.border}`, fontSize: 12, color: COLORS.text.secondary, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+      <span>Backend API: <strong style={{ color: COLORS.success }}>{healthState?.overall || healthState?.backend || healthState?.status || "checking…"}</strong></span>
+      <button
+        type="button"
+        className="sx-btn sx-btn-sm"
+        onClick={() => {
+          onClose();
+          onSelectPage("settings");
+        }}
+      >
+        Settings
+      </button>
+    </div>
+
+    <div style={{ maxHeight: 310, overflowY: "auto" }}>
+      {runs.length === 0 ? (
+        <div style={{ padding: 16 }}>
+          <EmptyState
+            compact
+            icon="↗"
+            title="No recent forecast runs"
+            description="Run a forecast to populate live run notifications."
+          />
+        </div>
+      ) : (
+        runs.map((run) => {
+          const color = modelColor(run.model);
+          return (
+            <button
+              key={run.run_id}
+              type="button"
+              onClick={() => {
+                onClose();
+                onSelectRun(run.run_id);
+              }}
+              style={{
+                width: "100%",
+                padding: "11px 16px",
+                border: "none",
+                borderBottom: `1px solid ${COLORS.bg.border}`,
+                background: "transparent",
+                cursor: "pointer",
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 10,
+                textAlign: "left",
+                color: COLORS.text.primary,
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 600, textTransform: "capitalize" }}>
+                  <span style={{ display: "inline-block", width: 8, height: 8, borderRadius: "50%", background: color, marginRight: 7 }} />
+                  {String(run.model || "").replace(/_/g, " ")} · {run.domain}
+                </div>
+                <div style={{ fontSize: 11, color: COLORS.text.muted, marginTop: 2 }}>
+                  {run.forecast_type === "future" ? `Future (h=${run.horizon ?? "—"})` : "Held-out evaluation"}
+                  {run.timestamp ? ` · ${new Date(run.timestamp).toLocaleTimeString()}` : ""}
+                </div>
+              </div>
+              <span style={{ fontSize: 11, color: COLORS.primary, fontWeight: 700 }}>Open →</span>
+            </button>
+          );
+        })
+      )}
+    </div>
   </div>
 );
 
-// ─── Landing / Home Page ──────────────────────────────────────────────────────
 const HomePage = ({ setActive }) => {
   const features = [
-    { icon: "🧠", title: "Hybrid AI Models", desc: "Tree ensembles, deep sequence models, and statistical baselines for demand forecasting" },
-    { icon: "🔍", title: "Explainable AI", desc: "SHAP/LIME-based insights that reveal why each prediction was made" },
-    { icon: "⚡", title: "End-to-End Forecasting", desc: "Upload datasets, evaluate on held-out tests, then run future horizons locally" },
-    { icon: "🌡️", title: "Weather Integration", desc: "Exogenous variables including temperature, rainfall, and humidity" },
-    { icon: "📊", title: "Interactive Analytics", desc: "Drill down into trends, anomalies, and seasonal patterns" },
-    { icon: "🛡️", title: "Confidence Intervals", desc: "Probabilistic forecasts with uncertainty quantification" },
+    { icon: "◈", title: "Hybrid AI Models", desc: "Tree ensembles, deep sequence models, and statistical baselines validated consistently." },
+    { icon: "◎", title: "Explainable AI", desc: "TreeSHAP and LIME attributions reveal which demand drivers mattered most." },
+    { icon: "↗", title: "End-to-End Pipeline", desc: "Upload CSV/Excel data, validate schema, engineer features, and forecast locally." },
+    { icon: "▤", title: "Audit-Ready Reports", desc: "Inspect held-out evaluations, benchmarks, and export clean PDF, CSV, and JSON." },
   ];
 
   return (
     <div style={{ fontFamily: "var(--font-sans)" }}>
-      {/* Hero */}
-      <div style={{
-        minHeight: "90vh", display: "flex", flexDirection: "column", justifyContent: "center", alignItems: "center",
-        textAlign: "center", padding: "60px 40px", position: "relative", overflow: "hidden",
-      }}>
-        {/* Animated background grid */}
-        <div style={{
-          position: "absolute", inset: 0, zIndex: 0,
-          backgroundImage: `radial-gradient(${alpha(COLORS.primary, '08')} 1px, transparent 1px)`,
-          backgroundSize: "40px 40px",
-        }} />
-        <div style={{
-          position: "absolute", inset: 0, zIndex: 0,
-          background: `radial-gradient(ellipse 60% 50% at 50% 40%, ${alpha(COLORS.secondary, '18')}, transparent)`,
-        }} />
-
-        <div style={{ position: "relative", zIndex: 1, maxWidth: 760 }}>
-          <GlowBadge>Next-Gen Forecasting Platform</GlowBadge>
-          <h1 style={{
-            fontSize: "clamp(32px, 5vw, 58px)", fontWeight: 900, margin: "24px 0 20px",
-            color: COLORS.text.primary, lineHeight: 1.1, letterSpacing: "-0.03em",
-          }}>
+      <div
+        className="sx-card"
+        style={{
+          padding: "clamp(28px, 5vw, 56px) clamp(18px, 4vw, 40px)",
+          textAlign: "center",
+          position: "relative",
+          overflow: "hidden",
+          marginBottom: 20,
+        }}
+      >
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            zIndex: 0,
+            background: `radial-gradient(ellipse 65% 55% at 50% 30%, ${alpha(COLORS.primary, "1A")}, transparent)`,
+          }}
+        />
+        <div style={{ position: "relative", zIndex: 1, maxWidth: 740, margin: "0 auto" }}>
+          <GlowBadge>Explainable Demand Intelligence</GlowBadge>
+          <h1
+            style={{
+              fontSize: "clamp(30px, 5vw, 52px)",
+              fontWeight: 900,
+              margin: "18px 0 14px",
+              color: COLORS.text.primary,
+              lineHeight: 1.1,
+              letterSpacing: "-0.03em",
+            }}
+          >
             <span style={{ color: COLORS.primary }}>SmartX</span>
             <span style={{ color: COLORS.secondary }}>Sense</span>
           </h1>
-          <p style={{ fontSize: 20, color: COLORS.text.secondary, maxWidth: 560, margin: "0 auto 16px", lineHeight: 1.6 }}>
+          <p style={{ fontSize: "clamp(16px, 2.2vw, 20px)", color: COLORS.text.secondary, maxWidth: 560, margin: "0 auto 12px", lineHeight: 1.55 }}>
             Explainable Hybrid Demand Forecasting for Retail &amp; Electricity Systems
           </p>
-          <p style={{ fontSize: 15, color: COLORS.text.muted, maxWidth: 520, margin: "0 auto 40px", lineHeight: 1.7 }}>
-            Harness the power of interpretable AI to predict demand with precision — from store shelves to smart grids. Understand not just <em>what</em> will happen, but <em>why</em>.
+          <p style={{ fontSize: 14, color: COLORS.text.muted, maxWidth: 520, margin: "0 auto 28px", lineHeight: 1.65 }}>
+            Upload time-series datasets, validate quality checks, benchmark models by validation RMSE, and explain every forecast locally with zero barriers.
           </p>
           <div style={{ display: "flex", gap: 12, justifyContent: "center", flexWrap: "wrap" }}>
-            <button onClick={() => setActive("dashboard")} style={{
-              background: `linear-gradient(135deg, ${COLORS.primary}, ${COLORS.secondary})`,
-              border: "none", borderRadius: 12, padding: "14px 32px", color: "#fff",
-              fontWeight: 700, fontSize: 15, cursor: "pointer", transition: "all 0.2s",
-            }}
-              onMouseEnter={e => { e.currentTarget.style.transform = "scale(1.04)"; }}
-              onMouseLeave={e => { e.currentTarget.style.transform = "scale(1)"; }}
-            >
+            <button type="button" className="sx-btn sx-btn-primary" onClick={() => setActive("dashboard")}>
               Open Dashboard →
             </button>
-            <button onClick={() => setActive("xai")} style={{
-              background: "transparent", border: `1px solid ${COLORS.bg.border}`,
-              borderRadius: 12, padding: "14px 32px", color: COLORS.text.primary,
-              fontWeight: 600, fontSize: 15, cursor: "pointer", transition: "all 0.2s",
-            }}>
+            <button type="button" className="sx-btn" onClick={() => setActive("retail")}>
+              Start Retail Forecast
+            </button>
+            <button type="button" className="sx-btn" onClick={() => setActive("xai")}>
               Explore Explainability
             </button>
           </div>
         </div>
-
-        {/* Decorative capability chips (hidden on small layouts; marketing-safe labels only) */}
-        {[
-          { label: "Domains", val: "2", top: "15%", left: "5%", c: COLORS.success },
-          { label: "Model Families", val: "8", top: "25%", right: "4%", c: COLORS.primary },
-          { label: "XAI", val: "SHAP/LIME", bottom: "20%", left: "3%", c: COLORS.secondary },
-          { label: "Storage", val: "File Artifacts", bottom: "30%", right: "3%", c: COLORS.warning },
-        ].map((b, i) => (
-          <div key={i} style={{
-            position: "absolute", ...b, background: COLORS.bg.card,
-            border: `1px solid ${alpha(b.c, '44')}`, borderRadius: 14, padding: "10px 16px",
-            textAlign: "center", zIndex: 1, display: "none",
-          }}>
-            <div style={{ fontSize: 11, color: COLORS.text.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>{b.label}</div>
-            <div style={{ fontSize: 18, fontWeight: 800, color: b.c, fontFamily: "var(--font-mono)" }}>{b.val}</div>
-          </div>
-        ))}
       </div>
 
-      {/* Product capability bar — not live telemetry */}
-      <div style={{
-        display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))",
-        gap: 1, background: COLORS.bg.border, borderTop: `1px solid ${COLORS.bg.border}`, borderBottom: `1px solid ${COLORS.bg.border}`,
-      }}>
+      <div className="sx-kpi-grid" style={{ marginBottom: 20 }}>
         {[
           { label: "Domains", val: "Retail + Electricity" },
           { label: "Core Models", val: "RF · XGB · ARIMA · Hybrid" },
-          { label: "Explainability", val: "SHAP + LIME" },
+          { label: "Explainability", val: "TreeSHAP + LIME" },
           { label: "Workflow", val: "Upload → Forecast → Export" },
-        ].map((s, i) => (
-          <div key={i} style={{ background: COLORS.bg.dark, padding: "22px 24px", textAlign: "center" }}>
-            <div style={{ fontSize: 18, fontWeight: 900, color: COLORS.primary, fontFamily: "var(--font-mono)" }}>{s.val}</div>
-            <div style={{ fontSize: 12, color: COLORS.text.muted, marginTop: 4, textTransform: "uppercase", letterSpacing: "0.06em" }}>{s.label}</div>
+        ].map((item) => (
+          <div key={item.label} className="sx-card" style={{ padding: "16px 18px" }}>
+            <div style={{ fontSize: 11, color: COLORS.text.muted, textTransform: "uppercase", letterSpacing: "0.06em" }}>
+              {item.label}
+            </div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: COLORS.primary, fontFamily: "var(--font-mono)", marginTop: 6 }}>
+              {item.val}
+            </div>
           </div>
         ))}
       </div>
 
-      {/* Features */}
-      <div style={{ padding: "60px 40px" }}>
-        <div style={{ textAlign: "center", marginBottom: 48 }}>
-          <h2 style={{ fontSize: 32, fontWeight: 900, color: COLORS.text.primary, margin: "0 0 12px", letterSpacing: "-0.03em" }}>Platform Capabilities</h2>
-          <p style={{ color: COLORS.text.secondary, fontSize: 16 }}>Everything you need for intelligent demand planning</p>
-        </div>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: 20, maxWidth: 1000, margin: "0 auto" }}>
-          {features.map((f, i) => (
-            <div key={i} style={{
-              background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 16,
-              padding: "24px 24px", transition: "all 0.2s", cursor: "default",
-            }}
-              onMouseEnter={e => { e.currentTarget.style.borderColor = alpha(COLORS.primary, '66'); e.currentTarget.style.transform = "translateY(-3px)"; }}
-              onMouseLeave={e => { e.currentTarget.style.borderColor = COLORS.bg.border; e.currentTarget.style.transform = "translateY(0)"; }}
-            >
-              <div style={{ fontSize: 32, marginBottom: 14 }}>{f.icon}</div>
-              <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: "0 0 8px" }}>{f.title}</h3>
-              <p style={{ fontSize: 14, color: COLORS.text.secondary, margin: 0, lineHeight: 1.6 }}>{f.desc}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      {/* Benefits of XAI */}
-      <div style={{ background: COLORS.bg.card, padding: "60px 40px", borderTop: `1px solid ${COLORS.bg.border}` }}>
-        <div style={{ maxWidth: 900, margin: "0 auto" }}>
-          <h2 style={{ fontSize: 28, fontWeight: 900, color: COLORS.text.primary, textAlign: "center", margin: "0 0 12px" }}>Why Explainable AI?</h2>
-          <p style={{ color: COLORS.text.secondary, textAlign: "center", fontSize: 15, marginBottom: 40 }}>Black boxes breed distrust. SmartXSense shows its work.</p>
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))", gap: 24 }}>
-            {[
-              { title: "Regulatory Compliance", desc: "Meet GDPR, EU AI Act, and sector-specific requirements for model transparency", color: COLORS.primary },
-              { title: "Stakeholder Trust", desc: "Operations and finance teams act confidently when they understand the rationale", color: COLORS.secondary },
-              { title: "Faster Debugging", desc: "Quickly identify data drift, spurious correlations, or model degradation", color: COLORS.success },
-              { title: "Domain Integration", desc: "Human experts validate and override predictions with context the model lacks", color: COLORS.warning },
-            ].map((b, i) => (
-              <div key={i} style={{ borderLeft: `3px solid ${b.color}`, paddingLeft: 20 }}>
-                <h4 style={{ color: b.color, fontSize: 15, fontWeight: 700, margin: "0 0 8px" }}>{b.title}</h4>
-                <p style={{ color: COLORS.text.secondary, fontSize: 13, margin: 0, lineHeight: 1.6 }}>{b.desc}</p>
-              </div>
-            ))}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(230px, 1fr))", gap: 14 }}>
+        {features.map((f) => (
+          <div key={f.title} className="sx-card sx-card-interactive" style={{ padding: 20 }}>
+            <div style={{ fontSize: 24, color: COLORS.primary, marginBottom: 10 }} aria-hidden="true">{f.icon}</div>
+            <h3 style={{ fontSize: 15, fontWeight: 700, color: COLORS.text.primary, margin: "0 0 6px" }}>{f.title}</h3>
+            <p style={{ fontSize: 13, color: COLORS.text.secondary, margin: 0, lineHeight: 1.55 }}>{f.desc}</p>
           </div>
-        </div>
+        ))}
       </div>
     </div>
   );
 };
 
-// ─── Main App ──────────────────────────────────────────────────────────────────
-export default function App() {
+function AppShell() {
   const { theme, toggleTheme } = useTheme();
+  const { showToast } = useToast();
   const [active, setActive] = useState("dashboard");
   const [collapsed, setCollapsed] = useState(false);
-  const [showNotifs, setShowNotifs] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [showActivity, setShowActivity] = useState(false);
+  const [healthState, setHealthState] = useState(null);
+  const [recentRuns, setRecentRuns] = useState([]);
+  const [liveModels, setLiveModels] = useState([]);
+  const [activityLoading, setActivityLoading] = useState(false);
+  const [forecastTarget, setForecastTarget] = useState({ domain: "retail", model: "auto_select", nonce: 0 });
+  const [selectedReportRunId, setSelectedReportRunId] = useState(null);
 
-  const sideW = collapsed ? 64 : 220;
-  const isHome = active === "home";
+  const loadShellTelemetry = useCallback(async ({ announce = false } = {}) => {
+    setActivityLoading(true);
+    try {
+      const [healthRes, dashRes, modelsRes] = await Promise.allSettled([
+        fetchHealthStatus(),
+        fetchDashboardSummary({ recentLimit: 6 }),
+        fetchModelsCatalog(),
+      ]);
+      if (healthRes.status === "fulfilled") setHealthState(healthRes.value);
+      if (dashRes.status === "fulfilled") setRecentRuns(dashRes.value?.recent_runs || []);
+      if (modelsRes.status === "fulfilled") setLiveModels(modelsRes.value?.models || []);
+      if (announce) showToast({ type: "success", message: "Refreshed live system status and activity." });
+    } finally {
+      setActivityLoading(false);
+    }
+  }, [showToast]);
 
-  const pageComponents = {
-    home: <HomePage setActive={setActive} />,
-    dashboard: <OverviewDashboard onNavigate={setActive} />,
-    retail: <ForecastDashboard initialDomain="retail" />,
-    electricity: <ForecastDashboard initialDomain="electricity" />,
-    forecast: <ForecastDashboard initialDomain="retail" />,
-    xai: <ExplainabilityPage />,
-    models: <ModelsCatalogPage />,
-    reports: <ReportsPage />,
-    settings: <SystemSettingsPage />,
+  useEffect(() => {
+    loadShellTelemetry();
+  }, [loadShellTelemetry]);
+
+  const handleSelectPage = useCallback((pageId) => {
+    if (pageId === "retail") {
+      setForecastTarget((prev) => ({ domain: "retail", model: "auto_select", nonce: prev.nonce + 1 }));
+    } else if (pageId === "electricity") {
+      setForecastTarget((prev) => ({ domain: "electricity", model: "auto_select", nonce: prev.nonce + 1 }));
+    }
+    setActive(pageId);
+  }, []);
+
+  const handleOpenForecastWithModel = useCallback((modelKey, domainName = "retail") => {
+    setForecastTarget((prev) => ({
+      domain: domainName,
+      model: modelKey || "auto_select",
+      nonce: prev.nonce + 1,
+    }));
+    setActive("forecast");
+  }, []);
+
+  const handleOpenReport = useCallback((runId) => {
+    setSelectedReportRunId(runId || null);
+    setActive("reports");
+  }, []);
+
+  const renderPage = () => {
+    switch (active) {
+      case "home":
+        return <HomePage setActive={handleSelectPage} />;
+      case "dashboard":
+        return (
+          <OverviewDashboard
+            onNavigate={handleSelectPage}
+            onOpenReport={handleOpenReport}
+            onRunHistoryUpdated={loadShellTelemetry}
+          />
+        );
+      case "retail":
+      case "electricity":
+      case "forecast":
+        return (
+          <ForecastDashboard
+            initialDomain={forecastTarget.domain}
+            initialModel={forecastTarget.model}
+            navigationNonce={forecastTarget.nonce}
+            onNavigateXai={() => handleSelectPage("xai")}
+          />
+        );
+      case "xai":
+        return <ExplainabilityPage />;
+      case "models":
+        return <ModelsCatalogPage onForecastModel={handleOpenForecastWithModel} />;
+      case "reports":
+        return <ReportsPage initialRunId={selectedReportRunId} />;
+      case "settings":
+        return <SystemSettingsPage />;
+      default:
+        return <OverviewDashboard onNavigate={handleSelectPage} onOpenReport={handleOpenReport} />;
+    }
   };
 
   return (
-    <div style={{ minHeight: "100vh", background: COLORS.bg.dark, fontFamily: "var(--font-sans)", color: COLORS.text.primary }}>
-      <style>{`
-        @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700;900&family=Space+Mono:wght@400;700&display=swap');
-        * { box-sizing: border-box; }
-        ::-webkit-scrollbar { width: 6px; }
-        ::-webkit-scrollbar-track { background: ${COLORS.bg.dark}; }
-        ::-webkit-scrollbar-thumb { background: ${COLORS.bg.border}; border-radius: 3px; }
-        input[type=range] { cursor: pointer; }
-        select option { background: ${COLORS.bg.card}; }
-      `}</style>
+    <div className="sx-app-shell">
+      <Sidebar
+        active={active}
+        onSelectPage={handleSelectPage}
+        collapsed={collapsed}
+        setCollapsed={setCollapsed}
+        mobileOpen={mobileOpen}
+        setMobileOpen={setMobileOpen}
+      />
 
-      {/* Sidebar */}
-      <Sidebar active={active} setActive={setActive} collapsed={collapsed} setCollapsed={setCollapsed} />
+      <div className={`sx-main-area ${collapsed ? "is-collapsed" : ""}`}>
+        <TopBar
+          onSelectPage={handleSelectPage}
+          onSelectRun={handleOpenReport}
+          onSelectModel={handleOpenForecastWithModel}
+          showActivity={showActivity}
+          setShowActivity={setShowActivity}
+          theme={theme}
+          onToggleTheme={toggleTheme}
+          onOpenMobileMenu={() => setMobileOpen(true)}
+          healthState={healthState}
+          liveModels={liveModels}
+          recentRuns={recentRuns}
+        />
 
-      {/* Main Content */}
-      <div style={{ marginLeft: sideW, transition: "margin-left 0.3s ease", minHeight: "100vh" }}>
-        {/* TopBar always visible */}
-        <div style={{ position: "sticky", top: 0, zIndex: 50 }}>
-          <TopBar page={active} showNotifs={showNotifs} setShowNotifs={setShowNotifs} theme={theme} onToggleTheme={toggleTheme} />
-        </div>
+        {showActivity && (
+          <ActivityPanel
+            runs={recentRuns}
+            healthState={healthState}
+            loading={activityLoading}
+            onRefresh={() => loadShellTelemetry({ announce: true })}
+            onClose={() => setShowActivity(false)}
+            onSelectRun={handleOpenReport}
+            onSelectPage={handleSelectPage}
+          />
+        )}
 
-        {/* Notification Panel */}
-        {showNotifs && <NotifPanel onClose={() => setShowNotifs(false)} />}
-
-        {/* Page Content */}
-        <div style={{ padding: isHome ? 0 : "32px 32px" }}>
-          {pageComponents[active] || pageComponents.dashboard}
-        </div>
+        <main className="sx-content">{renderPage()}</main>
       </div>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ToastProvider>
+      <AppShell />
+    </ToastProvider>
   );
 }

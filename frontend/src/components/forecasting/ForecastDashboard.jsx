@@ -33,6 +33,26 @@ import {
 } from '../../utils/applicabilityPresentation';
 import { COLORS, alpha, modelColor } from "../../styles/theme";
 import TrendValue from "../common/TrendValue";
+import { useToast } from "../common/ToastContext";
+import { RunningLabel } from "../common/Spinner";
+import { CardSkeleton, KpiGridSkeleton } from "../common/Skeleton";
+import EmptyState from "../common/EmptyState";
+
+const EXPLAINABLE_TREE_MODELS = ['random_forest', 'xgboost', 'trend_xgboost', 'hybrid'];
+
+const MODEL_PILL_OPTIONS = [
+  { key: 'auto_select', label: 'Auto Select', title: 'Select best candidate by validation RMSE' },
+  { key: 'random_forest', label: 'Random Forest', title: 'Tree Ensemble (TreeSHAP supported)' },
+  { key: 'xgboost', label: 'XGBoost', title: 'Gradient Boosted Trees (TreeSHAP supported)' },
+  { key: 'trend_xgboost', label: 'Trend XGBoost', title: 'Piecewise Trend + Detrending (TreeSHAP supported)' },
+  { key: 'hybrid', label: 'Hybrid', title: 'Validation-weighted ensemble (TreeSHAP supported)' },
+  { key: 'arima', label: 'ARIMA', title: 'Statistical autoregressive baseline' },
+  { key: 'sarima', label: 'SARIMA', title: 'Seasonal ARIMA baseline' },
+  { key: 'lstm', label: 'LSTM', title: 'PyTorch Deep Sequence model' },
+  { key: 'cnn_lstm', label: 'CNN-LSTM', title: 'Deep Hybrid Sequence model' },
+  { key: 'naive', label: 'Naive', title: 'Reference persistence baseline' },
+  { key: 'seasonal_naive', label: 'Seasonal Naive', title: 'Periodic reference baseline' },
+];
 
 
 const customTooltipStyle = {
@@ -266,9 +286,15 @@ function renderMarkdownExplanation(text) {
 }
 
 
-export default function ForecastDashboard({ initialDomain = 'retail' }) {
+export default function ForecastDashboard({
+  initialDomain = 'retail',
+  initialModel = 'auto_select',
+  navigationNonce = 0,
+  onNavigateXai,
+} = {}) {
+  const { showToast } = useToast();
   const [domain, setDomain] = useState(initialDomain);
-  const [model, setModel] = useState('auto_select');
+  const [model, setModel] = useState(initialModel || 'auto_select');
 
   // State Management
   const [forecastLoading, setForecastLoading] = useState(false);
@@ -297,13 +323,21 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
   const [futureError, setFutureError] = useState(null);
 
   const [customFeaturesDir, setCustomFeaturesDir] = useState(null);
+  const [uploadedDatasetId, setUploadedDatasetId] = useState(null);
   const [uploadFile, setUploadFile] = useState(null);
   const [uploadDomain, setUploadDomain] = useState(initialDomain);
   const [uploadLoading, setUploadLoading] = useState(false);
+  const [uploadStepBusy, setUploadStepBusy] = useState('');
   const [uploadError, setUploadError] = useState(null);
   const [uploadInfo, setUploadInfo] = useState(null);
   const [uploadValidation, setUploadValidation] = useState(null);
   const [uploadProcess, setUploadProcess] = useState(null);
+
+  const sectionUploadRef = useRef(null);
+  const sectionModelRef = useRef(null);
+  const sectionForecastRef = useRef(null);
+  const sectionExplainRef = useRef(null);
+  const didMountRef = useRef(false);
 
   // Persistent Dataset Registry State
   const [datasetsList, setDatasetsList] = useState([]);
@@ -438,51 +472,64 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
           : exportFutureForecastJson(futureData);
       }
       setExportStatus(`Downloaded ${filename}`);
+      showToast({ type: 'success', message: `Downloaded ${filename}` });
     } catch (err) {
       console.error('Export error:', err);
-      setExportStatus(err.message || 'Export failed.');
+      const msg = err.message || 'Export failed.';
+      setExportStatus(msg);
+      showToast({ type: 'error', title: 'Export Failed', message: msg });
     }
   };
 
-  const loadForecastHistory = async () => {
+  const loadForecastHistory = async ({ announce = false } = {}) => {
     setHistoryLoading(true);
     setHistoryError(null);
     try {
       const res = await fetchForecastHistory({ limit: 20 });
       setHistoryRuns(Array.isArray(res?.runs) ? res.runs : []);
+      if (announce) {
+        showToast({ type: 'success', message: 'Forecast history refreshed.' });
+      }
     } catch (err) {
       console.error('History load error:', err);
-      setHistoryError(err.message || 'Unable to load forecast history.');
+      const msg = err.message || 'Unable to load forecast history.';
+      setHistoryError(msg);
       setHistoryRuns([]);
+      if (announce) {
+        showToast({ type: 'error', title: 'History Load Failed', message: msg });
+      }
     } finally {
       setHistoryLoading(false);
     }
   };
 
-  // Sync state if initialDomain prop changes
-  useEffect(() => {
-    handleDomainSwitch(initialDomain);
-  }, [initialDomain]);
-
-  // Initial forecast on mount: loads datasets and automatically triggers handleDatasetChange for default dataset
+  // Initial forecast on mount: loads datasets and runs initial model
   useEffect(() => {
     const init = async () => {
+      const startModel = initialModel || 'auto_select';
       const list = await loadDatasets(initialDomain);
       const defaultDs = list[0];
       if (defaultDs?.dataset_id) {
-        await handleDatasetChange(defaultDs.dataset_id, initialDomain, 'auto_select');
+        await handleDatasetChange(defaultDs.dataset_id, initialDomain, startModel);
       }
       loadForecastHistory();
+      didMountRef.current = true;
     };
     init();
   }, []);
 
+  // Sync state when navigating explicitly between Retail / Electricity / Models catalog
+  useEffect(() => {
+    if (!didMountRef.current) return;
+    handleDomainSwitch(initialDomain, initialModel || 'auto_select');
+  }, [initialDomain, initialModel, navigationNonce]);
+
   // Clear stale state when domain changes
-  const handleDomainSwitch = async (newDomain) => {
+  const handleDomainSwitch = async (newDomain, preferredModel = 'auto_select') => {
     if (!['retail', 'electricity'].includes(newDomain)) return;
     domainRequestToken.current += 1;
     setDomain(newDomain);
-    setModel('auto_select');
+    setModel(preferredModel);
     setUploadDomain(newDomain);
     setGeoFilters({ country: '', state: '', district: '', region: '', city: '', location: '' });
     setSelectedLocation('');
@@ -502,7 +549,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
     const list = await loadDatasets(newDomain);
     const defaultDs = list[0];
     if (defaultDs?.dataset_id) {
-      await handleDatasetChange(defaultDs.dataset_id, newDomain, 'auto_select');
+      await handleDatasetChange(defaultDs.dataset_id, newDomain, preferredModel);
     }
   };
 
@@ -649,11 +696,18 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
             setAutoSelectedModel('n/a');
             setAutoSelectReason(details);
             setForecastError(null);
+            showToast({
+              type: 'warning',
+              title: 'Limited Training History',
+              message: details?.criterion || 'Not enough observations for auto-selected models at this scope.',
+            });
             return;
           }
           setAutoSelectedModel(null);
           setAutoSelectReason(null);
-          setForecastError(err.message || 'Auto Select comparison failed. Please verify backend service.');
+          const errMsg = err.message || 'Auto Select comparison failed. Please verify backend service.';
+          setForecastError(errMsg);
+          showToast({ type: 'error', title: 'Auto Select Failed', message: errMsg });
           return;
         } finally {
           setCompareLoading(false);
@@ -680,13 +734,14 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
       if (requestToken !== domainRequestToken.current) return;
       setForecastData(res);
       loadForecastHistory();
+      showToast({
+        type: 'success',
+        message: `${String(res.model || actualModel).replace(/_/g, ' ')} forecast completed (${res.prediction_count ?? res.predictions?.length ?? 0} points).`,
+      });
 
       // Trigger SHAP explainability for all supported tree/hybrid models
-      if (['random_forest', 'xgboost', 'trend_xgboost', 'hybrid'].includes(actualModel)) {
+      if (EXPLAINABLE_TREE_MODELS.includes(actualModel)) {
         if (targetDomain === 'electricity') {
-          // For Electricity, display available model-native feature importances immediately
-          // without waiting for the expensive detailed SHAP TreeExplainer calculation.
-          // Detailed SHAP remains available on-demand via the explicit button below.
           if (res?.feature_importances && Object.keys(res.feature_importances).length > 0) {
             setExplainData({
               model: actualModel,
@@ -699,17 +754,16 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
             });
           }
         } else {
-          // Retail and other domains retain existing automatic SHAP calculation unchanged
           fetchExplainability(targetDomain, actualModel, activeFeaturesDir, activeGeo, activeLoc, activeDatasetId);
         }
       }
     } catch (err) {
       console.error('Forecast error:', err);
-      if (isApplicabilityNaError(err.message)) {
-        setForecastError(formatUserFacingError(err.message, err.data || activeGeoMeta, activeLoc));
-      } else {
-        setForecastError(err.message || 'Forecast request failed. Please verify backend service.');
-      }
+      const formatted = isApplicabilityNaError(err.message)
+        ? formatUserFacingError(err.message, err.data || activeGeoMeta, activeLoc)
+        : (err.message || 'Forecast request failed. Please verify backend service.');
+      setForecastError(formatted);
+      showToast({ type: 'error', title: 'Forecast Failed', message: formatted });
     } finally {
       setForecastLoading(false);
     }
@@ -729,14 +783,22 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
         geoFilters,
         featuresDir: getActiveFeaturesDir(),
       });
-      if (requestToken === domainRequestToken.current) setCompareData(res);
+      if (requestToken === domainRequestToken.current) {
+        setCompareData(res);
+        showToast({
+          type: 'success',
+          message: res?.recommended_model
+            ? `Benchmark complete — recommended winner: ${res.recommended_model.replace(/_/g, ' ')}.`
+            : 'Model benchmark completed.',
+        });
+      }
     } catch (err) {
       console.error('Comparison error:', err);
-      if (isApplicabilityNaError(err.message)) {
-        setCompareError(formatUserFacingError(err.message, err.data || geoMeta, selectedLocation));
-      } else {
-        setCompareError(err.message || 'Model comparison request failed. Please verify backend service.');
-      }
+      const msg = isApplicabilityNaError(err.message)
+        ? formatUserFacingError(err.message, err.data || geoMeta, selectedLocation)
+        : (err.message || 'Model comparison request failed. Please verify backend service.');
+      setCompareError(msg);
+      showToast({ type: 'error', title: 'Benchmark Failed', message: msg });
     } finally {
       setCompareLoading(false);
     }
@@ -750,7 +812,14 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
     expGeo = geoFilters,
     expLoc = selectedLocation,
     expDatasetId = undefined,
+    announce = false,
   ) => {
+    if (!EXPLAINABLE_TREE_MODELS.includes(expModel)) {
+      const msg = `TreeSHAP explainability applies only to tree/hybrid models (${EXPLAINABLE_TREE_MODELS.join(', ')}).`;
+      setExplainError(msg);
+      if (announce) showToast({ type: 'warning', message: msg });
+      return;
+    }
     const requestToken = domainRequestToken.current;
     setExplainLoading(true);
     setExplainError(null);
@@ -766,10 +835,15 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
         explanationType: 'global',
         method: 'shap',
       });
-      if (requestToken === domainRequestToken.current) setExplainData(res);
+      if (requestToken === domainRequestToken.current) {
+        setExplainData(res);
+        if (announce) showToast({ type: 'success', message: `SHAP attributions updated for ${expModel.replace(/_/g, ' ')}.` });
+      }
     } catch (err) {
       console.error('Explainability error:', err);
-      setExplainError('Explainability request failed for this model.');
+      const msg = err.message || 'Explainability request failed for this model.';
+      setExplainError(msg);
+      if (announce) showToast({ type: 'error', title: 'Explainability Failed', message: msg });
     } finally {
       setExplainLoading(false);
     }
@@ -781,7 +855,9 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
   const handleRunFutureForecast = async () => {
     const requestToken = domainRequestToken.current;
     if (!isFutureModelSupported) {
-      setFutureError(`Future forecasting is not currently supported for model ${futureModel}.`);
+      const msg = `Future forecasting is not currently supported for model ${futureModel}.`;
+      setFutureError(msg);
+      showToast({ type: 'warning', message: msg });
       return;
     }
     setFutureLoading(true);
@@ -800,9 +876,15 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
       if (requestToken !== domainRequestToken.current) return;
       setFutureData(res);
       loadForecastHistory();
+      showToast({
+        type: 'success',
+        message: `Generated ${res.horizon}-step future forecast using ${futureModel.replace(/_/g, ' ')}.`,
+      });
     } catch (err) {
       console.error('Future forecast error:', err);
-      setFutureError(err.message || 'Future forecast request failed. Please verify backend service.');
+      const msg = err.message || 'Future forecast request failed. Please verify backend service.';
+      setFutureError(msg);
+      showToast({ type: 'error', title: 'Future Forecast Failed', message: msg });
     } finally {
       setFutureLoading(false);
     }
@@ -811,6 +893,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
 
   const handleUseDemoDataset = () => {
     setCustomFeaturesDir(null);
+    setUploadedDatasetId(null);
     setUploadInfo(null);
     setUploadValidation(null);
     setUploadProcess(null);
@@ -818,15 +901,19 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
     setUploadFile(null);
     const demoId = domain === 'retail' ? 'demo_retail' : 'demo_electricity';
     setSelectedDatasetId(demoId);
+    showToast({ type: 'info', message: `Switched back to built-in ${domain} demo dataset.` });
     handleRunForecast(model, domain, demoId);
   };
 
-  const handleUploadAndPrepare = async () => {
+  const handleUploadStep = async () => {
     if (!uploadFile) {
-      setUploadError('Please select a CSV or Excel file to upload.');
-      return;
+      const msg = 'Please select a CSV or Excel file to upload.';
+      setUploadError(msg);
+      showToast({ type: 'warning', message: msg });
+      return null;
     }
     setUploadLoading(true);
+    setUploadStepBusy('upload');
     setUploadError(null);
     setUploadInfo(null);
     setUploadValidation(null);
@@ -840,37 +927,109 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
         datasetId: uploaded.dataset_id,
         previewRows: 5,
       });
+      setUploadedDatasetId(uploaded.dataset_id);
       setUploadInfo({ ...uploaded, columns: detail.columns, preview: detail.preview });
+      showToast({ type: 'success', message: `Uploaded ${uploaded.filename} (${uploaded.row_count} rows).` });
+      return uploaded.dataset_id;
+    } catch (err) {
+      console.error('Upload step error:', err);
+      const msg = err.message || 'Dataset upload failed.';
+      setUploadError(msg);
+      showToast({ type: 'error', title: 'Upload Failed', message: msg });
+      return null;
+    } finally {
+      setUploadLoading(false);
+      setUploadStepBusy('');
+    }
+  };
 
+  const handleValidateStep = async (datasetIdOverride = null) => {
+    const targetId = datasetIdOverride || uploadedDatasetId || selectedDatasetId;
+    if (!targetId) {
+      const msg = 'Upload or choose a dataset before validating.';
+      setUploadError(msg);
+      showToast({ type: 'warning', message: msg });
+      return null;
+    }
+    setUploadLoading(true);
+    setUploadStepBusy('validate');
+    setUploadError(null);
+    try {
       const validation = await validateDataset({
-        datasetId: uploaded.dataset_id,
+        datasetId: targetId,
         domain: uploadDomain,
       });
       setUploadValidation(validation);
+      showToast({
+        type: validation.is_valid ? 'success' : 'warning',
+        message: validation.is_valid ? 'Dataset validation passed.' : 'Dataset validation found issues.',
+      });
+      return validation;
+    } catch (err) {
+      console.error('Validate step error:', err);
+      const msg = err.message || 'Dataset validation failed.';
+      setUploadError(msg);
+      showToast({ type: 'error', title: 'Validation Failed', message: msg });
+      return null;
+    } finally {
+      setUploadLoading(false);
+      setUploadStepBusy('');
+    }
+  };
 
+  const handlePreprocessStep = async (datasetIdOverride = null) => {
+    const targetId = datasetIdOverride || uploadedDatasetId || selectedDatasetId;
+    if (!targetId) {
+      const msg = 'Upload or choose a dataset before preprocessing.';
+      setUploadError(msg);
+      showToast({ type: 'warning', message: msg });
+      return null;
+    }
+    setUploadLoading(true);
+    setUploadStepBusy('preprocess');
+    setUploadError(null);
+    try {
       const processed = await preprocessDataset({
-        datasetId: uploaded.dataset_id,
+        datasetId: targetId,
       });
       setUploadProcess(processed);
-
       if (!processed.features_ready || !processed.features_dir) {
         throw new Error(
           processed.features_error
             || 'Upload cleaned successfully, but forecasting feature splits could not be generated. Use a longer time series.',
         );
       }
-
       setCustomFeaturesDir(processed.features_dir);
       setDomain(uploadDomain);
       setFutureHorizon(FUTURE_HORIZON_PRESETS[uploadDomain]?.[0] || 7);
-      await loadDatasets(uploadDomain, uploaded.dataset_id);
-      await handleDatasetChange(uploaded.dataset_id, uploadDomain, 'auto_select');
+      await loadDatasets(uploadDomain, targetId);
+      await handleDatasetChange(targetId, uploadDomain, model || 'auto_select');
+      showToast({ type: 'success', message: 'Preprocess completed — dataset activated for forecasting.' });
+      return processed;
     } catch (err) {
-      console.error('Upload pipeline error:', err);
-      setUploadError(err.message || 'Dataset upload/processing failed.');
+      console.error('Preprocess step error:', err);
+      const msg = err.message || 'Dataset preprocessing failed.';
+      setUploadError(msg);
+      showToast({ type: 'error', title: 'Preprocess Failed', message: msg });
+      return null;
     } finally {
       setUploadLoading(false);
+      setUploadStepBusy('');
     }
+  };
+
+  const handleUploadAndPrepare = async () => {
+    if (!uploadFile) {
+      const msg = 'Please select a CSV or Excel file to upload.';
+      setUploadError(msg);
+      showToast({ type: 'warning', message: msg });
+      return;
+    }
+    const dsId = await handleUploadStep();
+    if (!dsId) return;
+    const val = await handleValidateStep(dsId);
+    if (!val) return;
+    await handlePreprocessStep(dsId);
   };
 
   // Prepare chart series from predictions[]
@@ -893,125 +1052,172 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
     predicted: item.predicted !== undefined && item.predicted !== null ? Number(item.predicted) : null,
   })) || [];
 
-  const activeModelDisplay = autoSelectedModel
-    ? (autoSelectedModel === 'n/a' ? 'Auto Select (N/A — No Applicable Model)' : `${autoSelectedModel.replace('_', ' ')} (Auto Selected)`)
-    : (forecastData?.model || model).replace('_', ' ');
+  const activeModelKey = (forecastData?.model && forecastData.model !== 'auto_select'
+    ? forecastData.model
+    : (autoSelectedModel && autoSelectedModel !== 'n/a' ? autoSelectedModel : model));
 
-  const isExplainableModel = ['random_forest', 'xgboost', 'trend_xgboost', 'lstm', 'cnn_lstm', 'hybrid'].includes(forecastData?.model || model);
+  const activeModelDisplay = autoSelectedModel
+    ? (autoSelectedModel === 'n/a' ? 'Auto Select (N/A — No Applicable Model)' : `${autoSelectedModel.replace(/_/g, ' ')} (Auto Selected)`)
+    : (forecastData?.model || model).replace(/_/g, ' ');
+
+  const isExplainableModel = EXPLAINABLE_TREE_MODELS.includes(forecastData?.model || activeModelKey);
+
+  const workflowSteps = [
+    {
+      id: 'upload',
+      num: '1',
+      label: 'Upload',
+      done: Boolean(uploadInfo || selectedDatasetId),
+      detail: uploadInfo?.filename || (selectedDatasetId ? 'Demo / Active' : 'Select file'),
+      action: () => sectionUploadRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }),
+    },
+    {
+      id: 'validate',
+      num: '2',
+      label: 'Validate',
+      done: Boolean(uploadValidation?.is_valid || datasetProfile),
+      detail: uploadValidation ? (uploadValidation.is_valid ? 'Passed' : 'Warnings') : (datasetProfile ? 'Profiled' : 'Pending'),
+      action: () => sectionUploadRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }),
+    },
+    {
+      id: 'model',
+      num: '3',
+      label: 'Choose model',
+      done: Boolean(model),
+      detail: activeModelDisplay,
+      action: () => sectionModelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }),
+    },
+    {
+      id: 'forecast',
+      num: '4',
+      label: 'Forecast',
+      done: Boolean(forecastData),
+      detail: forecastData ? `${forecastData.prediction_count ?? chartData.length} pts` : 'Not run',
+      action: () => sectionForecastRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }),
+    },
+    {
+      id: 'explain',
+      num: '5',
+      label: 'Explain',
+      done: Boolean(explainData),
+      detail: isExplainableModel ? (explainData ? 'SHAP ready' : 'Pending') : 'Not TreeSHAP',
+      action: () => sectionExplainRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }),
+    },
+  ];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 22, minWidth: 0, maxWidth: '100%' }}>
+      {/* ─── Workflow Stepper ─── */}
+      <div className="sx-stepper" role="navigation" aria-label="Forecasting workflow steps">
+        {workflowSteps.map((step) => {
+          const isCurrent =
+            (step.id === 'forecast' && forecastLoading)
+            || (step.id === 'explain' && explainLoading)
+            || (step.id === 'upload' && uploadStepBusy === 'upload')
+            || (step.id === 'validate' && uploadStepBusy === 'validate');
+          return (
+            <button
+              key={step.id}
+              type="button"
+              onClick={step.action}
+              className={`sx-step-btn ${isCurrent ? 'is-current' : step.done ? 'is-done' : ''}`}
+            >
+              <span
+                style={{
+                  width: 24,
+                  height: 24,
+                  borderRadius: '50%',
+                  display: 'grid',
+                  placeItems: 'center',
+                  fontSize: 12,
+                  fontWeight: 800,
+                  flexShrink: 0,
+                  background: step.done ? alpha(COLORS.success, '24') : alpha(COLORS.primary, '1A'),
+                  color: step.done ? COLORS.success : COLORS.primary,
+                  border: `1px solid ${step.done ? alpha(COLORS.success, '55') : alpha(COLORS.primary, '44')}`,
+                }}
+              >
+                {step.done ? '✓' : step.num}
+              </span>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 700, color: COLORS.text.primary }}>{step.label}</div>
+                <div style={{ fontSize: 11, color: COLORS.text.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textTransform: 'capitalize' }}>
+                  {step.detail}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </div>
+
       {/* ─── 1. Control Header & Domain Context ─── */}
       <div
+        ref={sectionModelRef}
+        className="sx-card"
         style={{
-          background: COLORS.bg.card,
-          border: `1px solid ${COLORS.bg.border}`,
-          borderRadius: 16,
-          padding: 24,
+          padding: 22,
           display: 'flex',
           flexDirection: 'column',
-          gap: 20,
+          gap: 18,
         }}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
           <div>
-            <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, color: COLORS.text.primary, fontFamily: "var(--font-sans)" }}>
+            <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, color: COLORS.text.primary, fontFamily: "var(--font-sans)", letterSpacing: '-0.02em' }}>
               SmartXSense Forecast Intelligence
             </h1>
             <p style={{ fontSize: 13, color: COLORS.text.secondary, margin: '4px 0 0', maxWidth: 800, lineHeight: 1.5 }}>
               {DOMAIN_CONTEXTS[domain]}
             </p>
           </div>
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
             <button
+              type="button"
+              className="sx-btn sx-btn-primary"
               onClick={() => handleRunForecast(model, domain)}
               disabled={forecastLoading || compareLoading}
-              style={{
-                background: forecastLoading
-                  ? COLORS.bg.border
-                  : `linear-gradient(135deg, ${COLORS.primary}, ${COLORS.secondary})`,
-                color: '#fff',
-                border: 'none',
-                borderRadius: 10,
-                padding: '10px 22px',
-                fontSize: 14,
-                fontWeight: 700,
-                cursor: forecastLoading ? 'not-allowed' : 'pointer',
-                boxShadow: forecastLoading ? 'none' : `0 4px 20px ${alpha(COLORS.primary, '44')}`,
-                transition: 'all 0.2s',
-              }}
             >
-              {forecastLoading ? 'Generating Forecast...' : '⚡ Run Forecast'}
+              {forecastLoading ? <RunningLabel label="Running..." /> : '⚡ Run Forecast'}
             </button>
             <button
+              type="button"
+              className="sx-btn"
               onClick={() => handleRunForecast(model, domain, undefined, true)}
               disabled={forecastLoading || compareLoading}
               title="Force fresh model retraining and update artifact"
-              style={{
-                background: 'transparent',
-                color: COLORS.text.secondary,
-                border: `1px solid ${COLORS.bg.border}`,
-                borderRadius: 10,
-                padding: '10px 14px',
-                fontSize: 13,
-                fontWeight: 600,
-                cursor: forecastLoading || compareLoading ? 'not-allowed' : 'pointer',
-                transition: 'all 0.2s',
-              }}
             >
-              🔄 Retrain
+              {forecastLoading ? <RunningLabel label="Running..." /> : '↻ Retrain'}
             </button>
             <button
+              type="button"
+              className="sx-btn"
               onClick={handleCompareModels}
               disabled={compareLoading}
-              style={{
-                background: 'transparent',
-                color: COLORS.primary,
-                border: `1px solid ${COLORS.primary}`,
-                borderRadius: 10,
-                padding: '10px 20px',
-                fontSize: 14,
-                fontWeight: 700,
-                cursor: compareLoading ? 'not-allowed' : 'pointer',
-                transition: 'all 0.2s',
-              }}
             >
-              {compareLoading ? 'Benchmarking...' : '📊 Compare Models'}
+              {compareLoading ? <RunningLabel label="Running..." /> : '▥ Compare Models'}
             </button>
           </div>
         </div>
 
-        {/* Form Controls */}
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
-          {/* Domain Selector */}
+        {/* Domain Segmented Toggle + Dataset + Status */}
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, alignItems: 'start' }}>
           <div>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
               Target Domain
-            </label>
-            <div style={{ display: 'flex', gap: 8 }}>
+            </div>
+            <div className="sx-segmented" role="group" aria-label="Target domain toggle">
               {[
-                { id: 'retail', label: '🛒 Retail Demand', sub: 'Sales & Inventory' },
-                { id: 'electricity', label: '⚡ Electricity Load', sub: 'Grid System MW' },
+                { id: 'retail', label: 'Retail Demand' },
+                { id: 'electricity', label: 'Electricity Load' },
               ].map((d) => (
                 <button
                   key={d.id}
-                  onClick={() => handleDomainSwitch(d.id)}
-                  style={{
-                    flex: 1,
-                    padding: '10px 14px',
-                    borderRadius: 10,
-                    border: `1px solid ${domain === d.id ? COLORS.primary : COLORS.bg.border}`,
-                    background: domain === d.id ? alpha(COLORS.primary, '18') : COLORS.bg.dark,
-                    color: domain === d.id ? COLORS.primary : COLORS.text.secondary,
-                    cursor: 'pointer',
-                    textAlign: 'left',
-                    fontWeight: 700,
-                    fontSize: 13,
-                    transition: 'all 0.2s',
-                  }}
+                  type="button"
+                  className={`sx-seg-btn ${domain === d.id ? 'is-active' : ''}`}
+                  aria-pressed={domain === d.id}
+                  onClick={() => handleDomainSwitch(d.id, model)}
                 >
-                  <div>{d.label}</div>
-                  <div style={{ fontSize: 11, color: COLORS.text.muted, fontWeight: 400, marginTop: 2 }}>{d.sub}</div>
+                  {d.label}
                 </button>
               ))}
             </div>
@@ -1019,10 +1225,11 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
 
           {/* Dataset Selector */}
           <div>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Dataset {datasetsLoading && '(Loading...)'}
+            <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Active Dataset {datasetsLoading && '(Loading...)'}
             </label>
             <select
+              aria-label="Active dataset"
               value={selectedDatasetId || ''}
               onChange={(e) => handleDatasetChange(e.target.value)}
               disabled={datasetsLoading || datasetsList.length === 0}
@@ -1031,21 +1238,16 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                 background: COLORS.bg.dark,
                 border: `1px solid ${COLORS.bg.border}`,
                 borderRadius: 10,
-                padding: '12px 16px',
+                padding: '10px 14px',
                 color: COLORS.text.primary,
-                fontSize: 14,
+                fontSize: 13.5,
                 fontWeight: 600,
-                outline: 'none',
               }}
             >
               {datasetsList.length === 0 ? (
-
                 <option value="">No datasets available</option>
               ) : (
                 datasetsList.map((d) => {
-                  // Build a meaningful identity suffix for uploaded datasets.
-                  // Prefer content_hash prefix (6 hex chars) so identical files
-                  // resolve to the same label; fall back to dataset_id prefix.
                   let suffix = d.is_demo ? '(Demo)' : '';
                   if (!d.is_demo && d.dataset_id) {
                     const hashPrefix = d.content_hash
@@ -1060,52 +1262,13 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                   );
                 })
               )}
-
-            </select>
-          </div>
-
-          {/* Model Selector */}
-          <div>
-            <label style={{ display: 'block', fontSize: 12, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Forecasting Model
-            </label>
-            <select
-              value={model}
-              onChange={(e) => {
-                const selected = e.target.value;
-                setModel(selected);
-                handleRunForecast(selected, domain);
-              }}
-              style={{
-                width: '100%',
-                background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
-                borderRadius: 10,
-                padding: '12px 16px',
-                color: COLORS.text.primary,
-                fontSize: 14,
-                fontWeight: 600,
-                outline: 'none',
-              }}
-            >
-              <option value="auto_select">⚡ Auto Select / Best Model (Validation Recommended)</option>
-              <option value="naive">Naive (Reference Baseline)</option>
-              <option value="seasonal_naive">Seasonal Naive (Periodic Baseline)</option>
-              <option value="arima">ARIMA (Autoregressive Integrated Moving Average)</option>
-              <option value="sarima">SARIMA (Seasonal ARIMA)</option>
-              <option value="random_forest">Random Forest (Tree Ensemble)</option>
-              <option value="xgboost">XGBoost (Gradient Boosted Trees)</option>
-              <option value="trend_xgboost">Trend XGBoost (Piecewise Trend + Detrending)</option>
-              <option value="lstm">LSTM (PyTorch Deep Sequence)</option>
-              <option value="cnn_lstm">CNN-LSTM (Deep Hybrid Sequence)</option>
-              <option value="hybrid">Hybrid Ensemble (Validation-Weighted)</option>
             </select>
           </div>
 
           {/* Active Status Display */}
-          <div style={{ background: COLORS.bg.dark, borderRadius: 10, padding: '12px 16px', border: `1px solid ${COLORS.bg.border}`, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
-            <div style={{ fontSize: 11, color: COLORS.text.muted, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Dataset & Artifact Status</div>
-            <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.text.primary, marginTop: 4, fontFamily: "var(--font-mono)" }}>
+          <div style={{ background: COLORS.bg.dark, borderRadius: 10, padding: '10px 14px', border: `1px solid ${COLORS.bg.border}`, display: 'flex', flexDirection: 'column', justifyContent: 'center' }}>
+            <div style={{ fontSize: 11, color: COLORS.text.muted, textTransform: 'uppercase', letterSpacing: '0.05em' }}>Dataset &amp; Artifact Status</div>
+            <div style={{ fontSize: 13.5, fontWeight: 700, color: COLORS.text.primary, marginTop: 4, fontFamily: "var(--font-mono)" }}>
               {(() => {
                 const activeDs = datasetsList.find((d) => d.dataset_id === selectedDatasetId);
                 if (activeDs) {
@@ -1114,14 +1277,53 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                 return customFeaturesDir ? 'Uploaded Dataset' : `Demo Dataset: ${domain.toUpperCase()}`;
               })()}
             </div>
-            <div style={{ fontSize: 12, color: COLORS.text.secondary, marginTop: 2, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <span>Active Model: <span style={{ color: COLORS.primary, fontWeight: 700, textTransform: 'capitalize' }}>{activeModelDisplay}</span></span>
+            <div style={{ fontSize: 12, color: COLORS.text.secondary, marginTop: 3, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span>
+                Active Model:{' '}
+                <span style={{ color: modelColor(activeModelKey), fontWeight: 700, textTransform: 'capitalize' }}>
+                  {activeModelDisplay}
+                </span>
+              </span>
               {forecastData?.execution && (
                 <span style={{ fontSize: 11, color: forecastData.execution.artifact_reused ? COLORS.success : COLORS.warning, fontWeight: 700 }}>
-                  {forecastData.execution.artifact_reused ? '⚡ Artifact Reused' : '🏋️ Model Trained'} ({forecastData.execution.execution_time_ms} ms)
+                  {forecastData.execution.artifact_reused ? 'Artifact Reused' : 'Model Trained'} ({forecastData.execution.execution_time_ms} ms)
                 </span>
               )}
             </div>
+          </div>
+        </div>
+
+        {/* Pill Model Selector */}
+        <div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+            Forecasting Model
+          </div>
+          <div className="sx-pill-group" role="group" aria-label="Forecasting model selector">
+            {MODEL_PILL_OPTIONS.map((opt) => {
+              const color = opt.key === 'auto_select' ? COLORS.primary : modelColor(opt.key);
+              const selected = model === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  data-model-pill={opt.key}
+                  className={`sx-pill ${selected ? 'is-active' : ''}`}
+                  aria-pressed={selected}
+                  title={opt.title}
+                  onClick={() => {
+                    setModel(opt.key);
+                    handleRunForecast(opt.key, domain);
+                  }}
+                  style={{
+                    borderColor: selected ? color : undefined,
+                    background: selected ? alpha(color, '1C') : undefined,
+                  }}
+                >
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
+                  <span>{opt.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -1566,38 +1768,39 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
 
 
         {/* Dataset Upload (optional — demo datasets remain default) */}
-        <div style={{ marginTop: 4, background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 12, padding: 16 }}>
+        <div
+          ref={sectionUploadRef}
+          style={{ marginTop: 4, background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 12, padding: 16 }}
+        >
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
             <div>
-              <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.text.primary }}>Dataset Upload</div>
+              <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.text.primary }}>Dataset Upload &amp; Preparation</div>
               <div style={{ fontSize: 12, color: COLORS.text.secondary, marginTop: 2 }}>
-                Optional CSV/Excel upload using the existing preprocessing + feature-engineering pipeline. Demo datasets stay available.
+                Upload a CSV/Excel file, validate schema, preprocess feature splits, or reset to built-in demo datasets.
               </div>
             </div>
             <button
+              type="button"
+              className="sx-btn sx-btn-sm"
               onClick={handleUseDemoDataset}
-              style={{
-                background: 'transparent',
-                border: `1px solid ${COLORS.bg.border}`,
-                color: COLORS.text.secondary,
-                borderRadius: 8,
-                padding: '8px 12px',
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
-              }}
+              disabled={uploadLoading}
             >
               Use Demo Dataset
             </button>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12, alignItems: 'end' }}>
             <div>
               <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 6 }}>FILE</label>
               <input
                 type="file"
+                aria-label="Upload dataset file"
                 accept=".csv,.xlsx"
                 onChange={(e) => {
                   setUploadFile(e.target.files?.[0] || null);
+                  setUploadedDatasetId(null);
+                  setUploadInfo(null);
+                  setUploadValidation(null);
+                  setUploadProcess(null);
                   setUploadError(null);
                 }}
                 style={{ width: '100%', color: COLORS.text.secondary, fontSize: 12 }}
@@ -1606,6 +1809,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
             <div>
               <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 6 }}>DOMAIN</label>
               <select
+                aria-label="Upload domain"
                 value={uploadDomain}
                 onChange={(e) => setUploadDomain(e.target.value)}
                 style={{
@@ -1622,22 +1826,38 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                 <option value="electricity">Electricity</option>
               </select>
             </div>
-            <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
-                onClick={handleUploadAndPrepare}
-                disabled={uploadLoading}
-                style={{
-                  width: '100%',
-                  background: uploadLoading ? COLORS.bg.border : `linear-gradient(135deg, ${COLORS.success}, ${COLORS.primary})`,
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 8,
-                  padding: '10px 14px',
-                  fontWeight: 700,
-                  cursor: uploadLoading ? 'not-allowed' : 'pointer',
-                }}
+                type="button"
+                className="sx-btn sx-btn-sm"
+                onClick={() => handleUploadStep()}
+                disabled={uploadLoading || !uploadFile}
               >
-                {uploadLoading ? 'Uploading & Preparing...' : 'Upload → Validate → Prepare'}
+                {uploadStepBusy === 'upload' ? <RunningLabel label="Running..." /> : '1. Upload'}
+              </button>
+              <button
+                type="button"
+                className="sx-btn sx-btn-sm"
+                onClick={() => handleValidateStep()}
+                disabled={uploadLoading || (!uploadedDatasetId && !selectedDatasetId)}
+              >
+                {uploadStepBusy === 'validate' ? <RunningLabel label="Running..." /> : '2. Validate'}
+              </button>
+              <button
+                type="button"
+                className="sx-btn sx-btn-sm"
+                onClick={() => handlePreprocessStep()}
+                disabled={uploadLoading || (!uploadedDatasetId && !selectedDatasetId)}
+              >
+                {uploadStepBusy === 'preprocess' ? <RunningLabel label="Running..." /> : '3. Preprocess'}
+              </button>
+              <button
+                type="button"
+                className="sx-btn sx-btn-primary sx-btn-sm"
+                onClick={handleUploadAndPrepare}
+                disabled={uploadLoading || !uploadFile}
+              >
+                {uploadLoading && !uploadStepBusy ? <RunningLabel label="Running..." /> : 'Upload → Validate → Prepare'}
               </button>
             </div>
           </div>
@@ -1646,9 +1866,6 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
               Selected: <strong style={{ color: COLORS.text.primary }}>{uploadFile.name}</strong>
               {' · '}{(uploadFile.size / 1024).toFixed(1)} KB
             </div>
-          )}
-          {uploadError && (
-            <div style={{ marginTop: 10, color: COLORS.accent, fontSize: 13 }}>⚠️ {uploadError}</div>
           )}
           {uploadInfo && (
             <div style={{ marginTop: 10, fontSize: 12, color: COLORS.text.secondary, lineHeight: 1.6 }}>
@@ -1825,7 +2042,14 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
             label: 'RMSE',
             title: 'Root Mean Squared Error',
             value: formatNumber(forecastData?.test_metrics?.rmse),
-            sub: forecastData?.baseline_metrics ? `Baseline: ${formatNumber(forecastData.baseline_metrics.rmse)} (${forecastData.improvement_pct ?? 0}% imp)` : null,
+            sub: forecastData?.baseline_metrics ? (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
+                <span>Baseline: {formatNumber(forecastData.baseline_metrics.rmse)}</span>
+                {forecastData.improvement_pct != null && (
+                  <TrendValue value={Number(forecastData.improvement_pct)} suffix="% vs baseline" />
+                )}
+              </span>
+            ) : null,
             desc: 'Root mean squared error penalizing larger forecasting deviations.',
             color: COLORS.secondary,
           },
@@ -2026,10 +2250,10 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                 <div key={comp} style={{ background: COLORS.bg.dark, borderRadius: 10, padding: '10px 14px', border: `1px solid ${COLORS.bg.border}` }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, fontWeight: 700, color: COLORS.text.primary, marginBottom: 6 }}>
                     <span style={{ textTransform: 'capitalize' }}>{comp.replace('_', ' ')}</span>
-                    <span style={{ color: COLORS.primary, fontFamily: "var(--font-mono)" }}>{pct.toFixed(1)}%</span>
+                    <span style={{ color: modelColor(comp), fontFamily: "var(--font-mono)" }}>{pct.toFixed(1)}%</span>
                   </div>
                   <div style={{ background: COLORS.bg.border, height: 6, borderRadius: 3, overflow: 'hidden' }}>
-                    <div style={{ width: `${pct}%`, height: '100%', background: `linear-gradient(90deg, ${COLORS.primary}, ${COLORS.secondary})`, borderRadius: 3 }} />
+                    <div style={{ width: `${pct}%`, height: '100%', background: modelColor(comp), borderRadius: 3 }} />
                   </div>
                 </div>
               );
@@ -2046,10 +2270,10 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
       )}
 
       {/* ─── 5. Actual vs Predicted Line Chart ─── */}
-      <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 16, padding: 24 }}>
+      <div ref={sectionForecastRef} className="sx-card" style={{ padding: 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
+            <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
               <span>Actual vs Predicted Demand Series (Held-Out Test Set)</span>
               {selectedLocation && (
                 <span style={{ fontSize: 12, fontWeight: 700, color: COLORS.success, background: alpha(COLORS.success, '20'), padding: '2px 8px', borderRadius: 6, border: `1px solid ${alpha(COLORS.success, '44')}` }}>
@@ -2070,10 +2294,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
 
 
         {forecastLoading ? (
-          <div style={{ height: 320, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: COLORS.text.secondary }}>
-            <div style={{ fontSize: 32, marginBottom: 12 }}>⚡</div>
-            <div>Executing model inference & computing predictions...</div>
-          </div>
+          <CardSkeleton height={340} />
         ) : chartData.length > 0 ? (
           <ResponsiveContainer width="100%" height={340}>
             <LineChart data={chartData} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
@@ -2087,12 +2308,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
               <YAxis tick={{ fill: COLORS.text.muted, fontSize: 11 }} domain={['auto', 'auto']} />
               <Tooltip
                 contentStyle={customTooltipStyle}
-                formatter={(val, name, entry) => {
-                  if (name === 'Actual Ground Truth' || name === 'Predicted Forecast') {
-                    return [formatNumber(val), name];
-                  }
-                  return [formatNumber(val), name];
-                }}
+                formatter={(val, name) => [formatNumber(val), name]}
                 labelFormatter={(label, payload) => {
                   const pt = payload && payload[0]?.payload;
                   if (pt && pt.absError !== null) {
@@ -2106,8 +2322,8 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                 type="monotone"
                 dataKey="actual"
                 name="Actual Ground Truth"
-                stroke={COLORS.primary}
-                strokeWidth={2.5}
+                stroke={COLORS.text.primary}
+                strokeWidth={2}
                 dot={false}
                 activeDot={{ r: 5 }}
               />
@@ -2115,7 +2331,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                 type="monotone"
                 dataKey="predicted"
                 name="Predicted Forecast"
-                stroke={COLORS.accent}
+                stroke={modelColor(activeModelKey)}
                 strokeWidth={2.5}
                 strokeDasharray="4 4"
                 dot={false}
@@ -2124,10 +2340,20 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
             </LineChart>
           </ResponsiveContainer>
         ) : (
-          <div style={{ height: 260, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', color: COLORS.text.muted }}>
-            <div style={{ fontSize: 28, marginBottom: 8 }}>📊</div>
-            <div>Select a domain and forecasting model, then run a forecast to view model performance and predictions.</div>
-          </div>
+          <EmptyState
+            icon="↗"
+            title="No test forecast plotted yet"
+            description="Choose a domain, dataset, and model above, then click Run Forecast to generate held-out evaluation predictions."
+            action={
+              <button
+                type="button"
+                className="sx-btn sx-btn-primary sx-btn-sm"
+                onClick={() => handleRunForecast(model, domain)}
+              >
+                ⚡ Run Forecast
+              </button>
+            }
+          />
         )}
       </div>
 
@@ -2243,36 +2469,20 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
           </div>
           <div style={{ display: 'flex', alignItems: 'flex-end' }}>
             <button
+              type="button"
+              className="sx-btn sx-btn-primary"
+              style={{ width: '100%' }}
               onClick={handleRunFutureForecast}
               disabled={futureLoading || !isFutureModelSupported}
-              style={{
-                width: '100%',
-                background: futureLoading || !isFutureModelSupported
-                  ? COLORS.bg.border
-                  : `linear-gradient(135deg, ${COLORS.warning}, ${COLORS.accent})`,
-                color: '#fff',
-                border: 'none',
-                borderRadius: 10,
-                padding: '12px 18px',
-                fontSize: 14,
-                fontWeight: 700,
-                cursor: futureLoading || !isFutureModelSupported ? 'not-allowed' : 'pointer',
-              }}
             >
-              {futureLoading ? 'Generating Future Forecast...' : 'Run Future Forecast'}
+              {futureLoading ? <RunningLabel label="Running..." /> : 'Run Future Forecast'}
             </button>
           </div>
         </div>
 
         {!isFutureModelSupported && (
-          <div style={{ background: alpha(COLORS.accent, '15'), border: `1px solid ${alpha(COLORS.accent, '44')}`, borderRadius: 10, padding: '10px 14px', color: COLORS.accent, fontSize: 13, marginBottom: 12 }}>
-            Future forecasting is not currently supported for model {futureModel}. Choose Random Forest, XGBoost, or Hybrid{domain === 'electricity' ? ' (or ARIMA / SARIMA / Trend XGBoost)' : ''}.
-          </div>
-        )}
-
-        {futureError && (
-          <div style={{ background: alpha(COLORS.accent, '18'), border: `1px solid ${alpha(COLORS.accent, '44')}`, borderRadius: 10, padding: '12px 14px', color: COLORS.accent, fontSize: 13, marginBottom: 12 }}>
-            ⚠️ {futureError}
+          <div style={{ background: alpha(COLORS.warning, '14'), border: `1px solid ${alpha(COLORS.warning, '44')}`, borderRadius: 10, padding: '10px 14px', color: COLORS.warning, fontSize: 13, marginBottom: 12 }}>
+            Future recursive rollout is not supported for {futureModel.replace(/_/g, ' ')}. Choose Random Forest, XGBoost, or Hybrid{domain === 'electricity' ? ' (or ARIMA / SARIMA / Trend XGBoost)' : ''}.
           </div>
         )}
 
@@ -2290,9 +2500,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
         )}
 
         {futureLoading ? (
-          <div style={{ height: 260, display: 'flex', alignItems: 'center', justifyContent: 'center', color: COLORS.text.secondary }}>
-            Generating recursive future predictions...
-          </div>
+          <CardSkeleton height={280} />
         ) : futureChartData.length > 0 ? (
           <ResponsiveContainer width="100%" height={300}>
             <LineChart data={futureChartData} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
@@ -2305,7 +2513,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                 type="monotone"
                 dataKey="predicted"
                 name="Future Predicted"
-                stroke={COLORS.warning}
+                stroke={modelColor(futureModel)}
                 strokeWidth={2.5}
                 dot={{ r: 3 }}
                 activeDot={{ r: 5 }}
@@ -2313,14 +2521,17 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
             </LineChart>
           </ResponsiveContainer>
         ) : (
-          <div style={{ height: 180, display: 'flex', alignItems: 'center', justifyContent: 'center', color: COLORS.text.muted, fontSize: 13 }}>
-            Select a supported model and horizon, then run a future forecast.
-          </div>
+          <EmptyState
+            compact
+            icon="↗"
+            title="No future forecast generated"
+            description="Select a supported model and horizon above, then click Run Future Forecast."
+          />
         )}
       </div>
 
       {/* ─── 5c. Forecast History ─── */}
-      <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 16, padding: 24 }}>
+      <div className="sx-card" style={{ padding: 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
           <div>
             <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0 }}>
@@ -2331,37 +2542,26 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
             </p>
           </div>
           <button
-            onClick={loadForecastHistory}
+            type="button"
+            className="sx-btn sx-btn-sm"
+            onClick={() => loadForecastHistory({ announce: true })}
             disabled={historyLoading}
-            style={{
-              background: COLORS.bg.dark,
-              border: `1px solid ${COLORS.bg.border}`,
-              color: COLORS.primary,
-              borderRadius: 10,
-              padding: '8px 14px',
-              fontSize: 13,
-              fontWeight: 700,
-              cursor: historyLoading ? 'not-allowed' : 'pointer',
-            }}
           >
-            {historyLoading ? 'Refreshing...' : 'Refresh History'}
+            {historyLoading ? <RunningLabel label="Running..." /> : '↻ Refresh History'}
           </button>
         </div>
 
-        {historyError && (
-          <div style={{ background: alpha(COLORS.accent, '18'), border: `1px solid ${alpha(COLORS.accent, '44')}`, borderRadius: 10, padding: '12px 14px', color: COLORS.accent, fontSize: 13, marginBottom: 12 }}>
-            {historyError}
-          </div>
-        )}
-
         {!historyError && !historyLoading && historyRuns.length === 0 && (
-          <div style={{ padding: '18px 0', color: COLORS.text.muted, fontSize: 13 }}>
-            No forecast runs yet.
-          </div>
+          <EmptyState
+            compact
+            icon="▤"
+            title="No forecast runs yet"
+            description="Completed test and future forecast runs appear here automatically."
+          />
         )}
 
         {historyRuns.length > 0 && (
-          <div style={{ overflowX: 'auto' }}>
+          <div className="sx-table-wrap">
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
               <thead>
                 <tr style={{ color: COLORS.text.secondary, textAlign: 'left' }}>
@@ -2412,10 +2612,10 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
       </div>
 
       {/* ─── 6. Model Comparison & Validation Benchmark ─── */}
-      <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 16, padding: 24 }}>
+      <div className="sx-card" style={{ padding: 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0 }}>
                 Validation-Driven Model Benchmark
               </h3>
@@ -2435,7 +2635,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                     fontFamily: "var(--font-mono)",
                   }}
                 >
-                  {compareData.benchmark_execution.reused ? '⚡ Benchmark Reused' : '🏋️ Benchmark Computed'} ({compareData.benchmark_execution.execution_time_ms} ms)
+                  {compareData.benchmark_execution.reused ? 'Benchmark Reused' : 'Benchmark Computed'} ({compareData.benchmark_execution.execution_time_ms} ms)
                 </span>
               )}
             </div>
@@ -2444,26 +2644,16 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
             </p>
           </div>
           <button
+            type="button"
+            className="sx-btn sx-btn-sm"
             onClick={handleCompareModels}
             disabled={compareLoading}
-            style={{
-              background: COLORS.bg.dark,
-              border: `1px solid ${COLORS.bg.border}`,
-              color: COLORS.primary,
-              borderRadius: 8,
-              padding: '6px 14px',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: compareLoading ? 'not-allowed' : 'pointer',
-            }}
           >
-            {compareLoading ? 'Benchmarking...' : 'Refresh Benchmark'}
+            {compareLoading ? <RunningLabel label="Running..." /> : '↻ Refresh Benchmark'}
           </button>
         </div>
 
-        {compareError && (
-          <div style={{ color: COLORS.accent, fontSize: 13, marginBottom: 12 }}>⚠️ {compareError}</div>
-        )}
+        {compareLoading && !compareData && <CardSkeleton height={240} />}
 
         {compareData?.ranking ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
@@ -2496,7 +2686,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
             </div>
 
             {/* Ranking Table */}
-            <div style={{ overflowX: 'auto' }}>
+            <div className="sx-table-wrap">
               <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 13 }}>
                 <thead>
                   <tr style={{ borderBottom: `1px solid ${COLORS.bg.border}`, color: COLORS.text.muted }}>
@@ -2579,11 +2769,11 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
       </div>
 
       {/* ─── 7. Explainable AI (Top Forecast Drivers) ─── */}
-      <div style={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 16, padding: 24 }}>
+      <div ref={sectionExplainRef} className="sx-card" style={{ padding: 24 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
           <div>
             <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0 }}>
-              Top Forecast Drivers ({explainData?.is_native ? 'Model Feature Importance' : 'Explainable AI — SHAP'})
+              Top Forecast Drivers ({explainData?.is_native ? 'Model Feature Importance' : 'Explainable AI — TreeSHAP'})
             </h3>
             <p style={{ fontSize: 12, color: COLORS.text.secondary, margin: '2px 0 0' }}>
               {explainData?.is_native
@@ -2591,46 +2781,43 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                 : 'Mean |SHAP Value| — Higher values indicate features with greater influence on predictions.'}
             </p>
           </div>
-          {isExplainableModel && (
-            <button
-              onClick={() => fetchExplainability(
-                domain,
-                forecastData?.model || model,
-                getActiveFeaturesDir(),
-                geoFilters,
-                selectedLocation,
-                selectedDatasetId,
-              )}
-              disabled={explainLoading}
-              style={{
-                background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
-                color: COLORS.primary,
-                borderRadius: 8,
-                padding: '6px 14px',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: explainLoading ? 'not-allowed' : 'pointer',
-              }}
-            >
-              {explainLoading ? 'Computing SHAP...' : (explainData?.is_native ? '⚡ Compute Detailed SHAP' : 'Recompute SHAP')}
-            </button>
-          )}
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {isExplainableModel && (
+              <button
+                type="button"
+                className="sx-btn sx-btn-sm"
+                onClick={() => fetchExplainability(
+                  domain,
+                  forecastData?.model || activeModelKey,
+                  getActiveFeaturesDir(),
+                  geoFilters,
+                  selectedLocation,
+                  selectedDatasetId,
+                  true,
+                )}
+                disabled={explainLoading}
+              >
+                {explainLoading ? <RunningLabel label="Running..." /> : (explainData?.is_native ? '⚡ Compute Detailed SHAP' : '↻ Recompute SHAP')}
+              </button>
+            )}
+            {typeof onNavigateXai === 'function' && (
+              <button type="button" className="sx-btn sx-btn-sm" onClick={onNavigateXai}>
+                Explainability Studio →
+              </button>
+            )}
+          </div>
         </div>
 
         {!isExplainableModel ? (
-          <div style={{ padding: '20px', background: COLORS.bg.dark, borderRadius: 12, border: `1px solid ${COLORS.bg.border}`, color: COLORS.text.secondary, fontSize: 13 }}>
-            ℹ️ Feature explainability via Tree SHAP is available for <span style={{ color: COLORS.primary, fontWeight: 700 }}>Random Forest</span>, <span style={{ color: COLORS.primary, fontWeight: 700 }}>XGBoost</span>, and <span style={{ color: COLORS.primary, fontWeight: 700 }}>Hybrid</span> ensemble models. Switch to one of these models to inspect top feature drivers.
+          <div style={{ padding: '18px', background: COLORS.bg.dark, borderRadius: 12, border: `1px solid ${COLORS.bg.border}`, color: COLORS.text.secondary, fontSize: 13, lineHeight: 1.55 }}>
+            TreeSHAP feature attribution applies to <strong style={{ color: COLORS.text.primary }}>Random Forest, XGBoost, Trend XGBoost, and Hybrid ensemble</strong> models. Sequence and statistical models (LSTM, CNN-LSTM, ARIMA, SARIMA, Naive baselines) do not expose TreeSHAP feature attributions; select a tree or hybrid model to inspect drivers.
           </div>
         ) : explainLoading ? (
-          <div style={{ height: 200, display: 'flex', alignItems: 'center', justifyContent: 'center', color: COLORS.text.secondary }}>
-            Computing SHAP values across evaluation dataset...
-          </div>
-        ) : explainError ? (
-          <div style={{ color: COLORS.accent, fontSize: 13 }}>⚠️ {explainError}</div>
+          <CardSkeleton height={240} />
         ) : explainData ? (() => {
           const rawImp = explainData.feature_importance || explainData.global_feature_importance || explainData.local_attributions;
           const listImp = explainData.features || explainData.feature_importances;
+          const explainColor = modelColor(explainData.model || activeModelKey);
 
           const featureImportances = rawImp
             ? Object.entries(rawImp).map(([feature, importance]) => ({
@@ -2646,9 +2833,12 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
 
           if (featureImportances.length === 0) {
             return (
-              <div style={{ padding: '20px 0', color: COLORS.text.muted, fontSize: 13 }}>
-                No feature importances returned for model {explainData.model}.
-              </div>
+              <EmptyState
+                compact
+                icon="◎"
+                title="No feature importances returned"
+                description={`No feature importances were returned for model ${explainData.model}.`}
+              />
             );
           }
 
@@ -2656,18 +2846,21 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
             <div>
               <div style={{ fontSize: 13, color: COLORS.text.secondary, marginBottom: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                 <span>
-                  Top feature drivers for model <span style={{ color: COLORS.primary, fontWeight: 700, textTransform: 'capitalize' }}>{explainData.model?.replace('_', ' ')}</span>:
+                  Top feature drivers for model{' '}
+                  <span style={{ color: explainColor, fontWeight: 700, textTransform: 'capitalize' }}>
+                    {explainData.model?.replace('_', ' ')}
+                  </span>:
                 </span>
                 {explainData.dataset_context && (
                   <span style={{ fontSize: 11, fontFamily: "var(--font-mono)", color: COLORS.success, background: alpha(COLORS.success, '18'), padding: '2px 8px', borderRadius: 6, border: `1px solid ${alpha(COLORS.success, '44')}` }}>
-                    🔒 Verified Dataset: {explainData.dataset_context.dataset_id} (#{explainData.dataset_context.dataset_hash})
+                    Verified Dataset: {explainData.dataset_context.dataset_id} (#{explainData.dataset_context.dataset_hash})
                   </span>
                 )}
               </div>
 
               {explainData.natural_language_explanation && (
-                <div style={{ background: COLORS.bg.dark, border: `1px solid ${alpha(COLORS.primary, '44')}`, borderRadius: 8, padding: '10px 14px', fontSize: 12, color: COLORS.text.primary, marginBottom: 16, lineHeight: 1.5 }}>
-                  💬 <strong style={{ color: COLORS.primary }}>Natural Language Attribution:</strong> {explainData.natural_language_explanation}
+                <div style={{ background: COLORS.bg.dark, border: `1px solid ${alpha(explainColor, '44')}`, borderRadius: 8, padding: '10px 14px', fontSize: 12, color: COLORS.text.primary, marginBottom: 16, lineHeight: 1.5 }}>
+                  <strong style={{ color: explainColor }}>Attribution Summary:</strong> {explainData.natural_language_explanation}
                 </div>
               )}
 
@@ -2675,7 +2868,7 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                 <BarChart
                   layout="vertical"
                   data={featureImportances.slice(0, 10)}
-                  margin={{ top: 5, right: 30, left: 140, bottom: 5 }}
+                  margin={{ top: 5, right: 30, left: 130, bottom: 5 }}
                 >
                   <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
                   <XAxis type="number" tick={{ fill: COLORS.text.muted, fontSize: 11 }} />
@@ -2683,12 +2876,12 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
                     type="category"
                     dataKey="feature"
                     tick={{ fill: COLORS.text.primary, fontSize: 11 }}
-                    width={130}
+                    width={120}
                   />
                   <Tooltip contentStyle={customTooltipStyle} formatter={(val) => [formatNumber(val, 4), explainData?.is_native ? 'Importance' : 'Mean |SHAP|']} />
-                  <Bar dataKey="importance" fill={COLORS.primary} radius={[0, 4, 4, 0]}>
+                  <Bar dataKey="importance" fill={explainColor} radius={[0, 4, 4, 0]}>
                     {featureImportances.slice(0, 10).map((_, i) => (
-                      <Cell key={i} fill={i < 3 ? COLORS.primary : COLORS.secondary} />
+                      <Cell key={i} fill={explainColor} fillOpacity={i < 3 ? 1 : 0.72} />
                     ))}
                   </Bar>
                 </BarChart>
@@ -2697,9 +2890,12 @@ export default function ForecastDashboard({ initialDomain = 'retail' }) {
           );
 
         })() : (
-          <div style={{ padding: '20px 0', color: COLORS.text.muted, fontSize: 13 }}>
-            Click "{isExplainableModel && domain === 'electricity' ? '⚡ Compute Detailed SHAP' : 'Recompute SHAP'}" to view feature importance analysis.
-          </div>
+          <EmptyState
+            compact
+            icon="◎"
+            title="SHAP attributions not yet computed"
+            description={`Click "${domain === 'electricity' ? 'Compute Detailed SHAP' : 'Recompute SHAP'}" to inspect feature drivers.`}
+          />
         )}
       </div>
     </div>

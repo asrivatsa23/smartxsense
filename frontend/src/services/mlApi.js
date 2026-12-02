@@ -45,132 +45,47 @@ async function parseJsonResponse(response) {
 }
 
 
-let isRefreshing = false;
-let refreshPromise = null;
-
-export async function refreshAccessToken() {
-  const refreshToken = typeof window !== 'undefined' ? window.localStorage.getItem('smartxsense_refresh_token') : null;
-  if (!refreshToken) return null;
-
-  if (isRefreshing && refreshPromise) {
-    return refreshPromise;
-  }
-
-  isRefreshing = true;
-  refreshPromise = (async () => {
-    try {
-      const response = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ refresh_token: refreshToken }),
-      });
-      if (!response.ok) {
-        throw new Error('Refresh failed');
-      }
-      const data = await response.json();
-      const newAccessToken = data?.data?.access_token;
-      if (newAccessToken && typeof window !== 'undefined') {
-        window.localStorage.setItem('smartxsense_access_token', newAccessToken);
-        window.dispatchEvent(new CustomEvent('smartxsense:token-refreshed', { detail: { accessToken: newAccessToken } }));
-        return newAccessToken;
-      }
-      throw new Error('No access token in refresh response');
-    } catch {
-      if (typeof window !== 'undefined') {
-        window.localStorage.removeItem('smartxsense_access_token');
-        window.localStorage.removeItem('smartxsense_refresh_token');
-        window.dispatchEvent(new CustomEvent('smartxsense:session-expired'));
-      }
-      return null;
-    } finally {
-      isRefreshing = false;
-      refreshPromise = null;
-    }
-  })();
-
-  return refreshPromise;
-}
-
-export async function fetchAuthenticatedUser(accessToken) {
-  if (!accessToken) return null;
-  const response = await fetch(`${API_BASE_URL}/api/v1/auth/me`, {
-    headers: { Authorization: `Bearer ${accessToken}` },
-  });
-  return parseJsonResponse(response);
-}
-
-export async function login({ email, password }) {
-  const response = await fetch(`${API_BASE_URL}/api/v1/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password }),
-  });
-  return parseJsonResponse(response);
-}
-
-export async function fetchDatasets({ domain, accessToken } = {}) {
+export async function fetchDatasets({ domain } = {}) {
   const params = new URLSearchParams();
   if (domain) params.set('domain', domain);
-  const token = accessToken || (typeof window !== 'undefined' ? window.localStorage.getItem('smartxsense_access_token') : null);
-  const headers = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
   const query = params.toString();
   const url = `${API_BASE_URL}/api/v1/datasets${query ? `?${query}` : ''}`;
 
-  let response = await fetch(url, { headers });
-
-  if (response.status === 401 && token) {
-    // If access token expired or is rejected, attempt automatic token refresh
-    const refreshedToken = await refreshAccessToken();
-    if (refreshedToken) {
-      headers.Authorization = `Bearer ${refreshedToken}`;
-      response = await fetch(url, { headers });
-    } else if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('smartxsense:session-expired'));
-    }
-  }
-
+  const response = await fetch(url);
   return parseJsonResponse(response);
 }
 
-export async function uploadDataset({ file, domain, accessToken }) {
+export async function uploadDataset({ file, domain }) {
   const form = new FormData();
   form.append('file', file);
   form.append('domain', domain);
   const response = await fetch(`${API_BASE_URL}/api/v1/datasets/upload`, {
     method: 'POST',
-    headers: { Authorization: `Bearer ${accessToken}` },
     body: form,
   });
   return parseJsonResponse(response);
 }
 
-export async function getDatasetDetail({ datasetId, accessToken, previewRows = 5 }) {
+export async function getDatasetDetail({ datasetId, previewRows = 5 }) {
   const response = await fetch(
     `${API_BASE_URL}/api/v1/datasets/${datasetId}?preview_rows=${previewRows}`,
-    { headers: { Authorization: `Bearer ${accessToken}` } },
   );
   return parseJsonResponse(response);
 }
 
-export async function profileDataset({ datasetId, domain, target, accessToken } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+export async function profileDataset({ datasetId, domain, target } = {}) {
   const response = await fetch(`${API_BASE_URL}/api/v1/datasets/${datasetId}/profile`, {
     method: 'POST',
-    headers,
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ domain, target }),
   });
   return parseJsonResponse(response);
 }
 
-export async function validateDataset({ datasetId, domain, accessToken }) {
+export async function validateDataset({ datasetId, domain }) {
   const response = await fetch(`${API_BASE_URL}/api/v1/datasets/${datasetId}/validate`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ schema_type: `${domain}_v1`, strict_mode: true }),
   });
   return parseJsonResponse(response);
@@ -178,7 +93,6 @@ export async function validateDataset({ datasetId, domain, accessToken }) {
 
 export async function preprocessDataset({
   datasetId,
-  accessToken,
   target,
   timeColumn,
   columnMapping,
@@ -193,23 +107,18 @@ export async function preprocessDataset({
 
   const response = await fetch(`${API_BASE_URL}/api/v1/datasets/${datasetId}/preprocess`, {
     method: 'POST',
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      'Content-Type': 'application/json',
-    },
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
   return parseJsonResponse(response);
 }
 
-export async function fetchDatasetGeography({ datasetId, geoFilters, location, accessToken } = {}) {
-  const headers = { 'Content-Type': 'application/json' };
-  if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+export async function fetchDatasetGeography({ datasetId, geoFilters, location } = {}) {
   const payload = { ...(geoFilters || {}) };
   if (location) payload.location = location;
   const response = await fetch(`${API_BASE_URL}/api/v1/datasets/${datasetId}/geography`, {
     method: 'POST',
-    headers,
+    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
   return parseJsonResponse(response);

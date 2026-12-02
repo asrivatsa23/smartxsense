@@ -11,9 +11,14 @@ Strict Security & Integration Rules:
 from __future__ import annotations
 
 from pathlib import Path
+import json
 import logging
+import os
+import tempfile
 import time
 from typing import Any
+
+from sqlalchemy.exc import SQLAlchemyError
 
 logger = logging.getLogger(__name__)
 
@@ -70,15 +75,46 @@ class MLError(ValueError):
         self.data = data
 
 
-import tempfile
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 ALLOWED_ROOT_PATHS = (
-    Path(__file__).resolve().parents[3] / "ml_engine" / "data" / "features",  # Constrained feature artifact root
-    Path(__file__).resolve().parents[3],                                       # Repository root
-    Path(tempfile.gettempdir()),                                                # System temp directory for tests
-    Path("C:/tmp"),                                                            # Temporary test directories
-    Path("/tmp"),
+    (_PROJECT_ROOT / "ml_engine" / "data" / "features").resolve(),  # Constrained feature artifact root
+    _PROJECT_ROOT.resolve(),                                       # Repository root
 )
+
+
+def _is_test_environment() -> bool:
+    """Return True only when executing inside pytest or Flask TESTING mode."""
+    if os.environ.get("PYTEST_CURRENT_TEST"):
+        return True
+    try:
+        from flask import current_app, has_app_context
+
+        return bool(has_app_context() and current_app.config.get("TESTING"))
+    except ImportError:
+        return False
+
+
+def _get_allowed_root_paths() -> tuple[Path, ...]:
+    """Return allowed feature roots, adding resolved temp dirs in test runs only."""
+    if not _is_test_environment():
+        return ALLOWED_ROOT_PATHS
+    extra_roots = [
+        Path(tempfile.gettempdir()).resolve(),
+        Path("C:/tmp").resolve(),
+        Path("/tmp").resolve(),
+    ]
+    try:
+        from flask import current_app, has_app_context
+
+        if has_app_context():
+            for cfg_key in ("FEATURES_DATA_FOLDER", "PROCESSED_DATA_FOLDER", "ML_ARTIFACTS_ROOT"):
+                cfg_val = current_app.config.get(cfg_key)
+                if cfg_val:
+                    extra_roots.append(Path(cfg_val).resolve())
+    except ImportError:
+        pass
+    return ALLOWED_ROOT_PATHS + tuple(extra_roots)
 
 KNOWN_FORECAST_MODELS = frozenset({
     "naive",
@@ -116,7 +152,8 @@ def _attach_history(
     features_id = None
     try:
         features_id = derive_features_id(features_dir)
-    except Exception:
+    except (OSError, ValueError) as err:
+        logger.debug("Using directory name fallback for features_id (%s): %s", features_dir, err)
         features_id = Path(features_dir).name if features_dir else None
     context_frame = None
     if forecast_type == "test_evaluation":
@@ -124,7 +161,8 @@ def _attach_history(
             # This is an already-authorized, controlled feature artifact.  The
             # summary service retains only aggregates, never source rows.
             context_frame = pd.read_parquet(features_dir / "test.parquet")
-        except Exception:
+        except (OSError, ValueError) as err:
+            logger.warning("Unable to read test.parquet for forecast summary facts: %s", err)
             context_frame = None
     result["summary_facts"] = derive_forecast_facts(result, context_frame=context_frame)
 
@@ -175,8 +213,8 @@ def _attach_history(
                     "suitability_reasons": prof.get("suitability", {}).get("reasons", []),
                     "explanation": prof.get("explanation"),
                 }
-        except Exception:
-            pass
+        except (OSError, ValueError, KeyError, TypeError) as err:
+            logger.warning("Unable to derive dataset_intelligence for forecast result: %s", err)
 
     summary = safe_record_from_forecast_result(
         result=result,
@@ -236,8 +274,8 @@ def _attach_llm_explanation(
                     })
                     if isinstance(exp_res, dict) and "features" in exp_res:
                         shap_features = exp_res["features"]
-                except Exception:
-                    pass
+                except (MLError, ValueError, RuntimeError, OSError) as err:
+                    logger.warning("Skipping inline SHAP for LLM context (%s): %s", model_name, err)
         shap_time_ms = round((time.perf_counter() - t_shap_start) * 1000, 2)
 
         mape_val = metrics.get("mape")
@@ -336,8 +374,8 @@ def _resolve_artifacts_root() -> Path:
                 return root
     except MLError:
         raise
-    except Exception:
-        pass
+    except (ImportError, RuntimeError, KeyError, TypeError) as err:
+        logger.debug("Using default artifacts root: %s", err)
     return default_artifacts_root()
 
 
@@ -381,8 +419,8 @@ def validate_features_directory(features_dir_input: str | Path) -> Path:
                     lineage = json.loads(prep.lags_generated_json)
                     if isinstance(lineage, dict) and lineage.get("features_dir"):
                         raw_str = str(lineage["features_dir"])
-        except Exception:
-            pass
+        except (json.JSONDecodeError, SQLAlchemyError, RuntimeError, TypeError, ImportError) as err:
+            logger.debug("Lineage features_dir lookup skipped for %s: %s", raw_str, err)
 
     try:
         raw_path = Path(raw_str)
@@ -395,16 +433,17 @@ def validate_features_directory(features_dir_input: str | Path) -> Path:
                 resolved_path = raw_path.resolve()
         else:
             resolved_path = raw_path.resolve()
-    except Exception as err:
+    except (OSError, ValueError, RuntimeError) as err:
         raise MLError(f"Invalid features_dir path format: {err}", code=400) from err
 
     if not resolved_path.exists() or not resolved_path.is_dir():
         raise MLError("Features directory does not exist or is not a directory", code=400)
 
     # Check allowed root containment
+    allowed_roots = _get_allowed_root_paths()
     is_allowed = any(
         resolved_path == root or root in resolved_path.parents
-        for root in ALLOWED_ROOT_PATHS
+        for root in allowed_roots
     )
     if not is_allowed:
         raise MLError("Access denied to features directory outside allowed project scope", code=400)
@@ -459,8 +498,8 @@ def resolve_dynamic_features_and_context(payload: dict[str, Any]) -> tuple[Path,
                 if latest_prep and latest_prep.lags_generated_json:
                     lags_meta = json.loads(latest_prep.lags_generated_json)
                     target = lags_meta.get("target") or lags_meta.get("canonical_target")
-            except Exception:
-                pass
+            except (json.JSONDecodeError, TypeError, AttributeError) as err:
+                logger.warning("Failed parsing lags_generated_json for dataset %s: %s", dataset_id, err)
 
         path = managed_upload_path(ds_obj)
         frame = _read_dataset(path, _extension(ds_obj.filename))
@@ -719,8 +758,8 @@ def resolve_dynamic_features_and_context(payload: dict[str, Any]) -> tuple[Path,
                     if latest_prep and latest_prep.lags_generated_json:
                         lags_meta = json.loads(latest_prep.lags_generated_json)
                         target = lags_meta.get("target") or lags_meta.get("canonical_target")
-                except Exception:
-                    pass
+                except (json.JSONDecodeError, TypeError, AttributeError) as err:
+                    logger.warning("Failed parsing lags_generated_json for dataset %s: %s", dataset_id, err)
 
             path = managed_upload_path(ds_obj)
             frame = _read_dataset(path, _extension(ds_obj.filename))
@@ -972,7 +1011,8 @@ def forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
 
     except TrainerError as err:
         raise MLError(f"Forecasting pipeline error: {err}", code=400) from err
-    except Exception as err:
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as err:
+        logger.exception("Unhandled error in forecast_service")
         raise MLError("Internal server error", code=500) from err
 
 
@@ -1074,8 +1114,8 @@ def _obtain_fitted_model_for_inference(
                 ), val_metrics, test_metrics
 
 
-        except Exception:
-            pass
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError) as err:
+            logger.warning("Artifact load failed for %s/%s, falling back to training: %s", domain, model_name, err)
 
 
     if model_name == "hybrid":
@@ -1309,9 +1349,9 @@ def _obtain_fitted_model_for_inference(
                 source="trained",
                 key=saved.get("relative_key"),
             )
-        except Exception:
+        except (OSError, ValueError, TypeError, RuntimeError) as err:
             # Persistence failure must not block future forecasting once the model is fitted.
-            pass
+            logger.warning("Artifact persistence failed for %s/%s: %s", domain, model_name, err)
 
     return trained["model"], artifact_info, val_metrics, test_metrics
 
@@ -1469,9 +1509,8 @@ def future_forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
         raise MLError(f"Future forecasting pipeline error: {err}", code=400) from err
     except MLError:
         raise
-    except Exception as err:
-        import traceback
-        traceback.print_exc()
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as err:
+        logger.exception("Unhandled error in future_forecast_service")
         raise MLError("Internal server error", code=500) from err
 
 
@@ -1787,8 +1826,8 @@ def _load_or_train_for_shap(
             )
             if loaded is not None and loaded.get("model") is not None:
                 return loaded["model"]
-    except Exception:
-        pass
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as err:
+        logger.debug("Explainer artifact load failed for %s/%s: %s", domain, model_key, err)
 
     # 2. Fall back to training from scratch
     try:
@@ -1824,19 +1863,19 @@ def _load_or_train_for_shap(
             forecaster = LSTMForecaster(random_seed=42)
             try:
                 forecaster.fit(train_df, target_column=target_column, val_df=val_df)
-            except Exception:
-                pass
+            except (ValueError, RuntimeError) as err:
+                logger.warning("Fallback LSTM fit failed for %s: %s", domain, err)
             return forecaster
         elif model_key == "cnn_lstm":
             from ml_engine.models.cnn_lstm import CNNLSTMForecaster
             forecaster = CNNLSTMForecaster(random_seed=42)
             try:
                 forecaster.fit(train_df, target_column=target_column, val_df=val_df)
-            except Exception:
-                pass
+            except (ValueError, RuntimeError) as err:
+                logger.warning("Fallback CNN-LSTM fit failed for %s: %s", domain, err)
             return forecaster
-    except Exception:
-        pass
+    except (ValueError, TypeError, RuntimeError, OSError) as err:
+        logger.warning("Unable to initialize explainer forecaster for %s/%s: %s", domain, model_key, err)
 
     return None
 
@@ -2100,8 +2139,9 @@ def list_history_service(
         )
     except ForecastHistoryError as err:
         raise MLError(err.message, code=err.code) from err
-    except Exception:
+    except (OSError, ValueError) as err:
         # Corrupted/missing history must not crash the API.
+        logger.warning("Unable to list forecast history: %s", err)
         runs = []
 
     return {"runs": runs}
@@ -2113,7 +2153,8 @@ def get_history_run_service(run_id: str) -> dict[str, Any]:
         record = get_forecast_run(run_id)
     except ForecastHistoryError as err:
         raise MLError(err.message, code=err.code) from err
-    except Exception as err:
+    except (OSError, ValueError, KeyError) as err:
+        logger.warning("Forecast history run %s lookup failed: %s", run_id, err)
         raise MLError("Forecast history run not found", code=404) from err
 
     # Reference only — predictions remain in the original forecast API response.
@@ -2131,6 +2172,7 @@ def delete_history_run_service(run_id: str) -> dict[str, Any]:
         delete_forecast_run(run_id)
     except ForecastHistoryError as err:
         raise MLError(err.message, code=err.code) from err
-    except Exception as err:
+    except (OSError, ValueError) as err:
+        logger.exception("Unable to delete forecast history run %s", run_id)
         raise MLError("Unable to delete forecast history run", code=500) from err
     return {"deleted": True, "run_id": run_id}

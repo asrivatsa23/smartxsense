@@ -1,9 +1,8 @@
 """Authenticated dataset-management endpoints."""
 
 from flask import jsonify, request
-from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from ...services.auth_service import AuthError, current_user
+from ...services.auth_service import AuthError, auth_required, resolve_request_user
 from ...services.dataset_service import (
     DatasetError,
     dataset_detail,
@@ -27,11 +26,19 @@ def _error_response(error: DatasetError):
 
 
 def _authenticated_user():
-    """Ensure a valid access token still represents an active user."""
+    """Ensure the acting user is valid (local user in open mode, JWT user when AUTH_REQUIRED=true)."""
     try:
-        return current_user(get_jwt_identity())
+        return resolve_request_user()
     except AuthError as error:
         raise DatasetError(error.message, error.code) from error
+
+
+def _optional_user_id() -> str | None:
+    try:
+        user = resolve_request_user(optional=True)
+        return user.user_id if user else None
+    except AuthError:
+        return None
 
 
 def _require_dataset_editor():
@@ -48,7 +55,7 @@ def _require_dataset_editor():
 
 
 @datasets_bp.post("/upload")
-@jwt_required()
+@auth_required()
 def upload():
     try:
         # Multipart fields are populated in request.form. Keep the documented
@@ -61,18 +68,12 @@ def upload():
 
 
 @datasets_bp.get("")
-@jwt_required(optional=True)
+@auth_required(optional=True)
 def list_all():
     try:
         limit = int(request.args.get("limit", 20))
         offset = int(request.args.get("offset", 0))
-        user_id = None
-        identity = get_jwt_identity()
-        if identity:
-            try:
-                user_id = current_user(identity).user_id
-            except AuthError:
-                pass
+        user_id = _optional_user_id()
         total, datasets = list_datasets(user_id, domain=request.args.get("domain"), limit=limit, offset=offset)
         return jsonify({"status": "success", "code": 200, "data": {"total": total, "datasets": datasets}})
     except ValueError:
@@ -82,7 +83,7 @@ def list_all():
 
 
 @datasets_bp.get("/<dataset_id>")
-@jwt_required()
+@auth_required()
 def details(dataset_id: str):
     try:
         preview_rows = int(request.args.get("preview_rows", 10))
@@ -94,7 +95,7 @@ def details(dataset_id: str):
 
 
 @datasets_bp.delete("/<dataset_id>")
-@jwt_required()
+@auth_required()
 def delete(dataset_id: str):
     try:
         user = _authenticated_user()
@@ -108,7 +109,7 @@ def delete(dataset_id: str):
 
 
 @datasets_bp.post("/<dataset_id>/validate")
-@jwt_required()
+@auth_required()
 def validate(dataset_id: str):
     try:
         dataset = owned_dataset(dataset_id, _require_dataset_editor().user_id)
@@ -121,7 +122,7 @@ def validate(dataset_id: str):
 
 
 @datasets_bp.post("/<dataset_id>/preprocess")
-@jwt_required()
+@auth_required()
 def preprocess(dataset_id: str):
     try:
         dataset = owned_dataset(dataset_id, _require_dataset_editor().user_id)
@@ -137,17 +138,10 @@ def preprocess(dataset_id: str):
 
 
 @datasets_bp.route("/<dataset_id>/profile", methods=["GET", "POST"])
-@jwt_required(optional=True)
+@auth_required(optional=True)
 def profile(dataset_id: str):
     try:
-        user_id = None
-        identity = get_jwt_identity()
-        if identity:
-            try:
-                user_id = current_user(identity).user_id
-            except AuthError:
-                pass
-
+        user_id = _optional_user_id()
         dataset = owned_dataset(dataset_id, user_id or "demo_user")
         body = request.get_json(silent=True) if request.method == "POST" else {}
         domain = request.args.get("domain") or (body.get("domain") if isinstance(body, dict) else None)
@@ -160,17 +154,10 @@ def profile(dataset_id: str):
 
 
 @datasets_bp.route("/<dataset_id>/geography", methods=["GET", "POST"])
-@jwt_required(optional=True)
+@auth_required(optional=True)
 def geography(dataset_id: str):
     try:
-        user_id = None
-        identity = get_jwt_identity()
-        if identity:
-            try:
-                user_id = current_user(identity).user_id
-            except AuthError:
-                pass
-
+        user_id = _optional_user_id()
         dataset = owned_dataset(dataset_id, user_id or "demo_user")
         body = request.get_json(silent=True) if request.method == "POST" else {}
         if not isinstance(body, dict):

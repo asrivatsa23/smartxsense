@@ -103,7 +103,7 @@ def _ensure_content_hash_column() -> None:
                     "[dataset_service] Auto-migration complete: "
                     "datasets.content_hash column added."
                 )
-    except Exception as exc:  # pragma: no cover
+    except SQLAlchemyError as exc:  # pragma: no cover
         # Non-fatal: log and continue.  The column will still be missing and
         # uploads will fail with a clear 500, but the rest of the app works.
         log.error(

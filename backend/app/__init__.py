@@ -1,15 +1,43 @@
 """Flask application factory for SmartXSense."""
 
+import logging
+
 from flask import Flask
 
-from .config import Config
+from .config import (
+    Config,
+    DEFAULT_GROQ_MODEL,
+    ensure_jwt_secret_fallback,
+    validate_runtime_config,
+)
 from .extensions import cors, db, jwt, migrate
+from .services.rate_limit import SlidingWindowLimiter
+
+logger = logging.getLogger(__name__)
 
 
 def create_app(config_class=Config):
     """Create and configure a SmartXSense Flask application instance."""
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_object(config_class)
+
+    # Supply safe defaults for test configs that omit newly added keys.
+    app.config.setdefault("HOST", "127.0.0.1")
+    app.config.setdefault("PORT", 5000)
+    app.config.setdefault("AUTH_REQUIRED", False)
+    app.config.setdefault("ALLOW_PUBLIC_OPEN_MODE", False)
+    app.config.setdefault("GROQ_MODEL", DEFAULT_GROQ_MODEL)
+    app.config.setdefault("OLLAMA_BASE_URL", "http://localhost:11434")
+    app.config.setdefault("OLLAMA_MODEL", "qwen3:8b")
+    app.config.setdefault("RATE_LIMIT_ENABLED", not bool(app.config.get("TESTING", False)))
+    app.config.setdefault("RATE_LIMIT_WINDOW_SECONDS", 60)
+    app.config.setdefault("RATE_LIMIT_ML_MAX", 30)
+    app.config.setdefault("RATE_LIMIT_LLM_MAX", 20)
+
+    validate_runtime_config(app.config)
+    ensure_jwt_secret_fallback(app.config)
+
+    app.extensions["smartxsense_rate_limiter"] = SlidingWindowLimiter()
 
     db.init_app(app)
     from . import models  # noqa: F401

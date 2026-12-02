@@ -266,7 +266,7 @@ function renderMarkdownExplanation(text) {
 }
 
 
-export default function ForecastDashboard({ initialDomain = 'retail', userRole = 'viewer', accessToken = null }) {
+export default function ForecastDashboard({ initialDomain = 'retail' }) {
   const [domain, setDomain] = useState(initialDomain);
   const [model, setModel] = useState('auto_select');
 
@@ -328,14 +328,13 @@ export default function ForecastDashboard({ initialDomain = 'retail', userRole =
   const [historyRuns, setHistoryRuns] = useState([]);
   const [historyError, setHistoryError] = useState(null);
   const [exportStatus, setExportStatus] = useState(null);
-  const canManageDatasets = ['admin', 'analyst', 'data_scientist'].includes(String(userRole).toLowerCase());
   const domainRequestToken = useRef(0);
 
   const loadDatasets = async (targetDomain = domain, autoSelectId = null) => {
     setDatasetsLoading(true);
     setDatasetsError(null);
     try {
-      const res = await fetchDatasets({ domain: targetDomain, accessToken });
+      const res = await fetchDatasets({ domain: targetDomain });
       const list = Array.isArray(res?.datasets) ? res.datasets : [];
       setDatasetsList(list);
 
@@ -374,7 +373,6 @@ export default function ForecastDashboard({ initialDomain = 'retail', userRole =
         datasetId: dsId,
         domain: targetDomain,
         target: targetOverride,
-        accessToken,
       });
       setDatasetProfile(res);
       if (res?.selected_target && !targetOverride) {
@@ -402,7 +400,6 @@ export default function ForecastDashboard({ initialDomain = 'retail', userRole =
         datasetId: dsId,
         geoFilters: filters,
         location: activeLoc || undefined,
-        accessToken,
       });
       setGeoMeta(res);
       return res;
@@ -543,7 +540,6 @@ export default function ForecastDashboard({ initialDomain = 'retail', userRole =
       const geoRes = await fetchDatasetGeography({
         datasetId: selectedId,
         geoFilters: {},
-        accessToken,
       });
       if (requestToken !== domainRequestToken.current) return;
       setGeoMeta(geoRes);
@@ -836,16 +832,12 @@ export default function ForecastDashboard({ initialDomain = 'retail', userRole =
     setUploadValidation(null);
     setUploadProcess(null);
     try {
-      if (!accessToken) throw new Error('Please sign in with a Data Scientist or Admin account to upload a dataset.');
-      const token = accessToken;
       const uploaded = await uploadDataset({
         file: uploadFile,
         domain: uploadDomain,
-        accessToken: token,
       });
       const detail = await getDatasetDetail({
         datasetId: uploaded.dataset_id,
-        accessToken: token,
         previewRows: 5,
       });
       setUploadInfo({ ...uploaded, columns: detail.columns, preview: detail.preview });
@@ -853,13 +845,11 @@ export default function ForecastDashboard({ initialDomain = 'retail', userRole =
       const validation = await validateDataset({
         datasetId: uploaded.dataset_id,
         domain: uploadDomain,
-        accessToken: token,
       });
       setUploadValidation(validation);
 
       const processed = await preprocessDataset({
         datasetId: uploaded.dataset_id,
-        accessToken: token,
       });
       setUploadProcess(processed);
 
@@ -1576,7 +1566,7 @@ export default function ForecastDashboard({ initialDomain = 'retail', userRole =
 
 
         {/* Dataset Upload (optional — demo datasets remain default) */}
-        {canManageDatasets && <div style={{ marginTop: 4, background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 12, padding: 16 }}>
+        <div style={{ marginTop: 4, background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 12, padding: 16 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
             <div>
               <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.text.primary }}>Dataset Upload</div>
@@ -1671,7 +1661,7 @@ export default function ForecastDashboard({ initialDomain = 'retail', userRole =
               {customFeaturesDir ? ` · active features_dir set` : ''}
             </div>
           )}
-        </div>}
+        </div>
 
         {/* ─── Auto Select Explanation Banner ─── */}
         {autoSelectedModel && autoSelectedModel !== 'n/a' && (

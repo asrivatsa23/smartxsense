@@ -1,7 +1,10 @@
 """Forecasting API routes for training, prediction, and validation-based model comparison."""
 
+import logging
+
 from flask import jsonify, request
 
+from ...services.auth_service import auth_required
 from ...services.ml_service import (
     MLError,
     compare_service,
@@ -11,7 +14,11 @@ from ...services.ml_service import (
     get_history_run_service,
     list_history_service,
 )
+from ...services.rate_limit import rate_limit
+from ..validation import require_json_object
 from . import forecasting_bp
+
+logger = logging.getLogger(__name__)
 
 
 def _error_response(err: MLError):
@@ -26,59 +33,59 @@ def _internal_error():
 
 
 @forecasting_bp.get("")
+@auth_required()
 def module_status():
     return jsonify({"status": "success", "code": 200, "message": "Forecasting module initialized"})
 
 
 @forecasting_bp.post("/train")
 @forecasting_bp.post("/forecast")
+@auth_required()
+@rate_limit("ml")
 def forecast_route():
     try:
-        payload = request.get_json(silent=True)
-        if payload is None:
-            raise MLError("Invalid or missing JSON payload")
-
+        payload = require_json_object()
         result = forecast_service(payload)
         return jsonify({"status": "success", "code": 200, "data": result}), 200
     except MLError as err:
         return _error_response(err)
-    except Exception as e:
-        import logging
-        logging.getLogger(__name__).exception("Forecast route error: %s", e)
+    except Exception:
+        logger.exception("Unhandled error in forecast_route")
         return _internal_error()
 
 
 @forecasting_bp.post("/future")
+@auth_required()
+@rate_limit("ml")
 def future_forecast_route():
     try:
-        payload = request.get_json(silent=True)
-        if payload is None:
-            raise MLError("Invalid or missing JSON payload")
-
+        payload = require_json_object()
         result = future_forecast_service(payload)
         return jsonify({"status": "success", "code": 200, "data": result}), 200
     except MLError as err:
         return _error_response(err)
     except Exception:
+        logger.exception("Unhandled error in future_forecast_route")
         return _internal_error()
 
 
 @forecasting_bp.post("/compare")
+@auth_required()
+@rate_limit("ml")
 def compare_route():
     try:
-        payload = request.get_json(silent=True)
-        if payload is None:
-            raise MLError("Invalid or missing JSON payload")
-
+        payload = require_json_object()
         result = compare_service(payload)
         return jsonify({"status": "success", "code": 200, "data": result}), 200
     except MLError as err:
         return _error_response(err)
     except Exception:
+        logger.exception("Unhandled error in compare_route")
         return _internal_error()
 
 
 @forecasting_bp.get("/history")
+@auth_required()
 def history_list_route():
     try:
         result = list_history_service(
@@ -90,10 +97,12 @@ def history_list_route():
     except MLError as err:
         return _error_response(err)
     except Exception:
+        logger.exception("Unhandled error in history_list_route")
         return _internal_error()
 
 
 @forecasting_bp.get("/history/<run_id>")
+@auth_required()
 def history_get_route(run_id: str):
     try:
         result = get_history_run_service(run_id)
@@ -101,10 +110,12 @@ def history_get_route(run_id: str):
     except MLError as err:
         return _error_response(err)
     except Exception:
+        logger.exception("Unhandled error in history_get_route for %s", run_id)
         return _internal_error()
 
 
 @forecasting_bp.delete("/history/<run_id>")
+@auth_required()
 def history_delete_route(run_id: str):
     try:
         result = delete_history_run_service(run_id)
@@ -112,4 +123,5 @@ def history_delete_route(run_id: str):
     except MLError as err:
         return _error_response(err)
     except Exception:
+        logger.exception("Unhandled error in history_delete_route for %s", run_id)
         return _internal_error()

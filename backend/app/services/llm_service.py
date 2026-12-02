@@ -1,7 +1,7 @@
 """LLM Explanation Service for SmartXSense.
 
 Routing Hierarchy:
-1. Groq (Primary) - openai/gpt-oss-120b
+1. Groq (Primary) - llama-3.3-70b-versatile (configurable via GROQ_MODEL)
 2. Ollama (Secondary Fallback) - qwen3:8b
 3. Local Deterministic Generator (Tertiary Fallback)
 
@@ -23,6 +23,8 @@ import re
 from typing import Any
 import requests
 
+from ..config import DEFAULT_GROQ_MODEL
+
 logger = logging.getLogger(__name__)
 
 # Excluded keywords for PII and identifier feature governance
@@ -42,8 +44,8 @@ def _get_config_var(key: str, default: str | None = None) -> str | None:
             val = current_app.config.get(key)
             if val is not None and str(val).strip():
                 return str(val).strip()
-    except Exception:
-        pass
+    except (ImportError, RuntimeError) as err:
+        logger.debug("Flask app context unavailable when reading %s: %s", key, err)
     val = os.getenv(key, default)
     return str(val).strip() if val is not None and str(val).strip() else default
 
@@ -152,7 +154,7 @@ def check_ollama_model_available(base_url: str, model_name: str) -> bool:
                 return True
         logger.warning(f"Ollama fallback model {model_name} is not available.")
         return False
-    except Exception as err:
+    except (requests.RequestException, ValueError, TypeError) as err:
         logger.warning(f"Ollama fallback model {model_name} is not available. Connection error: {err}")
         return False
 
@@ -184,7 +186,7 @@ def call_groq_api(api_key: str, model_name: str, system_prompt: str, user_prompt
                     return text
         else:
             logger.warning(f"Groq API returned HTTP {resp.status_code} for model '{model_name}': {resp.text[:200]}")
-    except Exception as err:
+    except (requests.RequestException, ValueError, TypeError, KeyError) as err:
         logger.warning(f"Groq API request failed for model '{model_name}': {err}")
     return None
 
@@ -214,7 +216,7 @@ def call_ollama_api(base_url: str, model_name: str, system_prompt: str, user_pro
                 return content
         else:
             logger.warning(f"Ollama API returned HTTP {resp.status_code}")
-    except Exception as err:
+    except (requests.RequestException, ValueError, TypeError, KeyError) as err:
         logger.warning(f"Ollama API request failed: {err}")
     return None
 
@@ -392,7 +394,7 @@ def generate_explanation(context: dict[str, Any]) -> dict[str, Any]:
     """Central routing function for LLM explanation generation.
     
     Order:
-    1. Groq / openai/gpt-oss-120b
+    1. Groq / llama-3.3-70b-versatile (configurable via GROQ_MODEL)
     2. Ollama / qwen3:8b
     3. Deterministic Local Generator
     """
@@ -400,7 +402,7 @@ def generate_explanation(context: dict[str, Any]) -> dict[str, Any]:
     dataset_hash = context.get("dataset_hash", "default_hash")
     
     groq_key = _get_config_var("GROQ_API_KEY")
-    groq_model = _get_config_var("GROQ_MODEL", "openai/gpt-oss-120b")
+    groq_model = _get_config_var("GROQ_MODEL", DEFAULT_GROQ_MODEL)
     ollama_url = _get_config_var("OLLAMA_BASE_URL", "http://localhost:11434")
     ollama_model = _get_config_var("OLLAMA_MODEL", "qwen3:8b")
     
@@ -471,7 +473,7 @@ def semantic_match_columns_llm(
         return {}
         
     groq_key = _get_config_var("GROQ_API_KEY")
-    groq_model = _get_config_var("GROQ_MODEL", "openai/gpt-oss-120b")
+    groq_model = _get_config_var("GROQ_MODEL", DEFAULT_GROQ_MODEL)
     ollama_url = _get_config_var("OLLAMA_BASE_URL", "http://localhost:11434")
     ollama_model = _get_config_var("OLLAMA_MODEL", "qwen3:8b")
     
@@ -518,7 +520,7 @@ def semantic_match_columns_llm(
                                 "confidence": min(1.0, conf),
                                 "method": "llm_semantic",
                             }
-        except Exception as err:
+        except (json.JSONDecodeError, TypeError, ValueError, KeyError) as err:
             logger.warning(f"Failed to parse LLM semantic match response: {err}")
             
     return results
@@ -544,7 +546,7 @@ def classify_geographic_columns_llm(
         return {}
 
     groq_key = _get_config_var("GROQ_API_KEY")
-    groq_model = _get_config_var("GROQ_MODEL", "openai/gpt-oss-120b")
+    groq_model = _get_config_var("GROQ_MODEL", DEFAULT_GROQ_MODEL)
     ollama_url = _get_config_var("OLLAMA_BASE_URL", "http://localhost:11434")
     ollama_model = _get_config_var("OLLAMA_MODEL", "qwen3:8b")
 
@@ -593,7 +595,7 @@ def classify_geographic_columns_llm(
                             }
                 if results:
                     return results
-        except Exception as err:
+        except (json.JSONDecodeError, TypeError, ValueError, KeyError) as err:
             logger.warning(f"Failed to parse LLM geographic classification response: {err}")
 
     # Deterministic fallback classification using linguistic and semantic cues

@@ -1121,3 +1121,28 @@ def test_dataset_a_dataset_b_dataset_a_switching_isolation(client):
     assert fc_a2_data["dataset_context"]["dataset_id"] == ds_id_a
     assert fc_a2_data["dataset_context"]["dataset_hash"] == hash_a[:12]
     assert abs(mean_pred_a - mean_pred_a2) < 1e-3
+
+
+def test_explain_retail_fresh_artifacts_uses_log1p(client, mock_features_dir):
+    """Fresh explain calls (without prior /forecast cache) must match trainer log1p on retail."""
+    for model_name in ("random_forest", "xgboost"):
+        res = client.post(
+            "/api/v1/explainability/explain",
+            json={
+                "domain": "retail",
+                "features_dir": str(mock_features_dir),
+                "model": model_name,
+                "explanation_type": "local",
+                "method": "shap",
+                "sample_index": 0,
+                "n_estimators": 8,
+            },
+        )
+        assert res.status_code == 200, res.get_json()
+        data = res.get_json()["data"]
+        assert data["target_transform"] == "log1p"
+        assert data["reconstructed_demand_value"] is not None
+        assert data["raw_prediction"] is not None
+        assert abs(data["reconstructed_value"] - data["raw_prediction"]) <= 1e-3 * max(abs(data["raw_prediction"]), 1.0)
+        assert data["model_space_units"] == "log1p"
+

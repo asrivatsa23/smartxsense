@@ -1845,12 +1845,14 @@ def _load_or_train_for_shap(
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as err:
         logger.debug("Explainer artifact load failed for %s/%s: %s", domain, model_key, err)
 
-    # 2. Fall back to training from scratch
+    # 2. Fall back to training from scratch (matching trainer.py domain defaults)
+    resolved_target_transform = "log1p" if domain == "retail" else None
     try:
         if model_key == "random_forest":
             forecaster = RandomForestForecaster(
                 n_estimators=n_estimators,
                 feature_exclusions=list(RETAIL_MACRO_EXCLUSIONS) if domain == "retail" else None,
+                target_transform=resolved_target_transform,
                 random_state=42,
             )
             forecaster.fit(train_df, target_column=target_column)
@@ -1859,6 +1861,7 @@ def _load_or_train_for_shap(
             forecaster = XGBoostForecaster(
                 n_estimators=n_estimators,
                 sample_weight_strategy="spike_sensitive" if domain == "retail" else None,
+                target_transform=resolved_target_transform,
                 max_depth=3 if domain == "retail" else 4,
                 learning_rate=0.03 if domain == "retail" else 0.05,
                 random_state=42,
@@ -1870,6 +1873,7 @@ def _load_or_train_for_shap(
                 n_estimators=n_estimators,
                 trend_mode="linear",
                 sample_weight_strategy=None,
+                target_transform=resolved_target_transform,
                 random_state=42,
             )
             forecaster.fit(train_df, target_column=target_column)

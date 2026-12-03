@@ -3,6 +3,7 @@ import {
   BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from 'recharts';
 import { COLORS, alpha, modelColor } from '../../styles/theme';
+import GlossaryTerm from '../common/GlossaryTerm';
 import { RunningLabel } from '../common/Spinner';
 import { CardSkeleton } from '../common/Skeleton';
 import EmptyState from '../common/EmptyState';
@@ -30,8 +31,9 @@ export default function ShapDriversPanel({
     <div ref={sectionExplainRef} className="sx-card" style={{ padding: 24 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
         <div>
-          <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0 }}>
-            Top Forecast Drivers ({explainData?.is_native ? 'Model Feature Importance' : 'Explainable AI — TreeSHAP'})
+          <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span>Top Forecast Drivers ({explainData?.is_native ? 'Model Feature Importance' : 'Explainable AI — TreeSHAP'})</span>
+            <GlossaryTerm term="SHAP" />
           </h3>
           <p style={{ fontSize: 12, color: COLORS.text.secondary, margin: '2px 0 0' }}>
             {explainData?.is_native

@@ -990,12 +990,14 @@ def forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
             res["unit"] = dataset_ctx["unit"]
             res["unit_source"] = dataset_ctx.get("unit_source", "unspecified")
             res["unit_label"] = dataset_ctx.get("unit_label", "")
+        from ml_engine.evaluation.metrics import compute_forecast_confidence
+        res["confidence"] = compute_forecast_confidence(res.get("validation_metrics"))
         if "comp_res" in locals() and isinstance(comp_res, dict):
             res["validation_benchmark"] = comp_res
         else:
             res["validation_benchmark"] = {
                 "candidate_models": [model_name],
-                "ranking": [{"model": model_name, "validation_metrics": res.get("validation_metrics") or {}, "rank": 1}],
+                "ranking": [{"model": model_name, "validation_metrics": res.get("validation_metrics") or {}, "rank": 1, "confidence": res["confidence"]}],
                 "recommended_model": model_name,
                 "selection_metric": "rmse",
                 "selection_split": "validation",
@@ -1647,13 +1649,20 @@ def compare_service(payload: dict[str, Any]) -> dict[str, Any]:
         artifacts_root=artifacts_root,
     )
     if cached_benchmark is not None:
+        from ml_engine.evaluation.metrics import compute_forecast_confidence
+        enriched_ranking = [
+            {**entry, "confidence": entry.get("confidence") or compute_forecast_confidence(entry.get("validation_metrics"))}
+            for entry in cached_benchmark["ranking"]
+        ]
+        top_conf = enriched_ranking[0]["confidence"] if enriched_ranking else compute_forecast_confidence(None)
         exec_time_ms = round((time.perf_counter() - start_time) * 1000, 2)
         return {
             "domain": domain,
             "selection_metric": selection_metric,
             "selection_split": "validation",
-            "ranking": cached_benchmark["ranking"],
+            "ranking": enriched_ranking,
             "recommended_model": cached_benchmark["recommended_model"],
+            "confidence": top_conf,
             "adaptive_selection": cached_benchmark["adaptive_selection"],
             "configurations": cached_benchmark.get("configurations", configurations),
             "benchmark_execution": {
@@ -1742,13 +1751,20 @@ def compare_service(payload: dict[str, Any]) -> dict[str, Any]:
         artifacts_root=artifacts_root,
     )
 
+    from ml_engine.evaluation.metrics import compute_forecast_confidence
+    enriched_ranking = [
+        {**entry, "confidence": compute_forecast_confidence(entry.get("validation_metrics"))}
+        for entry in comparison_res["ranking"]
+    ]
+    top_conf = enriched_ranking[0]["confidence"] if enriched_ranking else compute_forecast_confidence(None)
     exec_time_ms = round((time.perf_counter() - start_time) * 1000, 2)
     return {
         "domain": domain,
         "selection_metric": selection_metric,
         "selection_split": "validation",
-        "ranking": comparison_res["ranking"],
+        "ranking": enriched_ranking,
         "recommended_model": comparison_res["recommended_model"],
+        "confidence": top_conf,
         "adaptive_selection": selection_res,
         "configurations": configurations,
         "benchmark_execution": {
@@ -1927,6 +1943,17 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
             code=400,
         )
 
+    sample_timestamps = (
+        [str(t) for t in val_df["timestamp"].tolist()]
+        if "timestamp" in val_df.columns
+        else []
+    )
+    selected_timestamp = (
+        sample_timestamps[sample_index]
+        if explanation_type == "local" and 0 <= sample_index < len(sample_timestamps)
+        else None
+    )
+
     # Dynamic target resolution (never assume hardcoded 'sales' or 'demand_mw')
     target_column = payload.get("target") or dataset_ctx.get("target") or DOMAIN_TARGET_MAP.get(domain, "sales")
     if target_column not in train_df.columns:
@@ -2042,6 +2069,9 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
                 "global_feature_importance": feature_imp_map,
                 "features": features_list,
                 "sample_count": len(val_df),
+                "validation_sample_count": len(val_df),
+                "sample_timestamps": sample_timestamps,
+                **({"timestamp": selected_timestamp, "sample_index": sample_index} if selected_timestamp is not None or explanation_type == "local" else {}),
                 "feature_count": len(features_list),
                 "explanation_status": "success",
                 "natural_language_explanation": nl_text,
@@ -2096,6 +2126,9 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
         explanation["shap_features_count"] = len(clean_features)
         explanation["forbidden_features_count"] = len(raw_shap_features) - len(clean_features)
         explanation["validation_sample_count"] = len(val_df)
+        explanation["sample_timestamps"] = sample_timestamps
+        if selected_timestamp is not None and not explanation.get("timestamp"):
+            explanation["timestamp"] = selected_timestamp
         explanation.setdefault("sample_count", len(val_df))
         explanation["consistency_status"] = "VERIFIED"
         return explanation

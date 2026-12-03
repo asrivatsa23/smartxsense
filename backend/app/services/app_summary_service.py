@@ -182,7 +182,16 @@ def get_models_catalog() -> dict[str, Any]:
 
 def get_system_info() -> dict[str, Any]:
     """Read-only system information for Settings."""
+    import os
+    from flask import current_app, has_app_context
+
     catalog = get_models_catalog()
+    groq_key = None
+    if has_app_context():
+        groq_key = current_app.config.get("GROQ_API_KEY")
+    if not groq_key:
+        groq_key = os.getenv("GROQ_API_KEY")
+    groq_configured = bool(groq_key and str(groq_key).strip())
     return {
         "application": "SmartXSense",
         "frontend_version": "1.0.0",
@@ -206,6 +215,7 @@ def get_system_info() -> dict[str, Any]:
             "forecast_history": True,
             "client_side_export": True,
             "dataset_upload": True,
+            "groq_configured": groq_configured,
         },
         "notes": [
             "Settings are read-only system facts derived from the live application.",

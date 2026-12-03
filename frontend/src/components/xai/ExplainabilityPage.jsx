@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine,
 } from 'recharts';
@@ -6,11 +6,18 @@ import {
   explainForecast,
   fetchLlmExplanation,
   fetchDatasets,
+  fetchSystemSettings,
   DOMAIN_FEATURE_ARTIFACTS,
 } from '../../services/mlApi';
 import { COLORS, alpha, modelColor } from '../../styles/theme';
 import { formatUserFacingError, isApplicabilityNaError } from '../../utils/applicabilityPresentation';
-import { formatFeatureName, formatNumber, renderMarkdownExplanation } from '../forecasting/forecastFormatters';
+import {
+  buildWhyForecastSummary,
+  computeShapLimeAgreement,
+  groupFeatureAttributions,
+} from '../../utils/explainabilityAnalytics';
+import { formatFeatureName, formatNumber, formatTimestamp, renderMarkdownExplanation } from '../forecasting/forecastFormatters';
+import GlossaryTerm from '../common/GlossaryTerm';
 import { useToast } from '../common/ToastContext';
 import { CardSkeleton } from '../common/Skeleton';
 import { RunningLabel } from '../common/Spinner';
@@ -20,33 +27,34 @@ const EXPLAINABLE_MODELS = [
   {
     key: 'random_forest',
     label: 'Random Forest',
-    modes: ['shap_global', 'shap_local', 'lime'],
-    note: 'Supports global & local TreeSHAP attributions and Tabular LIME rules.',
+    modes: ['shap_global', 'shap_local', 'lime', 'shap_vs_lime'],
+    note: 'Supports global & local TreeSHAP, Tabular LIME, and side-by-side SHAP vs LIME agreement.',
   },
   {
     key: 'xgboost',
     label: 'XGBoost',
-    modes: ['shap_global', 'shap_local', 'lime'],
-    note: 'Supports global & local TreeSHAP attributions and Tabular LIME rules.',
+    modes: ['shap_global', 'shap_local', 'lime', 'shap_vs_lime'],
+    note: 'Supports global & local TreeSHAP, Tabular LIME, and side-by-side SHAP vs LIME agreement.',
   },
   {
     key: 'trend_xgboost',
     label: 'Trend XGBoost',
-    modes: ['shap_global', 'shap_local', 'lime'],
+    modes: ['shap_global', 'shap_local', 'lime', 'shap_vs_lime'],
     note: 'Supports TreeSHAP (including baseline trend & AR attributions) and Tabular LIME on hourly domains.',
   },
   {
     key: 'hybrid',
     label: 'Hybrid Ensemble',
     modes: ['shap_global', 'shap_local'],
-    note: 'Combines TreeSHAP attributions across ensemble tree components weighted by validation RMSE.',
+    note: 'Combines TreeSHAP attributions across ensemble tree components weighted by validation RMSE. LIME & SHAP vs LIME are disabled for composite ensembles.',
   },
 ];
 
 const MODE_OPTIONS = [
   { id: 'shap_global', label: 'SHAP (Global)', method: 'shap', explanationType: 'global' },
   { id: 'shap_local', label: 'SHAP (Local Waterfall)', method: 'shap', explanationType: 'local' },
-  { id: 'lime', label: 'LIME (Local Sample 0)', method: 'lime', explanationType: 'local' },
+  { id: 'lime', label: 'LIME (Local Sample)', method: 'lime', explanationType: 'local' },
+  { id: 'shap_vs_lime', label: 'SHAP vs LIME', method: 'both', explanationType: 'local' },
 ];
 
 const tooltipStyle = {
@@ -57,6 +65,89 @@ const tooltipStyle = {
   fontSize: 12,
 };
 
+function parseAttributions(res, methodKey, isLocal) {
+  if (!res) return [];
+
+  if (methodKey === 'lime' && Array.isArray(res.feature_attributions) && res.feature_attributions.length > 0) {
+    return res.feature_attributions
+      .map((item) => {
+        const val = Number(item.weight ?? item.importance ?? 0);
+        return {
+          feature: String(item.rule || item.feature || ''),
+          rawFeature: String(item.rule || item.feature || ''),
+          value: val,
+          absValue: Math.abs(val),
+          sampleValue: null,
+        };
+      })
+      .sort((a, b) => b.absValue - a.absValue);
+  }
+
+  if (isLocal && res.shap_contributions && Object.keys(res.shap_contributions).length > 0) {
+    return Object.entries(res.shap_contributions)
+      .map(([feature, contrib]) => {
+        const val = Number(contrib);
+        return {
+          feature: formatFeatureName(feature),
+          rawFeature: feature,
+          value: val,
+          absValue: Math.abs(val),
+          sampleValue: res.feature_values?.[feature] ?? null,
+        };
+      })
+      .sort((a, b) => b.absValue - a.absValue);
+  }
+
+  if (Array.isArray(res.features) && res.features.length > 0) {
+    return res.features
+      .map((item) => {
+        const signed = item.shap_value ?? item.weight ?? item.contribution ?? item.importance ?? item.value ?? 0;
+        const num = Number(signed);
+        return {
+          feature: formatFeatureName(item.feature || item.name),
+          rawFeature: String(item.feature || item.name || ''),
+          value: isLocal ? num : Math.abs(num),
+          absValue: Math.abs(num),
+          sampleValue: item.value ?? res.feature_values?.[item.feature] ?? null,
+        };
+      })
+      .sort((a, b) => b.absValue - a.absValue);
+  }
+
+  const fallbackMap = res.feature_importance || res.local_attributions || res.global_feature_importance;
+  if (fallbackMap && Object.keys(fallbackMap).length > 0) {
+    return Object.entries(fallbackMap)
+      .map(([feature, val]) => {
+        const num = Number(val);
+        return {
+          feature: formatFeatureName(feature),
+          rawFeature: feature,
+          value: isLocal ? num : Math.abs(num),
+          absValue: Math.abs(num),
+          sampleValue: res.feature_values?.[feature] ?? null,
+        };
+      })
+      .sort((a, b) => b.absValue - a.absValue);
+  }
+
+  if (Array.isArray(res.feature_importances) && res.feature_importances.length > 0) {
+    return res.feature_importances
+      .map((item) => {
+        const num = Math.abs(Number(item.importance ?? 0));
+        return {
+          feature: formatFeatureName(item.feature),
+          rawFeature: String(item.feature || ''),
+          value: num,
+          absValue: num,
+          sampleValue: null,
+        };
+      })
+      .sort((a, b) => b.absValue - a.absValue);
+  }
+
+  return [];
+}
+
 export default function ExplainabilityPage() {
   const { showToast } = useToast();
   const [domain, setDomain] = useState('retail');
@@ -65,11 +156,15 @@ export default function ExplainabilityPage() {
   const [model, setModel] = useState('random_forest');
   const [mode, setMode] = useState('shap_global');
   const [sampleIndex, setSampleIndex] = useState(0);
+  const [featureViewMode, setFeatureViewMode] = useState('individual'); // 'individual' | 'grouped'
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState(null);
   const [data, setData] = useState(null);
+  const [compareLimeData, setCompareLimeData] = useState(null);
+  const [sampleTimestamps, setSampleTimestamps] = useState([]);
 
+  const [groqConfigured, setGroqConfigured] = useState(false);
   const [llmLoading, setLlmLoading] = useState(false);
   const [llmNarrative, setLlmNarrative] = useState(null);
 
@@ -77,6 +172,16 @@ export default function ExplainabilityPage() {
   const activeModeOpt = MODE_OPTIONS.find((m) => m.id === mode) || MODE_OPTIONS[0];
   const activeColor = modelColor(model);
   const isLocal = activeModeOpt.explanationType === 'local';
+  const isComparisonMode = mode === 'shap_vs_lime';
+
+  const loadCapabilities = useCallback(async () => {
+    try {
+      const info = await fetchSystemSettings();
+      setGroqConfigured(Boolean(info?.capabilities?.groq_configured));
+    } catch {
+      setGroqConfigured(false);
+    }
+  }, []);
 
   const loadDomainDatasets = useCallback(async (targetDomain) => {
     try {
@@ -94,12 +199,18 @@ export default function ExplainabilityPage() {
   }, []);
 
   useEffect(() => {
+    loadCapabilities();
+  }, [loadCapabilities]);
+
+  useEffect(() => {
     loadDomainDatasets(domain);
   }, [domain, loadDomainDatasets]);
 
   const handleDomainSwitch = (nextDomain) => {
     setDomain(nextDomain);
     setData(null);
+    setCompareLimeData(null);
+    setSampleTimestamps([]);
     setErrorMsg(null);
     setLlmNarrative(null);
     setSampleIndex(0);
@@ -117,26 +228,64 @@ export default function ExplainabilityPage() {
   const runExplain = async (overrideIdx = sampleIndex) => {
     setLoading(true);
     setErrorMsg(null);
+    setCompareLimeData(null);
     const safeIdx = Math.max(0, Number.parseInt(String(overrideIdx), 10) || 0);
+    const activeDs = datasets.find((d) => d.dataset_id === datasetId);
+    const featuresDir = activeDs?.features_dir || (!datasetId || datasetId.startsWith('demo_') ? DOMAIN_FEATURE_ARTIFACTS[domain] : undefined);
+
     try {
-      const activeDs = datasets.find((d) => d.dataset_id === datasetId);
-      const featuresDir = activeDs?.features_dir || (!datasetId || datasetId.startsWith('demo_') ? DOMAIN_FEATURE_ARTIFACTS[domain] : undefined);
-      const res = await explainForecast({
-        domain,
-        model,
-        datasetId,
-        featuresDir,
-        explanationType: activeModeOpt.explanationType,
-        method: activeModeOpt.method,
-        sampleIndex: isLocal ? safeIdx : 0,
-      });
-      setData(res);
-      showToast({
-        type: 'success',
-        message: `Computed ${activeModeOpt.method.toUpperCase()} (${activeModeOpt.explanationType}) explanation for ${selectedModelMeta.label}.`,
-      });
+      if (mode === 'shap_vs_lime') {
+        const [shapRes, limeRes] = await Promise.all([
+          explainForecast({
+            domain,
+            model,
+            datasetId,
+            featuresDir,
+            explanationType: 'local',
+            method: 'shap',
+            sampleIndex: safeIdx,
+          }),
+          explainForecast({
+            domain,
+            model,
+            datasetId,
+            featuresDir,
+            explanationType: 'local',
+            method: 'lime',
+            sampleIndex: safeIdx,
+          }),
+        ]);
+        setData(shapRes);
+        setCompareLimeData(limeRes);
+        if (Array.isArray(shapRes?.sample_timestamps) && shapRes.sample_timestamps.length > 0) {
+          setSampleTimestamps(shapRes.sample_timestamps);
+        }
+        showToast({
+          type: 'success',
+          message: `Computed side-by-side SHAP & LIME comparison for ${selectedModelMeta.label} (Sample #${safeIdx}).`,
+        });
+      } else {
+        const res = await explainForecast({
+          domain,
+          model,
+          datasetId,
+          featuresDir,
+          explanationType: activeModeOpt.explanationType,
+          method: activeModeOpt.method,
+          sampleIndex: isLocal ? safeIdx : 0,
+        });
+        setData(res);
+        if (Array.isArray(res?.sample_timestamps) && res.sample_timestamps.length > 0) {
+          setSampleTimestamps(res.sample_timestamps);
+        }
+        showToast({
+          type: 'success',
+          message: `Computed ${activeModeOpt.method.toUpperCase()} (${activeModeOpt.explanationType}) explanation for ${selectedModelMeta.label}.`,
+        });
+      }
     } catch (err) {
       setData(null);
+      setCompareLimeData(null);
       const friendly = isApplicabilityNaError(err.message)
         ? formatUserFacingError(err.message)
         : (err.message || 'Explainability request failed.');
@@ -163,7 +312,7 @@ export default function ExplainabilityPage() {
         featuresDir,
       });
       setLlmNarrative(res);
-      showToast({ type: 'success', message: 'Generated AI narrative explanation from model forecast.' });
+      showToast({ type: 'success', message: 'Generated Groq LLM explanation narrative.' });
     } catch (err) {
       const friendly = isApplicabilityNaError(err.message)
         ? formatUserFacingError(err.message)
@@ -174,97 +323,57 @@ export default function ExplainabilityPage() {
     }
   };
 
-  // Parse signed or unsigned attributions strictly from real API payload fields
-  const attributions = (() => {
-    if (!data) return [];
+  const primaryMethodKey = activeModeOpt.method === 'both' ? 'shap' : activeModeOpt.method;
+  const attributions = useMemo(
+    () => parseAttributions(data, primaryMethodKey, isLocal),
+    [data, primaryMethodKey, isLocal],
+  );
+  const limeCompareAttrs = useMemo(
+    () => (isComparisonMode ? parseAttributions(compareLimeData, 'lime', true) : []),
+    [isComparisonMode, compareLimeData],
+  );
 
-    if (activeModeOpt.method === 'lime' && Array.isArray(data.feature_attributions) && data.feature_attributions.length > 0) {
-      return data.feature_attributions
-        .map((item) => {
-          const val = Number(item.weight ?? item.importance ?? 0);
-          return {
-            feature: String(item.rule || item.feature || ''),
-            rawFeature: String(item.rule || item.feature || ''),
-            value: val,
-            absValue: Math.abs(val),
-            sampleValue: null,
-          };
-        })
-        .sort((a, b) => b.absValue - a.absValue);
-    }
+  const groupedAttributions = useMemo(
+    () => groupFeatureAttributions(attributions),
+    [attributions],
+  );
 
-    if (isLocal && data.shap_contributions && Object.keys(data.shap_contributions).length > 0) {
-      return Object.entries(data.shap_contributions)
-        .map(([feature, contrib]) => {
-          const val = Number(contrib);
-          return {
-            feature: formatFeatureName(feature),
-            rawFeature: feature,
-            value: val,
-            absValue: Math.abs(val),
-            sampleValue: data.feature_values?.[feature] ?? null,
-          };
-        })
-        .sort((a, b) => b.absValue - a.absValue);
-    }
+  const agreementMetrics = useMemo(() => {
+    if (!isComparisonMode || attributions.length === 0 || limeCompareAttrs.length === 0) return null;
+    const knownRaw = attributions.map((a) => a.rawFeature);
+    return computeShapLimeAgreement(attributions, limeCompareAttrs, knownRaw, 5);
+  }, [isComparisonMode, attributions, limeCompareAttrs]);
 
-    if (Array.isArray(data.features) && data.features.length > 0) {
-      return data.features
-        .map((item) => {
-          const signed = item.shap_value ?? item.weight ?? item.contribution ?? item.importance ?? item.value ?? 0;
-          const num = Number(signed);
-          return {
-            feature: formatFeatureName(item.feature || item.name),
-            rawFeature: String(item.feature || item.name || ''),
-            value: isLocal ? num : Math.abs(num),
-            absValue: Math.abs(num),
-            sampleValue: item.value ?? data.feature_values?.[item.feature] ?? null,
-          };
-        })
-        .sort((a, b) => b.absValue - a.absValue);
-    }
+  const maxValCount = Number(
+    data?.validation_sample_count ?? data?.sample_count ?? sampleTimestamps.length ?? 0,
+  );
+  const activeSampleIdx = Number(data?.sample_index ?? sampleIndex);
+  const activeTimestamp = data?.timestamp || sampleTimestamps[sampleIndex] || null;
+  const formattedActiveTs = activeTimestamp ? formatTimestamp(activeTimestamp) : null;
+  const activeUnits = data?.model_space_units === 'log1p' || data?.target_transform === 'log1p'
+    ? 'log1p (model space)'
+    : 'demand units';
 
-    const fallbackMap = data.feature_importance || data.local_attributions || data.global_feature_importance;
-    if (fallbackMap && Object.keys(fallbackMap).length > 0) {
-      return Object.entries(fallbackMap)
-        .map(([feature, val]) => {
-          const num = Number(val);
-          return {
-            feature: formatFeatureName(feature),
-            rawFeature: feature,
-            value: isLocal ? num : Math.abs(num),
-            absValue: Math.abs(num),
-            sampleValue: data.feature_values?.[feature] ?? null,
-          };
-        })
-        .sort((a, b) => b.absValue - a.absValue);
-    }
-
-    if (Array.isArray(data.feature_importances) && data.feature_importances.length > 0) {
-      return data.feature_importances
-        .map((item) => {
-          const num = Math.abs(Number(item.importance ?? 0));
-          return {
-            feature: formatFeatureName(item.feature),
-            rawFeature: String(item.feature || ''),
-            value: num,
-            absValue: num,
-            sampleValue: null,
-          };
-        })
-        .sort((a, b) => b.absValue - a.absValue);
-    }
-
-    return [];
-  })();
+  const whyForecast = useMemo(
+    () => buildWhyForecastSummary({
+      attributions,
+      isLocal,
+      sampleTimestamp: activeTimestamp,
+      sampleIndex: activeSampleIdx,
+      model: data?.model || model,
+      targetTransform: data?.target_transform || 'none',
+    }),
+    [attributions, isLocal, activeTimestamp, activeSampleIdx, data?.model, data?.target_transform, model],
+  );
 
   const top = attributions.slice(0, 12);
-  const maxValCount = Number(data?.validation_sample_count ?? data?.sample_count ?? 0);
   const hasSignedValues = isLocal && top.some((item) => item.value < 0 || item.value > 0);
+  const topShapCmp = attributions.slice(0, 10);
+  const topLimeCmp = limeCompareAttrs.slice(0, 10);
 
   const explanationSummary = data?.natural_language_explanation
     || (top.length
-      ? `${top[0].feature} had the strongest influence (${formatNumber(top[0].value, 4)})${top.length > 1 ? `, followed by ${top.slice(1, 3).map((item) => item.feature).join(' and ')}` : ''}. Features listed show strongest model attribution; association does not imply causation.`
+      ? `${top[0].feature} had the strongest influence (${formatNumber(top[0].value, 4)})${top.length > 1 ? `, followed by ${top.slice(1, 3).map((item) => item.feature).join(' and ')}` : ''}. Attributions reflect association, not causality.`
       : null);
 
   return (
@@ -273,11 +382,97 @@ export default function ExplainabilityPage() {
         <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900, color: COLORS.text.primary, letterSpacing: '-0.02em' }}>
           Explainable AI
         </h2>
-        <p style={{ margin: '6px 0 0', fontSize: 13, color: COLORS.text.secondary }}>
-          Inspect global TreeSHAP drivers, local per-sample SHAP waterfalls, Tabular LIME decision rules, and AI narratives on real fitted demand models.
+        <p style={{ margin: '6px 0 0', fontSize: 13, color: COLORS.text.secondary, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <span>Inspect global &amp; local attributions directly from fitted demand models.</span>
+          <GlossaryTerm term="SHAP" />
+          <GlossaryTerm term="LIME" />
+          <GlossaryTerm term="Baseline Value" />
+          <GlossaryTerm term="Lag" />
         </p>
       </div>
 
+      {/* ─── "Why this forecast?" Always-Shown Deterministic Card ─── */}
+      <div
+        className="sx-card"
+        aria-label="Why this forecast summary"
+        style={{
+          padding: 18,
+          borderColor: alpha(activeColor, '55'),
+          background: `linear-gradient(180deg, ${alpha(activeColor, '0D')} 0%, var(--bg-card) 100%)`,
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 10,
+        }}
+      >
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <span style={{ fontSize: 16 }}>💡</span>
+            <h3 style={{ margin: 0, fontSize: 15.5, fontWeight: 800, color: COLORS.text.primary }}>
+              Why this forecast?
+            </h3>
+            {formattedActiveTs && isLocal && (
+              <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: activeColor, background: alpha(activeColor, '1A'), padding: '2px 8px', borderRadius: 6, border: `1px solid ${alpha(activeColor, '44')}` }}>
+                Sample #{activeSampleIdx} · {activeTimestamp}
+              </span>
+            )}
+          </div>
+          <span style={{ fontSize: 11, color: COLORS.text.muted, fontFamily: 'var(--font-mono)' }}>
+            {groqConfigured ? 'Deterministic SHAP + Optional Groq LLM' : 'Deterministic SHAP Template'}
+          </span>
+        </div>
+
+        <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.text.primary }}>
+          {whyForecast.headline}
+        </div>
+        <div style={{ fontSize: 13, color: COLORS.text.secondary, lineHeight: 1.55 }}>
+          {whyForecast.text}
+        </div>
+
+        {(whyForecast.upDrivers.length > 0 || whyForecast.downDrivers.length > 0) && (
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', marginTop: 2 }}>
+            {whyForecast.upDrivers.map((d) => (
+              <span
+                key={`up-${d.feature}`}
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  padding: '3px 9px',
+                  borderRadius: 999,
+                  color: COLORS.success,
+                  background: alpha(COLORS.success, '16'),
+                  border: `1px solid ${alpha(COLORS.success, '44')}`,
+                }}
+              >
+                ▲ {d.feature}: {isLocal ? `+${formatNumber(d.value, 4)}` : formatNumber(d.absValue, 4)}
+              </span>
+            ))}
+            {whyForecast.downDrivers.map((d) => (
+              <span
+                key={`dn-${d.feature}`}
+                style={{
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  padding: '3px 9px',
+                  borderRadius: 999,
+                  color: COLORS.accent,
+                  background: alpha(COLORS.accent, '16'),
+                  border: `1px solid ${alpha(COLORS.accent, '44')}`,
+                }}
+              >
+                ▼ {d.feature}: {formatNumber(d.value, 4)}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {!groqConfigured && (
+          <div style={{ fontSize: 11.5, color: COLORS.text.muted }}>
+            Optional Groq LLM narrative is hidden because <code>GROQ_API_KEY</code> is not configured; all explanations above come strictly from deterministic SHAP/LIME calculations.
+          </div>
+        )}
+      </div>
+
+      {/* ─── Controls Card ─── */}
       <div className="sx-card" style={{ padding: 18, display: 'flex', flexDirection: 'column', gap: 16 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', gap: 14, flexWrap: 'wrap' }}>
           <div>
@@ -302,7 +497,7 @@ export default function ExplainabilityPage() {
             </div>
           </div>
 
-          <div style={{ minWidth: 200, flex: '1 1 220px' }}>
+          <div style={{ minWidth: 195, flex: '1 1 210px' }}>
             <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
               Active Dataset
             </label>
@@ -312,6 +507,8 @@ export default function ExplainabilityPage() {
               onChange={(e) => {
                 setDatasetId(e.target.value);
                 setData(null);
+                setCompareLimeData(null);
+                setSampleTimestamps([]);
                 setErrorMsg(null);
               }}
               style={{
@@ -351,7 +548,7 @@ export default function ExplainabilityPage() {
                     disabled={!supported}
                     className={`sx-seg-btn ${mode === mOpt.id ? 'is-active' : ''}`}
                     aria-pressed={mode === mOpt.id}
-                    title={!supported ? `${selectedModelMeta.label} supports TreeSHAP only (Tabular LIME requires individual tree models)` : mOpt.label}
+                    title={!supported ? `${selectedModelMeta.label} does not support Tabular LIME` : mOpt.label}
                     onClick={() => {
                       setMode(mOpt.id);
                       setErrorMsg(null);
@@ -365,20 +562,18 @@ export default function ExplainabilityPage() {
           </div>
 
           {isLocal && (
-            <div>
-              <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: 6 }}>
-                Sample Index {maxValCount > 0 ? `(0–${maxValCount - 1})` : ''}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <label style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Sample Picker {maxValCount > 0 ? `(0–${maxValCount - 1})` : ''}
+                {sampleTimestamps[sampleIndex] ? ` · ${formatTimestamp(sampleTimestamps[sampleIndex])} (${sampleTimestamps[sampleIndex]})` : ''}
               </label>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <button
                   type="button"
                   className="sx-btn sx-btn-sm"
                   aria-label="Previous sample"
                   disabled={loading || sampleIndex <= 0}
-                  onClick={() => {
-                    const next = Math.max(0, sampleIndex - 1);
-                    setSampleIndex(next);
-                  }}
+                  onClick={() => setSampleIndex((prev) => Math.max(0, prev - 1))}
                 >
                   −
                 </button>
@@ -390,7 +585,7 @@ export default function ExplainabilityPage() {
                   value={sampleIndex}
                   onChange={(e) => setSampleIndex(Math.max(0, Number.parseInt(e.target.value, 10) || 0))}
                   style={{
-                    width: 66,
+                    width: 64,
                     textAlign: 'center',
                     background: COLORS.bg.dark,
                     border: `1px solid ${COLORS.bg.border}`,
@@ -407,13 +602,32 @@ export default function ExplainabilityPage() {
                   className="sx-btn sx-btn-sm"
                   aria-label="Next sample"
                   disabled={loading || (maxValCount > 0 && sampleIndex >= maxValCount - 1)}
-                  onClick={() => {
-                    const next = maxValCount > 0 ? Math.min(maxValCount - 1, sampleIndex + 1) : sampleIndex + 1;
-                    setSampleIndex(next);
-                  }}
+                  onClick={() => setSampleIndex((prev) => (maxValCount > 0 ? Math.min(maxValCount - 1, prev + 1) : prev + 1))}
                 >
                   +
                 </button>
+                {sampleTimestamps.length > 0 && (
+                  <select
+                    aria-label="Validation sample date"
+                    value={Math.min(sampleIndex, sampleTimestamps.length - 1)}
+                    onChange={(e) => setSampleIndex(Number.parseInt(e.target.value, 10) || 0)}
+                    style={{
+                      background: COLORS.bg.dark,
+                      border: `1px solid ${COLORS.bg.border}`,
+                      borderRadius: 8,
+                      padding: '6px 10px',
+                      color: COLORS.text.primary,
+                      fontSize: 12,
+                      fontWeight: 600,
+                    }}
+                  >
+                    {sampleTimestamps.map((ts, idx) => (
+                      <option key={`${idx}-${ts}`} value={idx}>
+                        #{idx} — {ts}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </div>
             </div>
           )}
@@ -427,14 +641,16 @@ export default function ExplainabilityPage() {
             >
               {loading ? <RunningLabel label="Running..." /> : 'Run Explanation'}
             </button>
-            <button
-              type="button"
-              className="sx-btn"
-              onClick={runLlmNarrative}
-              disabled={llmLoading}
-            >
-              {llmLoading ? <RunningLabel label="Running..." /> : '✨ AI Narrative'}
-            </button>
+            {groqConfigured && (
+              <button
+                type="button"
+                className="sx-btn"
+                onClick={runLlmNarrative}
+                disabled={llmLoading}
+              >
+                {llmLoading ? <RunningLabel label="Running..." /> : '✨ AI Narrative'}
+              </button>
+            )}
           </div>
         </div>
 
@@ -464,7 +680,7 @@ export default function ExplainabilityPage() {
           <div style={{ marginTop: 10, fontSize: 12, color: COLORS.text.secondary, lineHeight: 1.55 }}>
             <strong style={{ color: activeColor }}>{selectedModelMeta.label}:</strong> {selectedModelMeta.note}{' '}
             <span style={{ color: COLORS.text.muted }}>
-              Sequence &amp; statistical models (LSTM, CNN-LSTM, ARIMA, SARIMA, Naive baselines) are excluded from TreeSHAP/Tabular LIME because tree/tabular attributions do not apply to recurrent hidden states or univariate lag parameters.
+              Sequence &amp; statistical models (LSTM, CNN-LSTM, ARIMA, SARIMA, Naive baselines) are omitted because exact TreeSHAP and Tabular LIME do not apply to recurrent states or univariate lag parameters.
             </span>
           </div>
         </div>
@@ -482,7 +698,7 @@ export default function ExplainabilityPage() {
         <EmptyState
           icon="◎"
           title="No explanation computed yet"
-          description="Select a domain, dataset, explainable model, and global or local method above, then click Run Explanation."
+          description="Select a domain, dataset, explainable model, and method (Global SHAP, Local SHAP Waterfall, LIME, or SHAP vs LIME) above, then click Run Explanation."
           action={
             <button type="button" className="sx-btn sx-btn-primary" onClick={() => runExplain(sampleIndex)}>
               Run Explanation
@@ -491,52 +707,192 @@ export default function ExplainabilityPage() {
         />
       )}
 
+      {/* ─── Side-by-Side SHAP vs LIME View ─── */}
+      {isComparisonMode && data && compareLimeData && !loading && (
+        <div className="sx-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: COLORS.text.primary }}>
+                SHAP vs LIME Comparison — Sample #{activeSampleIdx}{activeTimestamp ? ` (${activeTimestamp})` : ''}
+              </h3>
+              <p style={{ margin: '3px 0 0', fontSize: 12, color: COLORS.text.secondary }}>
+                TreeSHAP units: <strong>{activeUnits}</strong> · LIME surrogate units: <strong>demand units</strong>
+              </p>
+            </div>
+            {agreementMetrics && (
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <span style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 8, color: COLORS.success, background: alpha(COLORS.success, '18'), border: `1px solid ${alpha(COLORS.success, '44')}` }}>
+                  Top-{agreementMetrics.effectiveK} Overlap: {agreementMetrics.overlapCount}/{agreementMetrics.effectiveK} ({agreementMetrics.overlapPct ?? 0}%)
+                </span>
+                <span style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 8, color: COLORS.primary, background: alpha(COLORS.primary, '18'), border: `1px solid ${alpha(COLORS.primary, '44')}` }}>
+                  Rank Corr (ρ): {agreementMetrics.rankCorrelation != null ? agreementMetrics.rankCorrelation.toFixed(3) : 'N/A'}
+                </span>
+                {agreementMetrics.signAgreementPct != null && (
+                  <span style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 10px', borderRadius: 8, color: COLORS.warning, background: alpha(COLORS.warning, '18'), border: `1px solid ${alpha(COLORS.warning, '44')}` }}>
+                    Sign Agreement: {agreementMetrics.signAgreementPct}%
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {agreementMetrics?.sharedTopFeatures?.length > 0 && (
+            <div style={{ fontSize: 12, color: COLORS.text.secondary }}>
+              Agreed Top Features:{' '}
+              <strong style={{ color: COLORS.text.primary }}>
+                {agreementMetrics.sharedTopFeatures.map(formatFeatureName).join(', ')}
+              </strong>
+            </div>
+          )}
+
+          <div className="sx-grid-2">
+            <div style={{ background: COLORS.bg.dark, borderRadius: 12, padding: 14, border: `1px solid ${COLORS.bg.border}` }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.text.primary, marginBottom: 8 }}>
+                TreeSHAP Contributions ({activeUnits})
+              </div>
+              <ResponsiveContainer width="100%" height={280}>
+                <BarChart layout="vertical" data={topShapCmp} margin={{ top: 6, right: 18, left: 105, bottom: 6 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
+                  <XAxis type="number" tick={{ fill: COLORS.text.muted, fontSize: 10 }} />
+                  <YAxis type="category" dataKey="feature" width={100} tick={{ fill: COLORS.text.primary, fontSize: 10.5 }} />
+                  <Tooltip contentStyle={tooltipStyle} formatter={(val) => [formatNumber(val, 4), `SHAP (${activeUnits})`]} />
+                  <ReferenceLine x={0} stroke={COLORS.text.muted} />
+                  <Bar dataKey="value" radius={4}>
+                    {topShapCmp.map((entry, idx) => (
+                      <Cell key={idx} fill={entry.value >= 0 ? COLORS.success : COLORS.accent} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div style={{ background: COLORS.bg.dark, borderRadius: 12, padding: 14, border: `1px solid ${COLORS.bg.border}` }}>
+              <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.text.primary, marginBottom: 8 }}>
+                Tabular LIME Rule Weights (demand units)
+              </div>
+              <ResponsiveContainer width="100%" height={280}>
+                <BarChart layout="vertical" data={topLimeCmp} margin={{ top: 6, right: 18, left: 120, bottom: 6 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
+                  <XAxis type="number" tick={{ fill: COLORS.text.muted, fontSize: 10 }} />
+                  <YAxis type="category" dataKey="feature" width={115} tick={{ fill: COLORS.text.primary, fontSize: 10 }} />
+                  <Tooltip contentStyle={tooltipStyle} formatter={(val) => [formatNumber(val, 4), 'LIME Weight']} />
+                  <ReferenceLine x={0} stroke={COLORS.text.muted} />
+                  <Bar dataKey="value" radius={4}>
+                    {topLimeCmp.map((entry, idx) => (
+                      <Cell key={idx} fill={entry.value >= 0 ? COLORS.success : COLORS.accent} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ─── Single Explanation View (Global SHAP, Local SHAP Waterfall, or LIME) ─── */}
       {data && !loading && (
         <div className="sx-card" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
-          <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', alignItems: 'center', fontSize: 13, color: COLORS.text.secondary }}>
-            <span>
-              Model:{' '}
-              <strong style={{ color: modelColor(data.model || model), textTransform: 'capitalize' }}>
-                {String(data.model || model).replace(/_/g, ' ')}
-              </strong>
-            </span>
-            <span>Method: <strong style={{ color: COLORS.text.primary }}>{String(data.method || activeModeOpt.method).toUpperCase()}</strong></span>
-            <span>Scope: <strong style={{ color: COLORS.text.primary, textTransform: 'capitalize' }}>{data.explanation_type || activeModeOpt.explanationType}</strong></span>
-            <span>
-              Samples:{' '}
-              <strong style={{ color: COLORS.text.primary }}>
-                {isLocal ? `Sample #${data.sample_index ?? sampleIndex}${maxValCount > 0 ? ` of ${maxValCount}` : ''}` : (data.sample_count ?? '—')}
-              </strong>
-            </span>
-            <span>Domain: <strong style={{ color: COLORS.text.primary, textTransform: 'capitalize' }}>{data.domain || domain}</strong></span>
-            {data.consistency_status && (
-              <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: COLORS.success, background: alpha(COLORS.success, '18'), padding: '2px 8px', borderRadius: 6, border: `1px solid ${alpha(COLORS.success, '44')}` }}>
-                Features Verified: {data.shap_features_count}/{data.model_features_count} · PII Excluded: {data.forbidden_features_count ?? 0}
-              </span>
-            )}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div>
+              <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: COLORS.text.primary }}>
+                {isLocal
+                  ? (activeModeOpt.method === 'lime'
+                    ? `Local LIME Rules — Sample #${activeSampleIdx}${activeTimestamp ? ` (${activeTimestamp})` : ''}`
+                    : `Local SHAP Waterfall — Sample #${activeSampleIdx}${activeTimestamp ? ` (${activeTimestamp})` : ''}`)
+                  : `Global TreeSHAP Drivers — ${selectedModelMeta.label}`}
+              </h3>
+              <div style={{ fontSize: 12, color: COLORS.text.secondary, marginTop: 4, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
+                <span>Units: <strong style={{ color: COLORS.text.primary }}>{activeModeOpt.method === 'lime' ? 'demand units' : activeUnits}</strong></span>
+                <span>Scope: <strong style={{ color: COLORS.text.primary, textTransform: 'capitalize' }}>{data.explanation_type || activeModeOpt.explanationType}</strong></span>
+                <span>Samples: <strong style={{ color: COLORS.text.primary }}>{isLocal ? `Sample #${activeSampleIdx}${maxValCount > 0 ? ` of ${maxValCount}` : ''}` : (data.sample_count ?? '—')}</strong></span>
+                <span>Domain: <strong style={{ color: COLORS.text.primary, textTransform: 'capitalize' }}>{data.domain || domain}</strong></span>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {activeModeOpt.method !== 'lime' && groupedAttributions.length > 0 && (
+                <div className="sx-segmented" role="group" aria-label="Feature grouping toggle">
+                  <button
+                    type="button"
+                    className={`sx-seg-btn ${featureViewMode === 'individual' ? 'is-active' : ''}`}
+                    aria-pressed={featureViewMode === 'individual'}
+                    onClick={() => setFeatureViewMode('individual')}
+                  >
+                    Individual Features
+                  </button>
+                  <button
+                    type="button"
+                    className={`sx-seg-btn ${featureViewMode === 'grouped' ? 'is-active' : ''}`}
+                    aria-pressed={featureViewMode === 'grouped'}
+                    onClick={() => setFeatureViewMode('grouped')}
+                  >
+                    Feature Groups
+                  </button>
+                </div>
+              )}
+
+              {data.consistency_status && (
+                <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: COLORS.success, background: alpha(COLORS.success, '18'), padding: '2px 8px', borderRadius: 6, border: `1px solid ${alpha(COLORS.success, '44')}` }}>
+                  Features Verified: {data.shap_features_count}/{data.model_features_count} · PII Excluded: {data.forbidden_features_count ?? 0}
+                </span>
+              )}
+            </div>
           </div>
 
           {isLocal && (data.prediction != null || data.base_value != null || data.intercept != null) && (
             <div className="sx-kpi-grid">
               {data.base_value != null && (
                 <div style={{ background: COLORS.bg.dark, borderRadius: 10, padding: 12, border: `1px solid ${COLORS.bg.border}` }}>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase' }}>Base Value E[f(x)]</div>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase' }}>
+                    <GlossaryTerm term="Baseline Value" label={`Base Value E[f(x)] (${activeUnits})`} />
+                  </div>
                   <div style={{ fontSize: 18, fontWeight: 800, color: COLORS.text.primary, fontFamily: 'var(--font-mono)', marginTop: 4 }}>
-                    {formatNumber(data.base_value, 3)}
+                    {formatNumber(data.base_value, 4)}
                   </div>
                 </div>
               )}
+
+              {data.reconstructed_value != null && (
+                <div style={{ background: COLORS.bg.dark, borderRadius: 10, padding: 12, border: `1px solid ${COLORS.bg.border}` }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase' }}>
+                    Reconstructed ({activeUnits})
+                  </div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: COLORS.secondary, fontFamily: 'var(--font-mono)', marginTop: 4 }}>
+                    {formatNumber(data.reconstructed_value, 4)}
+                  </div>
+                  {data.raw_prediction != null && (
+                    <div style={{ fontSize: 10.5, color: COLORS.text.muted, marginTop: 2 }}>
+                      Raw model: {formatNumber(data.raw_prediction, 4)} (diff {Math.abs(data.reconstructed_value - data.raw_prediction).toExponential(1)})
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {data.target_transform === 'log1p' && data.reconstructed_demand_value != null && (
+                <div style={{ background: COLORS.bg.dark, borderRadius: 10, padding: 12, border: `1px solid ${COLORS.bg.border}` }}>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase' }}>
+                    expm1(Reconstructed) (demand units)
+                  </div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: COLORS.success, fontFamily: 'var(--font-mono)', marginTop: 4 }}>
+                    {formatNumber(data.reconstructed_demand_value, 3)}
+                  </div>
+                </div>
+              )}
+
               {data.intercept != null && (
                 <div style={{ background: COLORS.bg.dark, borderRadius: 10, padding: 12, border: `1px solid ${COLORS.bg.border}` }}>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase' }}>LIME Local Intercept</div>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase' }}>LIME Local Intercept (demand units)</div>
                   <div style={{ fontSize: 18, fontWeight: 800, color: COLORS.text.primary, fontFamily: 'var(--font-mono)', marginTop: 4 }}>
                     {formatNumber(data.intercept, 3)}
                   </div>
                 </div>
               )}
+
               {data.prediction != null && (
                 <div style={{ background: COLORS.bg.dark, borderRadius: 10, padding: 12, border: `1px solid ${alpha(activeColor, '55')}` }}>
-                  <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase' }}>Sample #{data.sample_index ?? sampleIndex} Prediction</div>
+                  <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase' }}>
+                    Sample #{activeSampleIdx} Prediction (demand units)
+                  </div>
                   <div style={{ fontSize: 18, fontWeight: 800, color: activeColor, fontFamily: 'var(--font-mono)', marginTop: 4 }}>
                     {formatNumber(data.prediction, 3)}
                   </div>
@@ -559,26 +915,81 @@ export default function ExplainabilityPage() {
               title="No feature importances returned"
               description="The backend returned an empty attribution vector for this configuration."
             />
+          ) : featureViewMode === 'grouped' && activeModeOpt.method !== 'lime' ? (
+            <div aria-label="Grouped feature importance panel" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+              <ResponsiveContainer width="100%" height={Math.max(220, groupedAttributions.length * 36)}>
+                <BarChart layout="vertical" data={groupedAttributions} margin={{ top: 8, right: 24, left: 120, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
+                  <XAxis type="number" tick={{ fill: COLORS.text.muted, fontSize: 11 }} />
+                  <YAxis type="category" dataKey="label" width={115} tick={{ fill: COLORS.text.primary, fontSize: 11.5 }} />
+                  <Tooltip contentStyle={tooltipStyle} formatter={(val) => [formatNumber(val, 4), `Sum |SHAP| (${activeUnits})`]} />
+                  <Bar dataKey="importance" name={`Sum |SHAP| (${activeUnits})`} radius={[0, 4, 4, 0]}>
+                    {groupedAttributions.map((_, idx) => (
+                      <Cell key={idx} fill={modelColor(data.model || model)} fillOpacity={idx === 0 ? 1 : 0.78} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+
+              <div className="sx-table-wrap">
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12.5 }}>
+                  <thead>
+                    <tr style={{ color: COLORS.text.muted, borderBottom: `1px solid ${COLORS.bg.border}`, textAlign: 'left' }}>
+                      <th style={{ padding: '8px 10px' }}>Feature Group</th>
+                      <th style={{ padding: '8px 10px' }}>Total |SHAP| ({activeUnits})</th>
+                      <th style={{ padding: '8px 10px' }}>Features</th>
+                      <th style={{ padding: '8px 10px' }}>Top Members</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {groupedAttributions.map((grp) => (
+                      <tr key={grp.groupId} style={{ borderBottom: `1px solid ${alpha(COLORS.bg.border, '44')}` }}>
+                        <td style={{ padding: '8px 10px', fontWeight: 700, color: COLORS.text.primary }}>{grp.label}</td>
+                        <td style={{ padding: '8px 10px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: activeColor }}>
+                          {formatNumber(grp.importance, 4)}
+                        </td>
+                        <td style={{ padding: '8px 10px', color: COLORS.text.secondary }}>{grp.featureCount}</td>
+                        <td style={{ padding: '8px 10px', color: COLORS.text.secondary }}>
+                          {grp.topFeatures.map((f) => f.name).join(', ')}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
           ) : (
             <>
               <ResponsiveContainer width="100%" height={Math.max(280, top.length * 30)}>
                 <BarChart layout="vertical" data={top} margin={{ top: 8, right: 24, left: 130, bottom: 8 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
-                  <XAxis type="number" tick={{ fill: COLORS.text.muted, fontSize: 11 }} />
+                  <XAxis
+                    type="number"
+                    tick={{ fill: COLORS.text.muted, fontSize: 11 }}
+                    label={{
+                      value: activeModeOpt.method === 'lime'
+                        ? 'LIME Rule Weight (demand units)'
+                        : (isLocal ? `Signed SHAP Contribution (${activeUnits})` : `Mean |SHAP| (${activeUnits})`),
+                      position: 'insideBottom',
+                      offset: -2,
+                      fill: COLORS.text.muted,
+                      fontSize: 10.5,
+                    }}
+                  />
                   <YAxis type="category" dataKey="feature" width={125} tick={{ fill: COLORS.text.primary, fontSize: 11 }} />
                   <Tooltip
                     contentStyle={tooltipStyle}
                     formatter={(val) => [
                       formatNumber(val, 4),
                       activeModeOpt.method === 'lime'
-                        ? 'LIME Rule Weight'
-                        : (isLocal ? 'Signed SHAP Contribution' : 'Mean |SHAP|'),
+                        ? 'LIME Rule Weight (demand units)'
+                        : (isLocal ? `Signed SHAP (${activeUnits})` : `Mean |SHAP| (${activeUnits})`),
                     ]}
                   />
                   {hasSignedValues && <ReferenceLine x={0} stroke={COLORS.text.muted} />}
                   <Bar
                     dataKey="value"
-                    name={activeModeOpt.method === 'lime' ? 'Rule Weight' : (isLocal ? 'SHAP Contribution' : 'Mean |SHAP|')}
+                    name={activeModeOpt.method === 'lime' ? 'Rule Weight' : (isLocal ? `SHAP (${activeUnits})` : `Mean |SHAP| (${activeUnits})`)}
                     radius={hasSignedValues ? 4 : [0, 4, 4, 0]}
                   >
                     {top.map((entry, i) => {
@@ -639,14 +1050,14 @@ export default function ExplainabilityPage() {
         </div>
       )}
 
-      {llmNarrative?.explanation && (
+      {groqConfigured && llmNarrative?.explanation && (
         <div className="sx-card" style={{ padding: 20, borderColor: alpha(COLORS.primary, '55') }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
             <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: COLORS.text.primary }}>
               ✨ AI Forecast Explanation ({String(model).replace(/_/g, ' ')})
             </h3>
             <span style={{ fontSize: 11, color: COLORS.text.muted, fontFamily: 'var(--font-mono)' }}>
-              Source: {llmNarrative.source || 'model_pipeline'}
+              Source: {llmNarrative.source || 'groq'}
             </span>
           </div>
           <div style={{ background: COLORS.bg.dark, borderRadius: 10, padding: 14, border: `1px solid ${COLORS.bg.border}`, fontSize: 13.5 }}>

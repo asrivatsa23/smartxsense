@@ -143,7 +143,7 @@ test('Home page: loads hero cards and Explore Explainability CTA', async ({ page
   assertCleanGuards(guards);
 });
 
-test('Explainability Studio (Phase 5): SHAP Global, SHAP Local Waterfall, LIME, Sample Picker, Hybrid Guard, AI Narrative', async ({ page }) => {
+test('Explainability Studio (Phase 5): Why Forecast, Grouped SHAP, Local Waterfall + Timestamp, LIME, SHAP vs LIME, Glossary', async ({ page }) => {
   const guards = attachErrorGuards(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
@@ -152,17 +152,28 @@ test('Explainability Studio (Phase 5): SHAP Global, SHAP Local Waterfall, LIME, 
   await navigateSidebar(page, 'xai');
   await expect(main.getByRole('heading', { name: 'Explainable AI' })).toBeVisible();
 
+  // "Why this forecast?" always renders even before first run
+  await expect(main.getByLabel('Why this forecast summary')).toBeVisible();
+
+  // Keyboard-accessible glossary tooltip (SHAP) opens on focus and dismisses with Escape
+  const shapGlossaryBtn = main.getByRole('button', { name: 'Glossary definition for SHAP' });
+  await shapGlossaryBtn.focus();
+  await expect(page.getByRole('tooltip')).toContainText('SHapley Additive exPlanations');
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('tooltip')).toHaveCount(0);
+
   // Switch domain & inspect dataset selector
   await main.getByRole('group', { name: 'Explainability domain' }).getByRole('button', { name: 'Electricity' }).click();
   await expect(main.locator('select[aria-label="Explainability dataset"]')).toContainText(/demo_electricity|Electricity/i);
   await main.getByRole('group', { name: 'Explainability domain' }).getByRole('button', { name: 'Retail' }).click();
   await expect(main.locator('select[aria-label="Explainability dataset"]')).toContainText(/demo_retail|Retail/i);
 
-  // Hybrid Ensemble disables Tabular LIME cleanly
+  // Hybrid Ensemble disables Tabular LIME & SHAP vs LIME cleanly
   await main.getByRole('button', { name: 'Hybrid Ensemble' }).click();
-  await expect(main.getByRole('button', { name: /LIME/i })).toBeDisabled();
+  await expect(main.getByRole('button', { name: 'LIME (Local Sample)' })).toBeDisabled();
+  await expect(main.getByRole('button', { name: 'SHAP vs LIME' })).toBeDisabled();
 
-  // Global SHAP on XGBoost
+  // Global SHAP on XGBoost + Grouped Feature Importance toggle
   await main.getByRole('button', { name: 'XGBoost', exact: true }).click();
   await main.getByRole('button', { name: 'SHAP (Global)' }).click();
   await main.getByRole('button', { name: 'Run Explanation' }).first().click();
@@ -170,25 +181,44 @@ test('Explainability Studio (Phase 5): SHAP Global, SHAP Local Waterfall, LIME, 
   await expect(main.getByText(/Features Verified:/i)).toBeVisible();
   await expect(main.locator('svg.recharts-surface').first()).toBeVisible();
 
-  // Local SHAP Waterfall + sample index increment on Random Forest
+  await main.getByRole('group', { name: 'Feature grouping toggle' }).getByRole('button', { name: 'Feature Groups' }).click();
+  await expect(main.getByLabel('Grouped feature importance panel')).toBeVisible();
+  await expect(main.getByLabel('Grouped feature importance panel')).toContainText(/Lags|Rolling \/ EWMA|Price \/ Promo/i);
+  await main.getByRole('group', { name: 'Feature grouping toggle' }).getByRole('button', { name: 'Individual Features' }).click();
+
+  // Local SHAP Waterfall + real timestamp in Sample Picker & Waterfall title + log1p reconstruction
   await main.getByRole('button', { name: 'Random Forest', exact: true }).click();
   await main.getByRole('button', { name: 'SHAP (Local Waterfall)' }).click();
   await main.getByRole('button', { name: 'Next sample' }).click();
   await expect(main.locator('input[aria-label="Validation sample index"]')).toHaveValue('1');
   await main.getByRole('button', { name: 'Run Explanation' }).first().click();
+  await expect(main.getByRole('heading', { name: /Local SHAP Waterfall — Sample #1 \(/i })).toBeVisible();
+  await expect(main.locator('select[aria-label="Validation sample date"]')).toContainText('#1 —');
   await expect(main.getByText(/Base Value E\[f\(x\)\]/i)).toBeVisible();
+  await expect(main.getByText(/expm1\(Reconstructed\)/i)).toBeVisible();
   await expect(main.getByText(/Sample #1 Prediction/i)).toBeVisible();
-  await expect(main.getByRole('table')).toContainText(/Contribution \/ Weight/i);
+  await expect(main.getByLabel('Why this forecast summary')).toContainText(/Pushed higher by/i);
 
   // LIME Local Sample
-  await main.getByRole('button', { name: /LIME \(Local Sample 0\)/i }).click();
+  await main.getByRole('button', { name: 'LIME (Local Sample)' }).click();
   await main.getByRole('button', { name: 'Run Explanation' }).first().click();
   await expect(main.getByText(/LIME Local Intercept/i)).toBeVisible();
-  await expect(main.getByText('EXPLANATION SUMMARY')).toBeVisible();
 
-  // AI Narrative via /api/v1/explainability/llm-explanation
-  await main.getByRole('button', { name: /AI Narrative/i }).click();
-  await expect(main.getByText(/AI Forecast Explanation/i)).toBeVisible({ timeout: 30_000 });
+  // SHAP vs LIME side-by-side comparison with overlap & rank correlation
+  await main.getByRole('button', { name: 'SHAP vs LIME' }).click();
+  await main.getByRole('button', { name: 'Run Explanation' }).first().click();
+  await expect(main.getByRole('heading', { name: /SHAP vs LIME Comparison — Sample #1/i })).toBeVisible();
+  await expect(main.getByText(/Top-\d+ Overlap:/i)).toBeVisible();
+  await expect(main.getByText(/Rank Corr \(ρ\):/i)).toBeVisible();
+
+  // Optional Groq button only when configured; otherwise hidden with inline template notice
+  const aiBtn = main.getByRole('button', { name: /AI Narrative/i });
+  if ((await aiBtn.count()) > 0 && (await aiBtn.isVisible())) {
+    await aiBtn.click();
+    await expect(main.getByText(/AI Forecast Explanation/i)).toBeVisible({ timeout: 30_000 });
+  } else {
+    await expect(main.getByText(/GROQ_API_KEY/i)).toBeVisible();
+  }
 
   assertCleanGuards(guards);
 });
@@ -293,6 +323,15 @@ test('Forecasting Upload, Preprocess, Dataset/Geography controls, Honest KPIs, L
     main.getByRole('button', { name: /Compare Models/i }).click(),
   ]);
   const cmpData = (await cmpResp.json()).data;
+  await expect(main.getByLabel('Auto Select explanation')).toBeVisible();
+  await expect(main.getByLabel('Auto Select explanation')).toContainText(/validation RMSE/i);
+  await expect(main.getByLabel('Forecast confidence badge')).toContainText(/Confidence:\s*(High|Medium|Low)/i);
+
+  // Glossary tooltip keyboard check on MAPE
+  await main.getByRole('button', { name: 'Glossary definition for MAPE' }).focus();
+  await expect(page.getByRole('tooltip')).toContainText('Mean Absolute Percentage Error');
+  await page.keyboard.press('Escape');
+
   await expect(main.getByText('Model Leaderboard (Validation Metrics Only)')).toBeVisible();
   const lbTable = main.getByRole('table').filter({ hasText: 'Val RMSE' });
   await expect(lbTable).toContainText(Number(cmpData.ranking[0].validation_metrics.rmse).toFixed(2));
@@ -463,9 +502,9 @@ test('Responsive screenshots (desktop + phone, dark + light) with zero horizonta
         await expect(main.locator('svg.recharts-surface').first()).toBeVisible();
       }
       if (route.id === 'xai') {
-        await main.getByRole('button', { name: 'SHAP (Local Waterfall)' }).click();
+        await main.getByRole('button', { name: 'SHAP vs LIME' }).click();
         await main.getByRole('button', { name: 'Run Explanation' }).first().click();
-        await expect(main.getByText('EXPLANATION SUMMARY')).toBeVisible();
+        await expect(main.getByRole('heading', { name: /SHAP vs LIME Comparison/i })).toBeVisible();
       }
       if (route.id === 'models') {
         await expect(main.getByText(/Showing \d+ of \d+ registered models/i)).toBeVisible();

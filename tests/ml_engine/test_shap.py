@@ -126,3 +126,36 @@ def test_local_shap_exposes_signed_features_and_local_attributions(synthetic_dat
     assert "shap_value" in local_exp["features"][0]
     assert "importance" in local_exp["features"][0]
     assert "human-readable explanation" in local_exp["natural_language_explanation"].lower()
+
+
+@pytest.mark.parametrize("target_transform", [None, "log1p"])
+def test_shap_additivity_random_forest_and_xgboost_three_rows(synthetic_data, target_transform):
+    """Phase 5 Check: base_value + sum(shap) matches raw model.predict() within 1e-3 relative tolerance."""
+    train_df, val_df = synthetic_data
+    models = {
+        "random_forest": RandomForestForecaster(n_estimators=15, random_state=42, target_transform=target_transform),
+        "xgboost": XGBoostForecaster(n_estimators=15, random_state=42, target_transform=target_transform),
+    }
+    for model_key, forecaster in models.items():
+        forecaster.fit(train_df, target_column="demand_mw")
+        explainer = ForecastExplainer(forecaster, model_name=model_key)
+        for sample_idx in (0, 1, 2):
+            local_exp = explainer.explain_local(val_df, sample_index=sample_idx, method="shap")
+            base_val = local_exp["base_value"]
+            shap_sum = sum(local_exp["shap_contributions"].values())
+            reconstructed = base_val + shap_sum
+            raw_pred = local_exp["raw_prediction"]
+            rel_diff = abs(reconstructed - raw_pred) / max(abs(raw_pred), 1e-9)
+            assert rel_diff < 1e-3, (
+                f"{model_key} (transform={target_transform}) row {sample_idx}: "
+                f"reconstructed={reconstructed} vs raw={raw_pred} (rel_diff={rel_diff})"
+            )
+            assert local_exp["reconstructed_value"] == pytest.approx(reconstructed, rel=1e-9)
+            if target_transform == "log1p":
+                assert local_exp["model_space_units"] == "log1p"
+                demand_rel = abs(local_exp["reconstructed_demand_value"] - local_exp["prediction"]) / max(
+                    abs(local_exp["prediction"]), 1e-9
+                )
+                assert demand_rel < 1e-3
+            else:
+                assert local_exp["model_space_units"] == "demand_units"

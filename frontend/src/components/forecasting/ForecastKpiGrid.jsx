@@ -1,5 +1,7 @@
 import React from 'react';
 import { COLORS, alpha, modelColor } from '../../styles/theme';
+import { deriveConfidenceFromValidation } from '../../utils/explainabilityAnalytics';
+import GlossaryTerm from '../common/GlossaryTerm';
 import TrendValue from '../common/TrendValue';
 import { formatMape, formatNumber, formatTimestamp } from './forecastFormatters';
 
@@ -47,6 +49,18 @@ export default function ForecastKpiGrid({
     compareData?.recommended_model ||
     forecastData?.selected_model ||
     (activeModelKey !== 'auto_select' ? activeModelKey : null);
+
+  const confidenceInfo =
+    forecastData?.confidence ||
+    deriveConfidenceFromValidation(forecastData?.validation_metrics);
+  const confColor =
+    confidenceInfo.level === 'High'
+      ? COLORS.success
+      : confidenceInfo.level === 'Medium'
+      ? COLORS.warning
+      : confidenceInfo.level === 'Low'
+      ? COLORS.accent
+      : COLORS.text.muted;
 
   return (
     <>
@@ -112,6 +126,22 @@ export default function ForecastKpiGrid({
             </span>
             <span style={{ background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, color: COLORS.success, padding: '4px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700, fontFamily: 'var(--font-mono)' }}>
               {forecastData.prediction_count || chartLength} Forecast Points
+            </span>
+            <span
+              aria-label="Forecast confidence badge"
+              title={`${confidenceInfo.reason || ''} (${confidenceInfo.formula})`}
+              style={{
+                background: alpha(confColor, '1A'),
+                border: `1px solid ${alpha(confColor, '4D')}`,
+                color: confColor,
+                padding: '4px 12px',
+                borderRadius: 8,
+                fontSize: 12,
+                fontWeight: 700,
+              }}
+            >
+              Confidence: {confidenceInfo.level}
+              {confidenceInfo.error_pct != null ? ` (${confidenceInfo.error_metric} ${confidenceInfo.error_pct}%)` : ''}
             </span>
             <div ref={exportMenuRef} style={{ position: 'relative' }}>
               <button
@@ -191,13 +221,19 @@ export default function ForecastKpiGrid({
             color: periodChangePct == null ? COLORS.text.muted : (periodChangePct >= 0 ? COLORS.success : COLORS.accent),
           },
           {
-            label: 'MAPE / RMSE',
+            label: (
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                <GlossaryTerm term="MAPE" />
+                <span>/</span>
+                <GlossaryTerm term="RMSE" />
+              </span>
+            ),
             value: forecastData?.test_metrics
               ? `${formatMape(forecastData.test_metrics.mape)} / ${formatNumber(forecastData.test_metrics.rmse)}`
               : '—',
             sub: forecastData?.baseline_metrics ? (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, flexWrap: 'wrap' }}>
-                <span>Baseline RMSE: {formatNumber(forecastData.baseline_metrics.rmse)}</span>
+                <GlossaryTerm term="Baseline Value" label={`Baseline RMSE: ${formatNumber(forecastData.baseline_metrics.rmse)}`} />
                 {forecastData.improvement_pct != null && (
                   <TrendValue value={Number(forecastData.improvement_pct)} suffix="% vs baseline" />
                 )}

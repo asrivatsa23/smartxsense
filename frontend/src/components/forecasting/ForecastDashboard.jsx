@@ -47,6 +47,7 @@ import ForecastChartsPanel from './ForecastChartsPanel';
 import ForecastHistoryPanel from './ForecastHistoryPanel';
 import ModelLeaderboardPanel from './ModelLeaderboardPanel';
 import ShapDriversPanel from './ShapDriversPanel';
+import AutoSelectExplanationCard from './AutoSelectExplanationCard';
 
 
 export default function ForecastDashboard({
@@ -1359,19 +1360,12 @@ export default function ForecastDashboard({
           handleUploadAndPrepare={handleUploadAndPrepare}
         />
 
-        {/* ─── Auto Select Explanation Banner ─── */}
-        {autoSelectedModel && autoSelectedModel !== 'n/a' && (
-          <div style={{ background: alpha(COLORS.success, '15'), border: `1px solid ${alpha(COLORS.success, '44')}`, borderRadius: 10, padding: '14px 18px', display: 'flex', alignItems: 'center', gap: 14 }}>
-            <span style={{ fontSize: 24 }}>🏆</span>
-            <div>
-              <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.success }}>
-                Auto Select Recommendation: <span style={{ textTransform: 'capitalize' }}>{autoSelectedModel.replace('_', ' ')}</span>
-              </div>
-              <div style={{ fontSize: 13, color: COLORS.text.primary, marginTop: 2, lineHeight: 1.4 }}>
-                SmartXSense compared candidate models using validation RMSE and selected <strong>{autoSelectedModel.replace('_', ' ').toUpperCase()}</strong> as the best-performing candidate. The held-out test set remains reserved strictly for final evaluation.
-              </div>
-            </div>
-          </div>
+        {/* ─── Auto Select Explanation Banner + Ranked Chart ─── */}
+        {autoSelectedModel !== 'n/a' && (
+          <AutoSelectExplanationCard
+            autoSelectedModel={autoSelectedModel}
+            compareData={compareData}
+          />
         )}
 
         {autoSelectedModel === 'n/a' && (

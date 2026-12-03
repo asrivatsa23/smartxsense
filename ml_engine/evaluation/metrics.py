@@ -125,3 +125,65 @@ def evaluate_forecast(y_true: Any, y_pred: Any) -> dict[str, float]:
         "wape": weighted_absolute_percentage_error(true_arr, pred_arr),
         "r2": r2_score(true_arr, pred_arr),
     }
+
+
+def compute_forecast_confidence(validation_metrics: dict[str, Any] | None) -> dict[str, Any]:
+    """Derive deterministic High/Medium/Low confidence exclusively from validation metrics.
+
+    Returns 'Unavailable' when validation error metrics are absent rather than inventing confidence.
+    Formula:
+      - Uses validation WAPE (fallback MAPE), converted to % (fractional <= 2.0 treated as ratio * 100), and R².
+      - High:   error_pct <= 10% and (r2 is None or r2 >= 0.75)
+      - Medium: error_pct <= 25% and (r2 is None or r2 >= 0.35)
+      - Low:    error_pct > 25% or r2 < 0.35
+    """
+    formula = "High: val error <=10% & R²>=0.75; Medium: <=25% & R²>=0.35; Low: otherwise (Unavailable if missing)"
+    if not isinstance(validation_metrics, dict) or not validation_metrics:
+        return {
+            "level": "Unavailable",
+            "error_metric": None,
+            "error_pct": None,
+            "r2": None,
+            "formula": formula,
+            "reason": "Validation metrics are unavailable for this run.",
+        }
+
+    metric_name = None
+    raw_err = None
+    for candidate in ("wape", "mape", "smape"):
+        val = validation_metrics.get(candidate)
+        if isinstance(val, (int, float)) and np.isfinite(val) and float(val) >= 0.0:
+            metric_name = candidate
+            raw_err = float(val)
+            break
+
+    raw_r2 = validation_metrics.get("r2")
+    r2_val = float(raw_r2) if isinstance(raw_r2, (int, float)) and np.isfinite(raw_r2) else None
+
+    if raw_err is None:
+        return {
+            "level": "Unavailable",
+            "error_metric": None,
+            "error_pct": None,
+            "r2": r2_val,
+            "formula": formula,
+            "reason": "Validation percentage error metric is missing.",
+        }
+
+    error_pct = raw_err * 100.0 if raw_err <= 2.0 else raw_err
+    if error_pct <= 10.0 and (r2_val is None or r2_val >= 0.75):
+        level = "High"
+    elif error_pct <= 25.0 and (r2_val is None or r2_val >= 0.35):
+        level = "Medium"
+    else:
+        level = "Low"
+
+    r2_part = f", R² {r2_val:.3f}" if r2_val is not None else ""
+    return {
+        "level": level,
+        "error_metric": metric_name.upper(),
+        "error_pct": round(error_pct, 2),
+        "r2": round(r2_val, 4) if r2_val is not None else None,
+        "formula": formula,
+        "reason": f"Validation {metric_name.upper()} {error_pct:.2f}%{r2_part}.",
+    }

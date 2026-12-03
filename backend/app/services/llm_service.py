@@ -1,39 +1,92 @@
-"""LLM Explanation Service for SmartXSense.
+"""LLM Provider Abstraction, Grounded Chat & Explanation Service for SmartXSense.
 
-Routing Hierarchy:
-1. Groq (Primary) - llama-3.3-70b-versatile (configurable via GROQ_MODEL)
-2. Ollama (Secondary Fallback) - qwen3:8b
-3. Local Deterministic Generator (Tertiary Fallback)
+Provider Selection (via ``LLM_PROVIDER`` env / app config):
+- ``ollama`` | ``groq`` | ``none`` | empty/``auto`` (default)
+- Default resolution when ``LLM_PROVIDER`` is unset or ``auto``:
+  1. ``ollama`` if Ollama server is reachable (HTTP ``/api/tags``)
+  2. ``groq`` if ``GROQ_API_KEY`` is configured
+  3. ``none`` (deterministic local templates only)
 
 Guarantees:
-- Server-side API keys only; never exposed to client.
-- Forecasting pipeline never fails if LLM is unavailable.
-- Explains calculated metrics strictly without metric invention.
-- Strictly adheres to R² variance interpretation, MAPE scale context,
-  transactional duplicate timestamp aggregation, feature governance (no PII),
-  non-causal SHAP language, and dataset identity context.
+- Strips ``<think>...</think>`` reasoning blocks before returning or storing text.
+- Passes ``think=false`` plus ``num_ctx=8192`` and ``keep_alive="30m"`` to Ollama ``/api/chat``.
+- Strictly verifies numbers in LLM replies against server-assembled real context;
+  flags ungrounded numbers in chat and falls back to deterministic templates for XAI & reports.
+- Never raises HTTP 500 for unreachable Ollama, unpulled models, or request timeouts.
 """
 
 from __future__ import annotations
 
+from collections import OrderedDict
+import hashlib
 import json
 import logging
+import math
 import os
+from pathlib import Path
 import re
+import time
 from typing import Any
+
 import requests
 
-from ..config import DEFAULT_GROQ_MODEL
+from ..config import (
+    DEFAULT_GROQ_MODEL,
+    DEFAULT_OLLAMA_BASE_URL,
+    DEFAULT_OLLAMA_MODEL,
+    DEFAULT_OLLAMA_TIMEOUT_SECONDS,
+)
 
 logger = logging.getLogger(__name__)
+
+CHAT_MAX_MESSAGE_CHARS = 2000
+CHAT_MAX_HISTORY_TURNS = 6
+OLLAMA_PROBE_TIMEOUT_SECONDS = 2.0
 
 # Excluded keywords for PII and identifier feature governance
 FORBIDDEN_DRIVER_KEYWORDS = {
     "customer_id", "customer_name", "first_name", "last_name", "email", "phone",
     "mobile", "address", "postal_code", "zipcode", "zip_code", "pincode",
     "order_id", "invoice_no", "invoice_id", "product_id", "product_name",
-    "sku_id", "user_id", "index", "unnamed_0", "date_of_birth", "dob"
+    "sku_id", "user_id", "index", "unnamed_0", "date_of_birth", "dob",
 }
+
+_VALID_PROVIDERS = frozenset({"", "auto", "ollama", "groq", "none"})
+_EXECUTIVE_SUMMARY_CACHE: OrderedDict[tuple[str, str, str, str], dict[str, Any]] = OrderedDict()
+_EXECUTIVE_CACHE_LIMIT = 64
+
+
+class LLMServiceError(Exception):
+    """Typed error raised by LLM chat/test operations with clear non-500 HTTP codes."""
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        code: int = 503,
+        error_code: str = "llm_unavailable",
+        provider: str | None = None,
+        suggested_command: str | None = None,
+    ) -> None:
+        super().__init__(message)
+        self.message = message
+        self.code = code
+        self.error_code = error_code
+        self.provider = provider
+        self.suggested_command = suggested_command
+
+    def to_dict(self) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "status": "error",
+            "code": self.code,
+            "message": self.message,
+            "error_code": self.error_code,
+        }
+        if self.provider:
+            payload["provider"] = self.provider
+        if self.suggested_command:
+            payload["suggested_command"] = self.suggested_command
+        return payload
 
 
 def _get_config_var(key: str, default: str | None = None) -> str | None:
@@ -50,67 +103,745 @@ def _get_config_var(key: str, default: str | None = None) -> str | None:
     return str(val).strip() if val is not None and str(val).strip() else default
 
 
+def _get_timeout_seconds() -> int:
+    """Return configured Ollama chat timeout (clamped to at least 120 seconds)."""
+    raw = _get_config_var("OLLAMA_TIMEOUT_SECONDS", str(DEFAULT_OLLAMA_TIMEOUT_SECONDS))
+    try:
+        parsed = int(str(raw).strip())
+    except (TypeError, ValueError):
+        parsed = DEFAULT_OLLAMA_TIMEOUT_SECONDS
+    return max(DEFAULT_OLLAMA_TIMEOUT_SECONDS, parsed)
+
+
+def resolve_llm_config() -> dict[str, Any]:
+    """Read LLM configuration dynamically from Flask config or environment."""
+    provider_raw = (_get_config_var("LLM_PROVIDER", "") or "").lower().strip()
+    if provider_raw not in _VALID_PROVIDERS:
+        logger.warning("Unknown LLM_PROVIDER=%r; falling back to auto detection.", provider_raw)
+        provider_raw = "auto"
+    groq_key = (_get_config_var("GROQ_API_KEY", "") or "").strip()
+    groq_model = _get_config_var("GROQ_MODEL", DEFAULT_GROQ_MODEL) or DEFAULT_GROQ_MODEL
+    ollama_url = (_get_config_var("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL) or DEFAULT_OLLAMA_BASE_URL).rstrip("/")
+    ollama_model = _get_config_var("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL) or DEFAULT_OLLAMA_MODEL
+    return {
+        "configured_provider": provider_raw or "auto",
+        "groq_key": groq_key,
+        "groq_configured": bool(groq_key),
+        "groq_model": groq_model,
+        "ollama_base_url": ollama_url,
+        "ollama_model": ollama_model,
+        "ollama_timeout_seconds": _get_timeout_seconds(),
+    }
+
+
+def strip_thinking_blocks(text: str | None) -> str:
+    """Remove ``<think>...</think>`` reasoning blocks (and unclosed trailing ``<think>``)."""
+    if not text:
+        return ""
+    cleaned = re.sub(r"<think>.*?</think>", "", str(text), flags=re.IGNORECASE | re.DOTALL)
+    cleaned = re.sub(r"<think>.*$", "", cleaned, flags=re.IGNORECASE | re.DOTALL)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned)
+    return cleaned.strip()
+
+
+def _is_model_installed(target_model: str, installed_names: list[str]) -> bool:
+    """Check whether ``target_model`` matches one of Ollama's installed model tags."""
+    target_clean = target_model.lower().strip()
+    if not target_clean:
+        return False
+    for raw_name in installed_names:
+        name = raw_name.lower().strip()
+        if name == target_clean or name.startswith(f"{target_clean}:"):
+            return True
+        if ":" not in target_clean and name.split(":", 1)[0] == target_clean:
+            return True
+    return False
+
+
+def probe_ollama(
+    base_url: str,
+    model_name: str,
+    *,
+    timeout: float = OLLAMA_PROBE_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    """Inspect local Ollama ``/api/tags`` to determine reachability and installed models."""
+    url = f"{base_url.rstrip('/')}/api/tags"
+    try:
+        resp = requests.get(url, timeout=timeout)
+    except requests.Timeout as err:
+        return {
+            "reachable": False,
+            "model_installed": False,
+            "models_installed": [],
+            "error": f"Timed out contacting Ollama at {base_url}: {err}",
+        }
+    except requests.RequestException as err:
+        return {
+            "reachable": False,
+            "model_installed": False,
+            "models_installed": [],
+            "error": f"Unable to connect to Ollama at {base_url}: {err}",
+        }
+
+    if resp.status_code != 200:
+        return {
+            "reachable": False,
+            "model_installed": False,
+            "models_installed": [],
+            "error": f"Ollama /api/tags returned HTTP {resp.status_code}",
+        }
+
+    try:
+        payload = resp.json() if resp.content else {}
+    except ValueError as err:
+        return {
+            "reachable": False,
+            "model_installed": False,
+            "models_installed": [],
+            "error": f"Invalid JSON from Ollama /api/tags: {err}",
+        }
+
+    raw_models = payload.get("models") if isinstance(payload, dict) else []
+    models_installed = [
+        str(item.get("name")).strip()
+        for item in (raw_models or [])
+        if isinstance(item, dict) and item.get("name")
+    ]
+    return {
+        "reachable": True,
+        "model_installed": _is_model_installed(model_name, models_installed),
+        "models_installed": models_installed,
+        "error": None,
+    }
+
+
+def check_ollama_model_available(base_url: str, model_name: str) -> bool:
+    """Verify if the configured Ollama model is installed and accessible locally."""
+    probe = probe_ollama(base_url, model_name)
+    if probe["reachable"] and probe["model_installed"]:
+        return True
+    logger.warning("Ollama fallback model %s is not available. (%s)", model_name, probe.get("error") or "not pulled")
+    return False
+
+
+def _ollama_setup_steps(model_name: str) -> list[str]:
+    return [
+        "1. Install Ollama from https://ollama.com/download (or verify the Ollama tray/daemon is running).",
+        "2. Start the local Ollama server: ollama serve",
+        f"3. Pull the configured SmartXSense model: ollama pull {model_name}",
+        "4. Click 'Test connection' below (or set GROQ_API_KEY in backend/.env to use Groq instead).",
+    ]
+
+
+def get_llm_status(
+    *,
+    model_override: str | None = None,
+    check_timeout: float = OLLAMA_PROBE_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    """Return active LLM provider status for ``GET /api/v1/llm/status`` and Settings UI."""
+    cfg = resolve_llm_config()
+    configured = cfg["configured_provider"]
+    target_ollama_model = (model_override or cfg["ollama_model"]).strip() or DEFAULT_OLLAMA_MODEL
+
+    # Probe Ollama whenever provider is auto or ollama (skip slow probe only if explicitly none/groq unless useful)
+    if configured in ("auto", "ollama"):
+        probe = probe_ollama(cfg["ollama_base_url"], target_ollama_model, timeout=check_timeout)
+    else:
+        probe = {"reachable": False, "model_installed": False, "models_installed": [], "error": None}
+
+    if configured == "none":
+        return {
+            "provider": "none",
+            "configured_provider": "none",
+            "model": None,
+            "reachable": False,
+            "ollama_running": False,
+            "model_installed": False,
+            "models_installed": [],
+            "groq_configured": cfg["groq_configured"],
+            "ollama_base_url": cfg["ollama_base_url"],
+            "timeout_seconds": cfg["ollama_timeout_seconds"],
+            "suggested_command": f"ollama pull {target_ollama_model}",
+            "setup_steps": _ollama_setup_steps(target_ollama_model),
+            "message": "LLM provider disabled (LLM_PROVIDER=none). Deterministic explanations are active.",
+        }
+
+    if configured == "groq":
+        reachable = cfg["groq_configured"]
+        return {
+            "provider": "groq",
+            "configured_provider": "groq",
+            "model": cfg["groq_model"] if reachable else None,
+            "reachable": reachable,
+            "ollama_running": probe["reachable"],
+            "model_installed": probe["model_installed"],
+            "models_installed": probe["models_installed"],
+            "groq_configured": cfg["groq_configured"],
+            "ollama_base_url": cfg["ollama_base_url"],
+            "timeout_seconds": cfg["ollama_timeout_seconds"],
+            "suggested_command": None if reachable else "Set GROQ_API_KEY in .env or switch LLM_PROVIDER=ollama",
+            "setup_steps": [] if reachable else _ollama_setup_steps(target_ollama_model),
+            "message": (
+                f"Groq Cloud configured ({cfg['groq_model']})."
+                if reachable
+                else "LLM_PROVIDER=groq is selected, but GROQ_API_KEY is missing."
+            ),
+        }
+
+    # Explicit 'ollama' OR default 'auto' resolution:
+    # Auto rule: ollama if reachable, else groq if GROQ_API_KEY is set, else none.
+    if configured == "ollama" or probe["reachable"]:
+        if not probe["reachable"]:
+            return {
+                "provider": "ollama",
+                "configured_provider": configured,
+                "model": target_ollama_model,
+                "reachable": False,
+                "ollama_running": False,
+                "model_installed": False,
+                "models_installed": [],
+                "groq_configured": cfg["groq_configured"],
+                "ollama_base_url": cfg["ollama_base_url"],
+                "timeout_seconds": cfg["ollama_timeout_seconds"],
+                "suggested_command": "ollama serve",
+                "setup_steps": _ollama_setup_steps(target_ollama_model),
+                "message": (
+                    f"Ollama is not running or unreachable at {cfg['ollama_base_url']}. "
+                    f"Start Ollama (`ollama serve`) and ensure `{target_ollama_model}` is pulled."
+                ),
+            }
+        if not probe["model_installed"]:
+            return {
+                "provider": "ollama",
+                "configured_provider": configured,
+                "model": target_ollama_model,
+                "reachable": False,
+                "ollama_running": True,
+                "model_installed": False,
+                "models_installed": probe["models_installed"],
+                "groq_configured": cfg["groq_configured"],
+                "ollama_base_url": cfg["ollama_base_url"],
+                "timeout_seconds": cfg["ollama_timeout_seconds"],
+                "suggested_command": f"ollama pull {target_ollama_model}",
+                "setup_steps": _ollama_setup_steps(target_ollama_model),
+                "message": (
+                    f"Ollama is running, but model '{target_ollama_model}' is not pulled. "
+                    f"Run: ollama pull {target_ollama_model}"
+                ),
+            }
+        return {
+            "provider": "ollama",
+            "configured_provider": configured,
+            "model": target_ollama_model,
+            "reachable": True,
+            "ollama_running": True,
+            "model_installed": True,
+            "models_installed": probe["models_installed"],
+            "groq_configured": cfg["groq_configured"],
+            "ollama_base_url": cfg["ollama_base_url"],
+            "timeout_seconds": cfg["ollama_timeout_seconds"],
+            "suggested_command": None,
+            "setup_steps": [],
+            "message": f"Connected to local Ollama ({target_ollama_model}).",
+        }
+
+    # configured == 'auto' and Ollama not reachable -> check Groq else none
+    if cfg["groq_configured"]:
+        return {
+            "provider": "groq",
+            "configured_provider": "auto",
+            "model": cfg["groq_model"],
+            "reachable": True,
+            "ollama_running": False,
+            "model_installed": False,
+            "models_installed": [],
+            "groq_configured": True,
+            "ollama_base_url": cfg["ollama_base_url"],
+            "timeout_seconds": cfg["ollama_timeout_seconds"],
+            "suggested_command": None,
+            "setup_steps": _ollama_setup_steps(target_ollama_model),
+            "message": f"Ollama not reachable; using Groq Cloud ({cfg['groq_model']}).",
+        }
+
+    return {
+        "provider": "none",
+        "configured_provider": "auto",
+        "model": None,
+        "reachable": False,
+        "ollama_running": False,
+        "model_installed": False,
+        "models_installed": [],
+        "groq_configured": False,
+        "ollama_base_url": cfg["ollama_base_url"],
+        "timeout_seconds": cfg["ollama_timeout_seconds"],
+        "suggested_command": f"ollama pull {target_ollama_model}",
+        "setup_steps": _ollama_setup_steps(target_ollama_model),
+        "message": (
+            f"No active LLM provider: Ollama is not running at {cfg['ollama_base_url']} "
+            "and GROQ_API_KEY is not configured. Using deterministic explanations."
+        ),
+    }
+
+
+def call_groq_chat(
+    api_key: str,
+    model_name: str,
+    messages: list[dict[str, str]],
+    *,
+    timeout_seconds: int = 15,
+    max_tokens: int = 450,
+    raise_on_error: bool = False,
+) -> str | None:
+    """Call Groq Cloud Chat Completions API cleanly and strip any thinking blocks."""
+    url = "https://api.groq.com/openai/v1/chat/completions"
+    headers = {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": model_name,
+        "messages": messages,
+        "temperature": 0.2,
+        "max_tokens": max_tokens,
+    }
+    try:
+        resp = requests.post(url, headers=headers, json=payload, timeout=timeout_seconds)
+    except requests.Timeout as err:
+        logger.warning("Groq API timed out for model '%s': %s", model_name, err)
+        if raise_on_error:
+            raise LLMServiceError(
+                f"Groq API timed out after {timeout_seconds}s for model '{model_name}'.",
+                code=504,
+                error_code="groq_timeout",
+                provider="groq",
+            ) from err
+        return None
+    except requests.RequestException as err:
+        logger.warning("Groq API request failed for model '%s': %s", model_name, err)
+        if raise_on_error:
+            raise LLMServiceError(
+                f"Unable to reach Groq API: {err}",
+                code=503,
+                error_code="groq_unreachable",
+                provider="groq",
+            ) from err
+        return None
+
+    if resp.status_code != 200:
+        logger.warning("Groq API returned HTTP %s for model '%s': %s", resp.status_code, model_name, resp.text[:200])
+        if raise_on_error:
+            raise LLMServiceError(
+                f"Groq API returned HTTP {resp.status_code} for model '{model_name}'.",
+                code=503 if resp.status_code >= 500 else resp.status_code,
+                error_code="groq_error",
+                provider="groq",
+            )
+        return None
+
+    try:
+        data = resp.json()
+        choices = data.get("choices", [])
+        if choices and isinstance(choices[0], dict):
+            msg = choices[0].get("message") or {}
+            cleaned = strip_thinking_blocks(msg.get("content", ""))
+            if cleaned:
+                return cleaned
+    except (ValueError, TypeError, KeyError) as err:
+        logger.warning("Malformed Groq response payload: %s", err)
+    if raise_on_error:
+        raise LLMServiceError("Groq returned an empty response.", code=502, error_code="empty_response", provider="groq")
+    return None
+
+
+def call_groq_api(api_key: str, model_name: str, system_prompt: str, user_prompt: str) -> str | None:
+    """Backward-compatible Groq helper taking system + user strings."""
+    return call_groq_chat(
+        api_key,
+        model_name,
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+    )
+
+
+def call_ollama_chat(
+    base_url: str,
+    model_name: str,
+    messages: list[dict[str, str]],
+    *,
+    timeout_seconds: int | None = None,
+    max_tokens: int = 240,
+    check_installed: bool = True,
+    raise_on_error: bool = False,
+) -> str | None:
+    """Call local Ollama ``/api/chat`` with ``num_ctx=8192``, ``keep_alive="30m"``, and ``think=False``."""
+    resolved_timeout = max(
+        DEFAULT_OLLAMA_TIMEOUT_SECONDS,
+        int(timeout_seconds if timeout_seconds is not None else _get_timeout_seconds()),
+    )
+
+    if check_installed:
+        probe = probe_ollama(base_url, model_name)
+        if not probe["reachable"]:
+            err = LLMServiceError(
+                f"Ollama is not running or unreachable at {base_url}. Start it with: ollama serve",
+                code=503,
+                error_code="ollama_unreachable",
+                provider="ollama",
+                suggested_command="ollama serve",
+            )
+            if raise_on_error:
+                raise err
+            logger.warning(err.message)
+            return None
+        if not probe["model_installed"]:
+            err = LLMServiceError(
+                f"Ollama model '{model_name}' is not installed locally. Pull it by running: ollama pull {model_name}",
+                code=404,
+                error_code="ollama_model_not_found",
+                provider="ollama",
+                suggested_command=f"ollama pull {model_name}",
+            )
+            if raise_on_error:
+                raise err
+            logger.warning(err.message)
+            return None
+
+    url = f"{base_url.rstrip('/')}/api/chat"
+    payload: dict[str, Any] = {
+        "model": model_name,
+        "messages": messages,
+        "stream": False,
+        "think": False,
+        "keep_alive": "30m",
+        "options": {
+            "num_ctx": 8192,
+            "num_predict": max_tokens,
+            "temperature": 0.2,
+        },
+    }
+
+    try:
+        resp = requests.post(url, json=payload, timeout=resolved_timeout)
+        # Fallback cleanly if an older Ollama server rejects the top-level 'think' field.
+        if resp.status_code == 400 and "think" in (resp.text or "").lower():
+            fallback_payload = dict(payload)
+            fallback_payload.pop("think", None)
+            resp = requests.post(url, json=fallback_payload, timeout=resolved_timeout)
+    except requests.Timeout as err:
+        msg = f"Ollama timed out after {resolved_timeout}s for model '{model_name}'."
+        logger.warning("%s (%s)", msg, err)
+        if raise_on_error:
+            raise LLMServiceError(
+                msg,
+                code=504,
+                error_code="ollama_timeout",
+                provider="ollama",
+            ) from err
+        return None
+    except requests.RequestException as err:
+        msg = f"Ollama connection failed at {base_url}: {err}"
+        logger.warning(msg)
+        if raise_on_error:
+            raise LLMServiceError(
+                f"Ollama is not reachable at {base_url}. Start Ollama with: ollama serve",
+                code=503,
+                error_code="ollama_unreachable",
+                provider="ollama",
+                suggested_command="ollama serve",
+            ) from err
+        return None
+
+    if resp.status_code != 200:
+        body_lower = (resp.text or "").lower()
+        if resp.status_code == 404 or "not found" in body_lower or "pull" in body_lower:
+            err = LLMServiceError(
+                f"Ollama model '{model_name}' was not found. Pull it by running: ollama pull {model_name}",
+                code=404,
+                error_code="ollama_model_not_found",
+                provider="ollama",
+                suggested_command=f"ollama pull {model_name}",
+            )
+            if raise_on_error:
+                raise err
+            logger.warning(err.message)
+            return None
+        logger.warning("Ollama /api/chat returned HTTP %s: %s", resp.status_code, (resp.text or "")[:200])
+        if raise_on_error:
+            raise LLMServiceError(
+                f"Ollama returned HTTP {resp.status_code} for model '{model_name}'.",
+                code=503,
+                error_code="ollama_error",
+                provider="ollama",
+            )
+        return None
+
+    try:
+        data = resp.json()
+        msg_obj = data.get("message", {}) if isinstance(data, dict) else {}
+        content = strip_thinking_blocks(msg_obj.get("content", ""))
+        if content:
+            return content
+    except (ValueError, TypeError, KeyError) as err:
+        logger.warning("Malformed Ollama chat JSON payload: %s", err)
+
+    if raise_on_error:
+        raise LLMServiceError(
+            f"Ollama model '{model_name}' returned an empty response.",
+            code=502,
+            error_code="empty_response",
+            provider="ollama",
+        )
+    return None
+
+
+def call_ollama_api(base_url: str, model_name: str, system_prompt: str, user_prompt: str) -> str | None:
+    """Backward-compatible Ollama helper taking system + user strings."""
+    return call_ollama_chat(
+        base_url,
+        model_name,
+        [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        max_tokens=200,
+    )
+
+
+def _invoke_selected_provider(
+    messages: list[dict[str, str]],
+    *,
+    max_tokens: int = 240,
+    model_override: str | None = None,
+    raise_on_error: bool = False,
+) -> tuple[str | None, str, str | None]:
+    """Dispatch a completion using active provider resolution.
+
+    Returns ``(text, provider_name, model_name)``.
+    """
+    cfg = resolve_llm_config()
+    status = get_llm_status(model_override=model_override)
+    provider = status["provider"]
+
+    if provider == "none":
+        if raise_on_error:
+            raise LLMServiceError(
+                status["message"],
+                code=503,
+                error_code="llm_disabled" if status["configured_provider"] == "none" else "ollama_unreachable",
+                provider="none",
+                suggested_command=status.get("suggested_command"),
+            )
+        return None, "deterministic", None
+
+    if provider == "ollama":
+        model_name = (model_override or cfg["ollama_model"]).strip() or DEFAULT_OLLAMA_MODEL
+        if raise_on_error and not status.get("ollama_running"):
+            raise LLMServiceError(
+                status["message"],
+                code=503,
+                error_code="ollama_unreachable",
+                provider="ollama",
+                suggested_command="ollama serve",
+            )
+        if raise_on_error and not status.get("model_installed"):
+            raise LLMServiceError(
+                status["message"],
+                code=404,
+                error_code="ollama_model_not_found",
+                provider="ollama",
+                suggested_command=f"ollama pull {model_name}",
+            )
+        if not raise_on_error and len(messages) == 2 and messages[0].get("role") == "system":
+            text = strip_thinking_blocks(
+                call_ollama_api(
+                    cfg["ollama_base_url"],
+                    model_name,
+                    messages[0]["content"],
+                    messages[1]["content"],
+                )
+            )
+        else:
+            text = strip_thinking_blocks(
+                call_ollama_chat(
+                    cfg["ollama_base_url"],
+                    model_name,
+                    messages,
+                    timeout_seconds=cfg["ollama_timeout_seconds"],
+                    max_tokens=max_tokens,
+                    check_installed=False if status.get("model_installed") else True,
+                    raise_on_error=raise_on_error,
+                )
+            )
+        return (text or None), ("ollama" if text else "deterministic"), (model_name if text else None)
+
+    # provider == "groq"
+    if not cfg["groq_configured"]:
+        if raise_on_error:
+            raise LLMServiceError(
+                "LLM_PROVIDER=groq is configured, but GROQ_API_KEY is missing.",
+                code=503,
+                error_code="groq_unconfigured",
+                provider="groq",
+            )
+        return None, "deterministic", None
+
+    if not raise_on_error and len(messages) == 2 and messages[0].get("role") == "system":
+        text = strip_thinking_blocks(
+            call_groq_api(
+                cfg["groq_key"],
+                cfg["groq_model"],
+                messages[0]["content"],
+                messages[1]["content"],
+            )
+        )
+    else:
+        text = strip_thinking_blocks(
+            call_groq_chat(
+                cfg["groq_key"],
+                cfg["groq_model"],
+                messages,
+                max_tokens=max_tokens,
+                raise_on_error=raise_on_error,
+            )
+        )
+    return (text or None), ("groq" if text else "deterministic"), (cfg["groq_model"] if text else None)
+
+
+_NUMBER_TOKEN_RE = re.compile(r"(?<![A-Za-z0-9_.])-?\d[\d,]*(?:\.\d+)?(?![A-Za-z_])")
+_ISO_DATE_RE = re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b")
+_URL_RE = re.compile(r"https?://\S+")
+
+
+def _extract_numeric_tokens(text: str) -> list[tuple[str, float]]:
+    """Extract numeric tokens outside identifiers/URLs as ``(raw_token, float_value)``."""
+    sanitized = _URL_RE.sub(" ", str(text or ""))
+    tokens: list[tuple[str, float]] = []
+    for match in _NUMBER_TOKEN_RE.finditer(sanitized):
+        raw = match.group(0)
+        try:
+            val = float(raw.replace(",", ""))
+        except ValueError:
+            continue
+        if math.isfinite(val):
+            tokens.append((raw, val))
+    return tokens
+
+
+def verify_reply_numbers(reply_text: str, context_text: str) -> dict[str, Any]:
+    """Strictly verify that every numeric literal in ``reply_text`` is supported by ``context_text``."""
+    if not reply_text or not str(reply_text).strip():
+        return {"passed": False, "flagged": True, "checked_count": 0, "ungrounded_numbers": ["empty_reply"]}
+
+    ctx_str = str(context_text or "")
+    allowed_exact: set[float] = set()
+    allowed_float_pairs: list[tuple[float, int]] = []  # (value, decimals)
+
+    for raw, val in _extract_numeric_tokens(ctx_str):
+        allowed_exact.add(val)
+        allowed_exact.add(abs(val))
+        dec = len(raw.split(".", 1)[1]) if "." in raw else 0
+        allowed_float_pairs.append((val, dec))
+        # Allow equivalent percentage representation for ratio metrics (e.g., MAPE 0.0798 -> 7.98%)
+        if abs(val) <= 2.0 and "." in raw:
+            allowed_exact.add(val * 100.0)
+            allowed_float_pairs.append((val * 100.0, max(0, dec - 2)))
+
+    # Include year / month / day components from ISO timestamps
+    for y_s, m_s, d_s in _ISO_DATE_RE.findall(ctx_str):
+        for part in (y_s, m_s, d_s):
+            try:
+                allowed_exact.add(float(int(part)))
+            except ValueError:
+                pass
+
+    ungrounded: list[str] = []
+    seen_ungrounded: set[str] = set()
+    reply_tokens = _extract_numeric_tokens(reply_text)
+
+    for raw, val in reply_tokens:
+        if any(math.isclose(val, ref, rel_tol=1e-6, abs_tol=1e-6) for ref in allowed_exact):
+            continue
+        reply_dec = len(raw.split(".", 1)[1]) if "." in raw else 0
+        matched_rounded = False
+        for ctx_val, ctx_dec in allowed_float_pairs:
+            # Permit standard rounding of non-integer context values (or finer ratios * 100) to reply precision
+            if ctx_dec > 0 and reply_dec <= 5 and abs(val - round(ctx_val, reply_dec)) <= (0.5 * (10 ** (-reply_dec)) + 1e-6):
+                matched_rounded = True
+                break
+        if matched_rounded:
+            continue
+        if raw not in seen_ungrounded:
+            seen_ungrounded.add(raw)
+            ungrounded.append(raw)
+
+    return {
+        "passed": len(ungrounded) == 0,
+        "flagged": len(ungrounded) > 0,
+        "checked_count": len(reply_tokens),
+        "ungrounded_numbers": ungrounded,
+    }
+
+
 def _build_system_prompt() -> str:
-    return """You are SmartXSense AI, a professor and domain expert explaining time-series forecasting results in a viva exam setting.
+    return """You are SmartXSense AI, explaining verified time-series forecasting results concisely.
 
 Your explanation MUST follow this exact 5-section markdown structure:
 
 ### 🧠 AI Forecast Summary
-A 2–3 sentence overall interpretation of the forecast trend and model quality.
+A 2 sentence overall interpretation of the forecast trend and model quality.
 
 ### ⚠️ Situation
-Describe what the calculated forecast indicates (e.g. demand increasing, demand decreasing, demand stable, demand highly variable, or peak periods) based strictly on actual prediction metrics.
+Describe what the calculated forecast indicates using ONLY provided metrics.
 
 ### 🔎 Why / Possible Causes
-Explain the key influencing factors driving the predictions using the provided SHAP features (e.g., recent weekly lag patterns, short-term rolling averages). Do NOT invent features or external causes not supported by the dataset.
+Explain the top SHAP drivers from the context without inventing causes or features.
 
 ### 💡 Recommended Actions / Remedies
-Provide actionable domain guidance:
-- For RETAIL: If demand is increasing, recommend inventory replenishment; if decreasing, advise avoiding excess stock accumulation.
-- For ELECTRICITY: If peak demand is projected, recommend generation capacity preparation and reserve monitoring.
-- For POOR/NEGATIVE R²: Recommend model review and retraining.
+Provide concise domain guidance (retail stock planning or electricity load readiness).
 
 ### 🛡️ Precautions
-Advise monitoring actual incoming values against predictions and triggering model review if large deviations occur.
+Advise monitoring incoming actual values against forecasts and reviewing large deviations.
 
 STRICT COMPLIANCE RULES:
-1. NEVER use mechanical software jargon ("user selected model", "the API", "the service", "the application", "fallback", "lacks quantitative...").
-2. R² INTERPRETATION:
-   - Never call R² "accuracy".
-   - If R² is positive (e.g., 0.84), state: "The model explains approximately 84% of the variation in the unseen test data."
-   - If R² is negative, state: "The negative R² indicates that the model did not explain the variation in the unseen test data well enough. Therefore, the current forecast quality needs improvement."
-3. DATA QUALITY COMPLIANCE:
-   - ONLY mention duplicate timestamp aggregation if duplicate_timestamps_handled is TRUE.
-   - ONLY mention duplicate row removal if duplicate_rows_removed > 0.
-   - ONLY mention missing value handling if missing_values_handled > 0.
-4. Keep the explanation under 300 words."""
+1. Answer ONLY using facts and numbers present in the Context block. NEVER invent numbers.
+2. Never call R² "accuracy". If R² > 0, note variance explained; if negative, note poor fit.
+3. Mention duplicate timestamp aggregation ONLY if duplicate_timestamps_handled is True.
+4. Keep total length under 220 words. Do not output <think> blocks."""
 
 
 def _build_user_prompt(context: dict[str, Any]) -> str:
     dataset_name = context.get("dataset_name") or context.get("dataset_id") or "Dataset"
     dataset_id = context.get("dataset_id", "unknown_dataset")
-    domain = context.get("domain", "retail").lower()
+    domain = str(context.get("domain", "retail")).lower()
     target = context.get("target", "target")
     selected_model = context.get("selected_model", "Random Forest")
     selection_reason = context.get("model_selection_reason") or "best validation performance"
     forecast_trend = context.get("forecast_trend", "stable")
 
     metrics = context.get("metrics", {})
-    rmse = metrics.get("rmse")
-    mae = metrics.get("mae")
+    rmse = _fmt_num(metrics.get("rmse"), 2) if metrics.get("rmse") is not None else None
+    mae = _fmt_num(metrics.get("mae"), 2) if metrics.get("mae") is not None else None
     mape_raw = metrics.get("mape")
-    r2 = metrics.get("r2")
+    r2 = _fmt_num(metrics.get("r2"), 4) if metrics.get("r2") is not None else None
     mape_formatted = None
     if isinstance(mape_raw, (int, float)):
-        mape_val = mape_raw * 100 if mape_raw <= 1.0 else mape_raw
-        mape_formatted = f"{mape_val:.2f}%"
+        mape_val = mape_raw * 100 if abs(mape_raw) <= 1.0 else mape_raw
+        mape_formatted = f"{mape_val:.2f}% (raw {float(mape_raw):.4f})"
 
     baseline = context.get("baseline_metrics", {})
-    baseline_rmse = baseline.get("naive_rmse")
-    improvement_pct = baseline.get("model_improvement_pct")
+    baseline_rmse = _fmt_num(baseline.get("naive_rmse"), 2) if baseline.get("naive_rmse") is not None else None
+    improvement_pct = _fmt_num(baseline.get("model_improvement_pct"), 1) if baseline.get("model_improvement_pct") is not None else None
 
     data_quality = context.get("data_quality", {})
-    shap_features = context.get("shap_features", [])
+    raw_shap = context.get("shap_features", [])
+    compact_shap = [
+        {"feature": sf.get("feature"), "importance": round(float(sf["importance"]), 4)}
+        if isinstance(sf, dict) and isinstance(sf.get("importance"), (int, float))
+        else sf
+        for sf in raw_shap[:5]
+    ]
 
     return f"""Context for Dataset '{dataset_name}' (ID: {dataset_id}):
 
@@ -133,118 +864,54 @@ Actual Data Quality Metadata:
 - Duplicate Timestamps Aggregated: {data_quality.get('duplicate_timestamps_handled', False)}
 - Missing Values Handled: {data_quality.get('missing_values_handled', 0)}
 
-Top Verified SHAP Drivers: {shap_features[:5]}
+Top Verified SHAP Drivers: {compact_shap}
 
-Generate the structured 5-section viva explanation following all compliance guidelines."""
-
-
-def check_ollama_model_available(base_url: str, model_name: str) -> bool:
-    """Verify if the configured Ollama model is installed and accessible locally."""
-    try:
-        url = f"{base_url.rstrip('/')}/api/tags"
-        resp = requests.get(url, timeout=3)
-        if resp.status_code == 200:
-            data = resp.json()
-            models = data.get("models", [])
-            installed_names = [m.get("name", "").lower() for m in models]
-            target_clean = model_name.lower().strip()
-            
-            # Check exact match or tag match e.g. "qwen3:8b" in "qwen3:8b:latest"
-            if any(target_clean == name or name.startswith(f"{target_clean}:") for name in installed_names):
-                return True
-        logger.warning(f"Ollama fallback model {model_name} is not available.")
-        return False
-    except (requests.RequestException, ValueError, TypeError) as err:
-        logger.warning(f"Ollama fallback model {model_name} is not available. Connection error: {err}")
-        return False
+Generate the concise 5-section structured explanation using only the numbers above."""
 
 
-def call_groq_api(api_key: str, model_name: str, system_prompt: str, user_prompt: str) -> str | None:
-    """Call Groq Cloud Chat Completions API securely using configured GROQ_MODEL."""
-    url = "https://api.groq.com/openai/v1/chat/completions"
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json"
-    }
-    payload = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt}
-        ],
-        "temperature": 0.3,
-        "max_tokens": 600
-    }
-    try:
-        resp = requests.post(url, headers=headers, json=payload, timeout=12)
-        if resp.status_code == 200:
-            data = resp.json()
-            choices = data.get("choices", [])
-            if choices and "message" in choices[0] and "content" in choices[0]["message"]:
-                text = choices[0]["message"]["content"].strip()
-                if text:
-                    return text
-        else:
-            logger.warning(f"Groq API returned HTTP {resp.status_code} for model '{model_name}': {resp.text[:200]}")
-    except (requests.RequestException, ValueError, TypeError, KeyError) as err:
-        logger.warning(f"Groq API request failed for model '{model_name}': {err}")
-    return None
-
-
-def call_ollama_api(base_url: str, model_name: str, system_prompt: str, user_prompt: str) -> str | None:
-    """Call local Ollama Chat API."""
-    url = f"{base_url.rstrip('/')}/api/chat"
-    payload = {
-        "model": model_name,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_prompt}
-        ],
-        "stream": False,
-        "options": {
-            "temperature": 0.3,
-            "num_predict": 450
-        }
-    }
-    try:
-        resp = requests.post(url, json=payload, timeout=5)
-        if resp.status_code == 200:
-            data = resp.json()
-            msg = data.get("message", {})
-            content = msg.get("content", "").strip() or msg.get("thinking", "").strip()
-            if content:
-                return content
-        else:
-            logger.warning(f"Ollama API returned HTTP {resp.status_code}")
-    except (requests.RequestException, ValueError, TypeError, KeyError) as err:
-        logger.warning(f"Ollama API request failed: {err}")
-    return None
+def _build_why_forecast_prompt(context: dict[str, Any]) -> str:
+    metrics = context.get("metrics", {})
+    shap_features = context.get("shap_features", [])[:3]
+    driver_str = ", ".join(
+        f"{item.get('feature')} ({item.get('importance') or item.get('shap_value')})"
+        if isinstance(item, dict) else str(item)
+        for item in shap_features
+    ) or "historical demand lags"
+    mape_raw = metrics.get("mape")
+    mape_pct = (
+        f"{(float(mape_raw) * 100 if abs(float(mape_raw)) <= 1.0 else float(mape_raw)):.2f}%"
+        if isinstance(mape_raw, (int, float)) else "N/A"
+    )
+    return (
+        f"Domain: {context.get('domain', 'retail')} | Target: {context.get('target', 'sales')} | "
+        f"Model: {context.get('selected_model', 'random_forest')}\n"
+        f"Trend: {context.get('forecast_trend', 'stable')} | RMSE: {metrics.get('rmse')} | "
+        f"MAPE: {mape_pct} | R2: {metrics.get('r2')}\n"
+        f"Top SHAP Drivers: {driver_str}\n\n"
+        "In 2 plain-English sentences using ONLY numbers shown above, summarize why this forecast looks the way it does."
+    )
 
 
 def generate_deterministic_explanation(context: dict[str, Any]) -> str:
-    """Generate high-integrity, professor-friendly deterministic 5-section viva explanation."""
+    """Generate high-integrity, deterministic 5-section explanation."""
     domain = (context.get("domain") or "retail").lower()
     target = context.get("target") or "target"
     model = context.get("selected_model") or "Random Forest"
-    reason = context.get("model_selection_reason") or "best validation performance"
     trend = context.get("forecast_trend") or "stable"
 
     metrics = context.get("metrics", {})
     rmse = metrics.get("rmse")
     mae = metrics.get("mae")
-    mape = metrics.get("mape")
     r2 = metrics.get("r2")
 
     baseline = context.get("baseline_metrics", {})
     imp_pct = baseline.get("model_improvement_pct")
 
-    # Section 1: Summary
     if r2 is not None and isinstance(r2, (int, float)) and r2 < 0:
         summary = f"Demand for {target} shows notable variability across the forecast horizon. While {model} was selected based on validation performance, test evaluation indicates that current forecast quality needs improvement."
     else:
         summary = f"Demand for {target} is projected to follow a {trend.replace('_', ' ')} trajectory over the forecast period. The {model} model captures primary historical demand patterns while maintaining stable error bounds."
 
-    # Section 2: Situation
     situation_lines = []
     if trend == "increasing":
         situation_lines.append(f"The forecast indicates an upward trend in {target} demand over upcoming intervals.")
@@ -266,7 +933,6 @@ def generate_deterministic_explanation(context: dict[str, Any]) -> str:
         else:
             situation_lines.append(f"The negative R² ({r2:.2f}) indicates that the model did not explain the variation in the unseen test data well enough. Therefore, the current forecast quality needs improvement.")
 
-    # Section 3: Why / Possible Causes
     shap_features = context.get("shap_features", [])
     drivers = []
     for sf in shap_features:
@@ -281,7 +947,6 @@ def generate_deterministic_explanation(context: dict[str, Any]) -> str:
     else:
         why_lines.append("The forecast relies on historical target lag values and rolling moving averages, which provide steady predictive baseline signals.")
 
-    # Section 4: Recommended Actions
     remedies_lines = []
     if r2 is not None and isinstance(r2, (int, float)) and r2 < 0:
         remedies_lines.append("Given the negative R² evaluation, we recommend reviewing feature engineering specifications and retraining with additional historical depth before committing major operational resources.")
@@ -290,7 +955,7 @@ def generate_deterministic_explanation(context: dict[str, Any]) -> str:
             remedies_lines.append("During predicted peak-demand periods, prepare additional generation capacity, maintain sufficient reserve capacity, and monitor grid load closely.")
         else:
             remedies_lines.append("Maintain standard generation schedules and monitor reserve capacity during expected load transitions.")
-    else: # Retail
+    else:
         if trend == "increasing":
             remedies_lines.append("Increase inventory for high-demand products and plan stock replenishment in advance to prevent stockouts.")
         elif trend == "decreasing":
@@ -298,13 +963,11 @@ def generate_deterministic_explanation(context: dict[str, Any]) -> str:
         else:
             remedies_lines.append("Maintain baseline safety stock levels and monitor weekly order replenishment signals.")
 
-    # Section 5: Precautions
     precaution_lines = [
         "Forecasts should be continuously monitored against newly observed actual values.",
-        "Large deviations or unexpected external market changes should trigger immediate model review and retraining."
+        "Large deviations or unexpected external market changes should trigger immediate model review and retraining.",
     ]
 
-    # Conditional Data Quality note
     dq = context.get("data_quality", {})
     dq_notes = []
     if dq.get("duplicate_timestamps_handled"):
@@ -330,6 +993,24 @@ def generate_deterministic_explanation(context: dict[str, Any]) -> str:
 {" ".join(precaution_lines)}"""
 
 
+def _deterministic_why_forecast_sentence(context: dict[str, Any]) -> str:
+    """Short deterministic fallback for the 'Why this forecast?' card."""
+    model = str(context.get("selected_model") or "random_forest").replace("_", " ")
+    trend = str(context.get("forecast_trend") or "stable").replace("_", " ")
+    target = str(context.get("target") or "demand")
+    shap_features = context.get("shap_features") or []
+    drivers = [
+        str(sf.get("feature") if isinstance(sf, dict) else sf)
+        for sf in shap_features[:3]
+        if (sf.get("feature") if isinstance(sf, dict) else sf)
+    ]
+    driver_clause = f"driven primarily by {', '.join(drivers)}" if drivers else "driven by historical lag and rolling average signals"
+    metrics = context.get("metrics") or {}
+    rmse = metrics.get("rmse")
+    metric_clause = f" with held-out RMSE {float(rmse):,.2f}" if isinstance(rmse, (int, float)) else ""
+    return f"The {model} forecast shows a {trend} {target} trajectory{metric_clause}, {driver_clause}."
+
+
 def build_structured_summary(context: dict[str, Any]) -> dict[str, Any]:
     """Construct structured UI card components from context and metrics."""
     metrics = context.get("metrics", {})
@@ -353,7 +1034,6 @@ def build_structured_summary(context: dict[str, Any]) -> dict[str, Any]:
         else:
             r2_desc = f"Negative generalization (R² = {r2_val:.2f})"
 
-    # Build conditional data quality list — NO FALSE STATEMENTS
     dq_warnings = []
     if dq.get("duplicate_timestamps_handled") and dq.get("duplicate_timestamps_count", 0) > 0:
         dq_warnings.append(f"Transaction-level duplicate timestamps ({dq['duplicate_timestamps_count']}) aggregated to forecast frequency")
@@ -378,80 +1058,527 @@ def build_structured_summary(context: dict[str, Any]) -> dict[str, Any]:
             "r2": r2_val,
             "r2_description": r2_desc,
             "baseline_improvement_pct": baseline.get("model_improvement_pct"),
-            "naive_rmse": baseline.get("naive_rmse")
+            "naive_rmse": baseline.get("naive_rmse"),
         },
         "important_drivers": drivers[:5],
         "data_quality_warnings": dq_warnings,
         "forecast_reliability": [
             "Held-out temporal test set validation",
             "Model predictions bound by historical feature distributions",
-            "High MAPE sensitivity warning enabled" if context.get("target_scale_warning") else "Normal scale error tracking"
-        ]
+            "High MAPE sensitivity warning enabled" if context.get("target_scale_warning") else "Normal scale error tracking",
+        ],
     }
 
 
+def _extract_why_from_explanation(explanation_text: str, fallback: str) -> str:
+    """Extract the summary paragraph from an LLM 5-section narrative for 'Why this forecast?'."""
+    if not explanation_text:
+        return fallback
+    match = re.search(
+        r"###\s*🧠\s*AI Forecast Summary\s*(.+?)(?:\n###|\Z)",
+        explanation_text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    candidate = (match.group(1) if match else explanation_text).strip()
+    candidate = re.sub(r"\s+", " ", candidate)
+    return candidate[:420] if candidate else fallback
+
+
 def generate_explanation(context: dict[str, Any]) -> dict[str, Any]:
-    """Central routing function for LLM explanation generation.
-    
-    Order:
-    1. Groq / llama-3.3-70b-versatile (configurable via GROQ_MODEL)
-    2. Ollama / qwen3:8b
-    3. Deterministic Local Generator
+    """Generate structured 5-section + 'Why this forecast?' explanation using active provider.
+
+    Uses ``resolve_llm_config`` (default: ``ollama`` if reachable -> ``groq`` -> deterministic),
+    strips ``<think>`` blocks, verifies numeric grounding, and falls back to the deterministic
+    template when ``provider == "none"``, an API call fails, or ungrounded numbers appear.
     """
     dataset_id = context.get("dataset_id", "default_dataset")
     dataset_hash = context.get("dataset_hash", "default_hash")
-    
-    groq_key = _get_config_var("GROQ_API_KEY")
-    groq_model = _get_config_var("GROQ_MODEL", DEFAULT_GROQ_MODEL)
-    ollama_url = _get_config_var("OLLAMA_BASE_URL", "http://localhost:11434")
-    ollama_model = _get_config_var("OLLAMA_MODEL", "qwen3:8b")
-    
+
     sys_prompt = _build_system_prompt()
     user_prompt = _build_user_prompt(context)
     structured_summary = build_structured_summary(context)
-    
-    # Provider 1: Groq Primary
-    if groq_key and groq_key.strip():
-        groq_text = call_groq_api(groq_key.strip(), groq_model, sys_prompt, user_prompt)
-        if groq_text:
-            return {
-                "provider": "groq",
-                "model": groq_model,
-                "fallback_used": False,
-                "explanation": groq_text,
-                "status": "success",
-                "structured_summary": structured_summary,
-                "dataset_id": dataset_id,
-                "dataset_hash": dataset_hash,
-            }
-
-            
-    # Provider 2: Ollama Fallback
-    if check_ollama_model_available(ollama_url, ollama_model):
-        ollama_text = call_ollama_api(ollama_url, ollama_model, sys_prompt, user_prompt)
-        if ollama_text:
-            return {
-                "provider": "ollama",
-                "model": ollama_model,
-                "fallback_used": True,
-                "explanation": ollama_text,
-                "status": "success",
-                "structured_summary": structured_summary,
-                "dataset_id": dataset_id,
-                "dataset_hash": dataset_hash,
-            }
-            
-    # Provider 3: Deterministic Fallback
     det_text = generate_deterministic_explanation(context)
+    det_why = _deterministic_why_forecast_sentence(context)
+
+    raw_text, provider_used, model_used = _invoke_selected_provider(
+        [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_prompt},
+        ],
+        max_tokens=200,
+        raise_on_error=False,
+    )
+
+    fallback_reason: str | None = None
+    grounding = {"passed": True, "flagged": False, "checked_count": 0, "ungrounded_numbers": []}
+    final_text = det_text
+    fallback_used = True
+    why_text = det_why
+
+    if raw_text:
+        grounding = verify_reply_numbers(raw_text, user_prompt)
+        if grounding["passed"]:
+            final_text = raw_text
+            fallback_used = False
+            why_text = _extract_why_from_explanation(raw_text, det_why)
+        else:
+            logger.warning(
+                "Grounding check rejected %s XAI narrative due to ungrounded numbers: %s",
+                provider_used,
+                grounding["ungrounded_numbers"],
+            )
+            provider_used = "deterministic"
+            model_used = None
+            fallback_reason = "grounding_check_failed"
+    else:
+        fallback_reason = "provider_unavailable"
+
     return {
-        "provider": "deterministic",
-        "model": None,
-        "fallback_used": True,
-        "explanation": det_text,
-        "status": "fallback",
+        "provider": provider_used,
+        "model": model_used,
+        "fallback_used": fallback_used,
+        "fallback_reason": fallback_reason,
+        "explanation": final_text,
+        "why_forecast": why_text,
+        "status": "fallback" if fallback_used else "success",
+        "grounding_check": grounding,
         "structured_summary": structured_summary,
         "dataset_id": dataset_id,
         "dataset_hash": dataset_hash,
+    }
+
+
+def generate_report_executive_summary(
+    record: dict[str, Any],
+    *,
+    deterministic_summary: str,
+    facts: dict[str, Any],
+) -> dict[str, Any]:
+    """Generate a concise grounded report executive summary via active provider, or fallback."""
+    status = get_llm_status()
+    provider = status["provider"]
+    model = status.get("model")
+    if provider == "none" or not status.get("reachable"):
+        return {
+            "summary": deterministic_summary,
+            "provider": "deterministic",
+            "model": None,
+            "fallback_used": True,
+        }
+
+    run_id = str(record.get("run_id") or "")
+    det_hash = hashlib.sha256(deterministic_summary.encode("utf-8")).hexdigest()[:12]
+    cache_key = (run_id, provider, str(model or ""), det_hash)
+    if run_id and cache_key in _EXECUTIVE_SUMMARY_CACHE:
+        _EXECUTIVE_SUMMARY_CACHE.move_to_end(cache_key)
+        return dict(_EXECUTIVE_SUMMARY_CACHE[cache_key])
+
+    metrics = record.get("metrics") if isinstance(record.get("metrics"), dict) else {}
+    context_lines = [
+        f"Domain: {record.get('domain', 'retail')} | Model: {record.get('model', 'model')} | Type: {record.get('forecast_type', 'test_evaluation')}",
+        f"Baseline deterministic summary: {deterministic_summary}",
+        f"Metrics JSON: {json.dumps({k: metrics.get(k) for k in ('rmse', 'mae', 'mape', 'smape', 'wape', 'r2') if metrics.get(k) is not None})}",
+        f"Facts: {json.dumps({k: v for k, v in facts.items() if v is not None}, default=str)}",
+    ]
+    context_block = "\n".join(context_lines)
+    raw_text, active_provider, active_model = _invoke_selected_provider(
+        [
+            {
+                "role": "system",
+                "content": (
+                    "You are SmartXSense AI writing an executive summary paragraph (2 concise sentences) for an audit report. "
+                    "Use ONLY the numbers in the Context block. Never invent metrics or output <think> blocks."
+                ),
+            },
+            {"role": "user", "content": context_block},
+        ],
+        max_tokens=150,
+        raise_on_error=False,
+    )
+
+    if raw_text:
+        check = verify_reply_numbers(raw_text, context_block)
+        if check["passed"]:
+            result = {
+                "summary": raw_text,
+                "provider": active_provider,
+                "model": active_model,
+                "fallback_used": False,
+            }
+        else:
+            logger.warning("Report executive summary rejected due to ungrounded numbers: %s", check["ungrounded_numbers"])
+            result = {
+                "summary": deterministic_summary,
+                "provider": "deterministic",
+                "model": None,
+                "fallback_used": True,
+            }
+    else:
+        result = {
+            "summary": deterministic_summary,
+            "provider": "deterministic",
+            "model": None,
+            "fallback_used": True,
+        }
+
+    if run_id:
+        _EXECUTIVE_SUMMARY_CACHE[cache_key] = dict(result)
+        if len(_EXECUTIVE_SUMMARY_CACHE) > _EXECUTIVE_CACHE_LIMIT:
+            _EXECUTIVE_SUMMARY_CACHE.popitem(last=False)
+    return result
+
+
+def _fmt_num(val: Any, decimals: int = 2) -> str:
+    if isinstance(val, bool) or val is None:
+        return "N/A"
+    try:
+        return f"{float(val):,.{decimals}f}"
+    except (TypeError, ValueError):
+        return str(val)
+
+
+def _format_pct(val: Any) -> str:
+    if isinstance(val, bool) or val is None:
+        return "N/A"
+    try:
+        num = float(val)
+        pct = num * 100.0 if abs(num) <= 1.5 else num
+        return f"{pct:.2f}% (raw {num:.4f})"
+    except (TypeError, ValueError):
+        return str(val)
+
+
+def build_grounded_context(context_ref: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Assemble compact server-side grounded context from real forecast artifacts & metadata."""
+    from ml_engine.history.forecast_history import ForecastHistoryError, get_forecast_run, list_forecast_history
+    from .dataset_service import list_datasets
+
+    ref = context_ref if isinstance(context_ref, dict) else {}
+    req_domain = str(ref.get("domain") or "").lower().strip() or None
+    if req_domain not in ("retail", "electricity"):
+        req_domain = None
+    req_dataset_id = str(ref.get("dataset_id") or ref.get("datasetId") or "").strip() or None
+    req_run_id = str(ref.get("run_id") or ref.get("runId") or "").strip() or None
+
+    recent_runs: list[dict[str, Any]] = []
+    try:
+        recent_runs = list_forecast_history(domain=None, limit=8)
+    except (ForecastHistoryError, OSError, ValueError) as err:
+        logger.debug("Forecast history unavailable while building chat context: %s", err)
+
+    selected_record: dict[str, Any] | None = None
+    if req_run_id:
+        try:
+            selected_record = get_forecast_run(req_run_id)
+        except (ForecastHistoryError, OSError, ValueError):
+            selected_record = None
+
+    if selected_record is None and recent_runs:
+        for run in recent_runs:
+            run_ds = (run.get("dataset_info") or {}).get("dataset_id")
+            if req_domain and str(run.get("domain") or "").lower() != req_domain:
+                continue
+            if req_dataset_id and run_ds and run_ds != req_dataset_id:
+                continue
+            try:
+                selected_record = get_forecast_run(str(run["run_id"]))
+                break
+            except (ForecastHistoryError, OSError, ValueError):
+                continue
+
+    if selected_record is None and recent_runs:
+        try:
+            selected_record = get_forecast_run(str(recent_runs[0]["run_id"]))
+        except (ForecastHistoryError, OSError, ValueError):
+            selected_record = None
+
+    datasets_list: list[dict[str, Any]] = []
+    try:
+        _, datasets_list = list_datasets(None, domain=req_domain, limit=10, offset=0)
+    except Exception as err:
+        logger.debug("Dataset catalog unavailable while building chat context: %s", err)
+
+    active_ds = None
+    if req_dataset_id:
+        active_ds = next((d for d in datasets_list if d.get("dataset_id") == req_dataset_id), None)
+    if active_ds is None and datasets_list:
+        active_ds = datasets_list[0]
+
+    lines: list[str] = ["SMARTXSENSE VERIFIED CONTEXT:"]
+
+    if selected_record:
+        rec_domain = selected_record.get("domain", "retail")
+        rec_model = selected_record.get("model", "unknown")
+        rec_type = selected_record.get("forecast_type", "test_evaluation")
+        ds_info = selected_record.get("dataset_info") or {}
+        ds_intel = selected_record.get("dataset_intelligence") or {}
+        lines.append(
+            f"- Latest Matching Run: run_id={selected_record.get('run_id')}, domain={rec_domain}, "
+            f"model={rec_model}, type={rec_type}, target={selected_record.get('target')}, "
+            f"dataset={ds_info.get('dataset_id') or ds_intel.get('dataset_id') or 'demo'}, "
+            f"timestamp={selected_record.get('timestamp')}, points={selected_record.get('prediction_count')}"
+        )
+
+        # Dataset & preprocessing summary
+        prep_parts: list[str] = []
+        if ds_intel.get("original_row_count") is not None:
+            prep_parts.append(f"rows={ds_intel.get('original_row_count')}")
+        if ds_intel.get("original_column_count") is not None:
+            prep_parts.append(f"cols={ds_intel.get('original_column_count')}")
+        if ds_intel.get("training_observations") is not None:
+            prep_parts.append(f"train={ds_intel.get('training_observations')}")
+        if ds_intel.get("validation_observations") is not None:
+            prep_parts.append(f"val={ds_intel.get('validation_observations')}")
+        if ds_intel.get("test_observations") is not None:
+            prep_parts.append(f"test={ds_intel.get('test_observations')}")
+        if ds_intel.get("duplicate_rows_removed") is not None:
+            prep_parts.append(f"dups_removed={ds_intel.get('duplicate_rows_removed')}")
+        if ds_intel.get("duplicate_timestamps_count") is not None:
+            prep_parts.append(f"dup_ts_aggregated={ds_intel.get('duplicate_timestamps_count')}")
+        if ds_intel.get("missing_values_handled") is not None:
+            prep_parts.append(f"missing_imputed={ds_intel.get('missing_values_handled')}")
+        if prep_parts:
+            lines.append("- Dataset & Preprocessing Summary: " + ", ".join(prep_parts))
+
+        # Test & validation metrics (read both top-level and validation_benchmark schema from forecast_history)
+        metrics = selected_record.get("metrics") or selected_record.get("test_metrics") or {}
+        val_bench = selected_record.get("validation_benchmark") or {}
+        ranking = val_bench.get("ranking") if isinstance(val_bench, dict) else []
+        selected_val_row = None
+        if isinstance(ranking, list):
+            selected_val_row = next(
+                (r for r in ranking if isinstance(r, dict) and r.get("model") == rec_model),
+                ranking[0] if ranking and isinstance(ranking[0], dict) else None,
+            )
+        val_metrics = (
+            selected_record.get("validation_metrics")
+            or (val_bench.get("validation_metrics") if isinstance(val_bench, dict) else None)
+            or (selected_val_row.get("validation_metrics") if isinstance(selected_val_row, dict) else None)
+            or (selected_val_row.get("metrics") if isinstance(selected_val_row, dict) else None)
+            or {}
+        )
+        if not metrics and isinstance(selected_record.get("test_evaluation"), dict):
+            metrics = selected_record["test_evaluation"].get("metrics") or {}
+
+        if metrics:
+            lines.append(
+                "- Held-Out Test Metrics: "
+                f"RMSE={_fmt_num(metrics.get('rmse'))}, MAE={_fmt_num(metrics.get('mae'))}, "
+                f"MAPE={_format_pct(metrics.get('mape'))}, WAPE={_format_pct(metrics.get('wape'))}, "
+                f"R2={_fmt_num(metrics.get('r2'), 4)}"
+            )
+        if val_metrics:
+            lines.append(
+                "- Validation Metrics: "
+                f"RMSE={_fmt_num(val_metrics.get('rmse'))}, MAPE={_format_pct(val_metrics.get('mape'))}, "
+                f"WAPE={_format_pct(val_metrics.get('wape'))}, R2={_fmt_num(val_metrics.get('r2'), 4)}"
+            )
+
+        confidence = selected_record.get("confidence") or {}
+        if not confidence and val_metrics:
+            try:
+                from ml_engine.evaluation.metrics import compute_forecast_confidence
+                confidence = compute_forecast_confidence(val_metrics)
+            except Exception:
+                confidence = {}
+        if confidence and confidence.get("level"):
+            lines.append(
+                f"- Confidence: {confidence.get('level')} (metric={confidence.get('error_metric')}, "
+                f"error={confidence.get('error_pct')}%, reason={confidence.get('reason')})"
+            )
+
+        facts = selected_record.get("summary_facts") or {}
+        if facts:
+            lines.append(
+                "- Forecast Range Facts: "
+                f"direction={facts.get('forecast_direction')}, start={_fmt_num(facts.get('forecast_start'))}, "
+                f"end={_fmt_num(facts.get('forecast_end'))}, peak={_fmt_num(facts.get('forecast_peak'))}, "
+                f"low={_fmt_num(facts.get('forecast_low'))}"
+            )
+
+        leaderboard = selected_record.get("leaderboard") or selected_record.get("comparison") or ranking or []
+        if isinstance(leaderboard, list) and leaderboard:
+            lb_bits = []
+            for rank_idx, row in enumerate(leaderboard[:5], 1):
+                if isinstance(row, dict):
+                    lb_rmse = (
+                        row.get("rmse")
+                        or (row.get("validation_metrics") or {}).get("rmse")
+                        or (row.get("metrics") or {}).get("rmse")
+                    )
+                    lb_bits.append(f"#{rank_idx} {row.get('model')}: val_rmse={_fmt_num(lb_rmse)}")
+            if lb_bits:
+                lines.append("- Leaderboard: " + "; ".join(lb_bits))
+
+        explain_meta = selected_record.get("explainability") or {}
+        shap_list = (
+            selected_record.get("shap_features")
+            or explain_meta.get("shap_features")
+            or explain_meta.get("feature_importance")
+            or selected_record.get("feature_importances")
+            or []
+        )
+        if isinstance(shap_list, dict):
+            shap_list = [{"feature": k, "importance": v} for k, v in shap_list.items()]
+        if isinstance(shap_list, list) and shap_list:
+            top_bits = []
+            for item in shap_list[:6]:
+                if isinstance(item, dict) and item.get("feature"):
+                    val = item.get("importance") if item.get("importance") is not None else item.get("shap_value")
+                    top_bits.append(f"{item['feature']} ({_fmt_num(val, 4)})")
+            if top_bits:
+                lines.append("- Top SHAP Drivers: " + ", ".join(top_bits))
+    elif active_ds:
+        lines.append(
+            f"- Dataset Available (no saved forecast runs yet): id={active_ds.get('dataset_id')}, "
+            f"domain={active_ds.get('domain')}, filename={active_ds.get('filename')}, rows={active_ds.get('rows')}, "
+            f"status={active_ds.get('status')}"
+        )
+    else:
+        lines.append("- No forecast runs or datasets are recorded yet.")
+
+    if recent_runs:
+        hist_bits = []
+        for r in recent_runs[:5]:
+            m = r.get("metrics") or {}
+            hist_bits.append(
+                f"{r.get('domain')}/{r.get('model')} ({r.get('forecast_type')}, RMSE={_fmt_num(m.get('rmse'))}, MAPE={_format_pct(m.get('mape'))})"
+            )
+        lines.append("- Recent Forecast History: " + "; ".join(hist_bits))
+
+    suggested: list[str] = []
+    if selected_record:
+        m_label = str(selected_record.get("model") or "model").replace("_", " ")
+        d_label = str(selected_record.get("domain") or "retail")
+        suggested.append(f"How accurate was the latest {m_label} {d_label} forecast and what is its confidence?")
+        if shap_list:
+            suggested.append("Which SHAP features influenced the latest forecast the most?")
+        suggested.append("What data quality or preprocessing steps were applied to this dataset?")
+    else:
+        suggested = [
+            "What datasets are currently available in SmartXSense?",
+            "Why is no forecast evaluation metric shown yet?",
+            "What should I run first to generate a forecast and SHAP explanation?",
+        ]
+
+    context_text = "\n".join(lines)
+    return {
+        "context_text": context_text,
+        "run_id": selected_record.get("run_id") if selected_record else None,
+        "domain": (selected_record.get("domain") if selected_record else req_domain) or "retail",
+        "model": selected_record.get("model") if selected_record else None,
+        "dataset_id": (
+            (selected_record.get("dataset_info") or {}).get("dataset_id")
+            if selected_record
+            else (active_ds.get("dataset_id") if active_ds else None)
+        ),
+        "suggested_questions": suggested,
+        "has_forecast_data": selected_record is not None,
+    }
+
+
+def chat_with_llm(
+    message: str,
+    *,
+    history: list[dict[str, Any]] | None = None,
+    context_ref: dict[str, Any] | None = None,
+    model_override: str | None = None,
+) -> dict[str, Any]:
+    """Answer a user question grounded strictly in real SmartXSense forecast context."""
+    msg_clean = str(message or "").strip()
+    if not msg_clean:
+        raise LLMServiceError("Field 'message' must be a non-empty string.", code=400, error_code="invalid_message")
+    if len(msg_clean) > CHAT_MAX_MESSAGE_CHARS:
+        raise LLMServiceError(
+            f"Message exceeds maximum allowed length of {CHAT_MAX_MESSAGE_CHARS} characters.",
+            code=400,
+            error_code="message_too_long",
+        )
+
+    grounded = build_grounded_context(context_ref=context_ref)
+    context_text = grounded["context_text"]
+
+    system_prompt = (
+        "You are SmartXSense Assistant. Answer ONLY using the verified data inside the CONTEXT block. "
+        "Keep answers concise (2 to 4 short sentences, no filler). If the requested metric, model, or detail is missing "
+        "from CONTEXT, state clearly that it is not available in the current data. "
+        "NEVER invent, guess, or extrapolate any numbers. Do NOT output <think> reasoning tags.\n\n"
+        f"{context_text}"
+    )
+
+    chat_messages: list[dict[str, str]] = [{"role": "system", "content": system_prompt}]
+    if isinstance(history, list):
+        for turn in history[-CHAT_MAX_HISTORY_TURNS:]:
+            if not isinstance(turn, dict):
+                continue
+            role = str(turn.get("role") or "").lower().strip()
+            content = strip_thinking_blocks(turn.get("content") or "")
+            if role in ("user", "assistant") and content:
+                chat_messages.append({"role": role, "content": content[:800]})
+    chat_messages.append({"role": "user", "content": msg_clean})
+
+    t0 = time.perf_counter()
+    reply_text, provider_used, model_used = _invoke_selected_provider(
+        chat_messages,
+        max_tokens=240,
+        model_override=model_override,
+        raise_on_error=True,
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+    grounding = verify_reply_numbers(reply_text or "", f"{context_text}\n{msg_clean}")
+    return {
+        "reply": reply_text or "",
+        "provider": provider_used,
+        "model": model_used,
+        "response_time_ms": elapsed_ms,
+        "grounding_check": grounding,
+        "suggested_questions": grounded["suggested_questions"],
+        "context_summary": {
+            "run_id": grounded["run_id"],
+            "domain": grounded["domain"],
+            "model": grounded["model"],
+            "dataset_id": grounded["dataset_id"],
+            "has_forecast_data": grounded["has_forecast_data"],
+        },
+    }
+
+
+def test_llm_connection(*, model_override: str | None = None) -> dict[str, Any]:
+    """Run a live connection + minimal generation check against the selected LLM provider."""
+    cfg = resolve_llm_config()
+    selected_model = (model_override or cfg["ollama_model"]).strip() or DEFAULT_OLLAMA_MODEL
+    status = get_llm_status(model_override=selected_model)
+
+    t0 = time.perf_counter()
+    reply, provider_used, model_used = _invoke_selected_provider(
+        [
+            {"role": "system", "content": "Reply with 'OK' only."},
+            {"role": "user", "content": "Say OK."},
+        ],
+        max_tokens=16,
+        model_override=selected_model if status["provider"] == "ollama" else None,
+        raise_on_error=True,
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+    if provider_used == "ollama" and model_override:
+        try:
+            from flask import current_app, has_app_context
+            if has_app_context():
+                current_app.config["OLLAMA_MODEL"] = selected_model
+        except (ImportError, RuntimeError):
+            pass
+
+    refreshed = get_llm_status(model_override=selected_model)
+    return {
+        **refreshed,
+        "connected": True,
+        "provider": provider_used,
+        "model": model_used or selected_model,
+        "sample_reply": reply,
+        "response_time_ms": elapsed_ms,
+        "message": f"Successfully verified {provider_used} ({model_used or selected_model}) in {elapsed_ms:.0f} ms.",
     }
 
 
@@ -460,23 +1587,17 @@ def semantic_match_columns_llm(
     concepts: list[str],
     sample_data: dict[str, list[Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Use LLM routing (Groq -> Ollama -> Deterministic) to semantically match dataset columns to required concepts.
-    
-    Guarantees:
-    - Never invents non-existent columns (strictly constrained to input `columns`).
-    - Returns confidence score for each mapped concept.
-    """
-    import json
-    
+    """Use LLM routing to semantically match dataset columns to required concepts."""
     valid_cols_set = set(columns)
     if not columns or not concepts:
         return {}
-        
-    groq_key = _get_config_var("GROQ_API_KEY")
-    groq_model = _get_config_var("GROQ_MODEL", DEFAULT_GROQ_MODEL)
-    ollama_url = _get_config_var("OLLAMA_BASE_URL", "http://localhost:11434")
-    ollama_model = _get_config_var("OLLAMA_MODEL", "qwen3:8b")
-    
+
+    cfg = resolve_llm_config()
+    groq_key = cfg["groq_key"]
+    groq_model = cfg["groq_model"]
+    ollama_url = cfg["ollama_base_url"]
+    ollama_model = cfg["ollama_model"]
+
     sys_prompt = (
         "You are an expert data engineer for time-series forecasting. "
         "Your task is to map required semantic concepts to the EXACT column names provided in the dataset schema. "
@@ -486,27 +1607,27 @@ def semantic_match_columns_llm(
         "3. Output ONLY a valid JSON object mapping each concept to {\"column\": \"<exact_column_name>\", \"confidence\": <float_0_to_1>}.\n"
         "4. If a concept has no matching column in the dataset, set column to null and confidence to 0.0."
     )
-    
+
     user_prompt = (
         f"AVAILABLE COLUMNS IN DATASET:\n{json.dumps(columns)}\n\n"
         f"REQUIRED CONCEPTS TO MAP:\n{json.dumps(concepts)}\n\n"
     )
     if sample_data:
         user_prompt += f"SAMPLE PREVIEW DATA (first few rows):\n{json.dumps(sample_data)}\n\n"
-        
+
     user_prompt += "Return JSON mapping matching the concepts:"
-    
+
     raw_response = None
-    if groq_key and groq_key.strip():
-        raw_response = call_groq_api(groq_key.strip(), groq_model, sys_prompt, user_prompt)
-        
-    if not raw_response and check_ollama_model_available(ollama_url, ollama_model):
-        raw_response = call_ollama_api(ollama_url, ollama_model, sys_prompt, user_prompt)
-        
+    if cfg["configured_provider"] != "none":
+        if cfg["configured_provider"] in ("auto", "ollama") and check_ollama_model_available(ollama_url, ollama_model):
+            raw_response = call_ollama_api(ollama_url, ollama_model, sys_prompt, user_prompt)
+        if not raw_response and cfg["configured_provider"] in ("auto", "groq") and groq_key:
+            raw_response = call_groq_api(groq_key, groq_model, sys_prompt, user_prompt)
+
     results: dict[str, dict[str, Any]] = {}
     if raw_response:
+        raw_response = strip_thinking_blocks(raw_response)
         try:
-            # Extract JSON block
             json_match = re.search(r"\{[\s\S]*\}", raw_response)
             if json_match:
                 parsed = json.loads(json_match.group(0))
@@ -521,8 +1642,8 @@ def semantic_match_columns_llm(
                                 "method": "llm_semantic",
                             }
         except (json.JSONDecodeError, TypeError, ValueError, KeyError) as err:
-            logger.warning(f"Failed to parse LLM semantic match response: {err}")
-            
+            logger.warning("Failed to parse LLM semantic match response: %s", err)
+
     return results
 
 
@@ -530,25 +1651,16 @@ def classify_geographic_columns_llm(
     columns: list[str],
     sample_data: dict[str, list[Any]] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Use LLM routing (Groq -> Ollama -> Deterministic fallback) to determine which columns
-    represent geographic entities (states, provinces, regions, cities, countries, or parent aggregate totals)
-    versus non-geographic parameters.
-
-    Guarantees:
-    - Strictly constrained to input column names.
-    - Identifies geographic level (state, province, region, city, country, aggregate_total).
-    - Reusable across any domain and dataset structure without hard-coding specific states or countries.
-    """
-    import json
-    
+    """Classify dataset columns as geographic entities vs metrics, falling back to heuristics."""
     valid_cols_set = set(columns)
     if not columns:
         return {}
 
-    groq_key = _get_config_var("GROQ_API_KEY")
-    groq_model = _get_config_var("GROQ_MODEL", DEFAULT_GROQ_MODEL)
-    ollama_url = _get_config_var("OLLAMA_BASE_URL", "http://localhost:11434")
-    ollama_model = _get_config_var("OLLAMA_MODEL", "qwen3:8b")
+    cfg = resolve_llm_config()
+    groq_key = cfg["groq_key"]
+    groq_model = cfg["groq_model"]
+    ollama_url = cfg["ollama_base_url"]
+    ollama_model = cfg["ollama_model"]
 
     sys_prompt = (
         "You are an expert geographical data engineer for time-series forecasting systems. "
@@ -569,14 +1681,15 @@ def classify_geographic_columns_llm(
     user_prompt += "Return JSON mapping of geographic classification:"
 
     raw_response = None
-    if groq_key and groq_key.strip():
-        raw_response = call_groq_api(groq_key.strip(), groq_model, sys_prompt, user_prompt)
-
-    if not raw_response and check_ollama_model_available(ollama_url, ollama_model):
-        raw_response = call_ollama_api(ollama_url, ollama_model, sys_prompt, user_prompt)
+    if cfg["configured_provider"] != "none":
+        if cfg["configured_provider"] in ("auto", "ollama") and check_ollama_model_available(ollama_url, ollama_model):
+            raw_response = call_ollama_api(ollama_url, ollama_model, sys_prompt, user_prompt)
+        if not raw_response and cfg["configured_provider"] in ("auto", "groq") and groq_key:
+            raw_response = call_groq_api(groq_key, groq_model, sys_prompt, user_prompt)
 
     results: dict[str, dict[str, Any]] = {}
     if raw_response:
+        raw_response = strip_thinking_blocks(raw_response)
         try:
             json_match = re.search(r"\{[\s\S]*\}", raw_response)
             if json_match:
@@ -596,14 +1709,13 @@ def classify_geographic_columns_llm(
                 if results:
                     return results
         except (json.JSONDecodeError, TypeError, ValueError, KeyError) as err:
-            logger.warning(f"Failed to parse LLM geographic classification response: {err}")
+            logger.warning("Failed to parse LLM geographic classification response: %s", err)
 
-    # Deterministic fallback classification using linguistic and semantic cues
     TOTAL_KEYWORDS = {"total", "sum", "all", "overall", "aggregate", "national", "grand_total", "all_india", "us_total", "world_total"}
     EXCLUDED_METRIC_KEYWORDS = {
         "index", "id", "unnamed", "temp", "temperature", "humidity", "wind", "pressure", "rainfall",
         "price", "cost", "date", "time", "hour", "day", "month", "year", "holiday", "promo", "discount",
-        "load_mw", "demand_mw", "sales", "revenue", "qty", "quantity", "units", "target"
+        "load_mw", "demand_mw", "sales", "revenue", "qty", "quantity", "units", "target",
     }
 
     for col in columns:
@@ -611,7 +1723,6 @@ def classify_geographic_columns_llm(
         if not clean or clean.startswith("unnamed") or clean in ("index", "id", "row_id", "level_0"):
             continue
 
-        # Check total / parent aggregate keywords
         if clean in TOTAL_KEYWORDS or clean.startswith("total_") or clean.endswith("_total"):
             results[col] = {
                 "is_geographic": True,
@@ -624,7 +1735,6 @@ def classify_geographic_columns_llm(
         if any(clean == k or clean.startswith(f"{k}_") or clean.endswith(f"_{k}") for k in EXCLUDED_METRIC_KEYWORDS):
             continue
 
-        # Check level explicit markers
         if any(marker in clean for marker in ("state", "prov")):
             results[col] = {"is_geographic": True, "geographic_level": "state", "confidence": 0.90, "method": "rule_heuristic"}
         elif any(marker in clean for marker in ("region", "zone", "territory")):
@@ -636,16 +1746,13 @@ def classify_geographic_columns_llm(
         elif any(marker in clean for marker in ("country", "nation")):
             results[col] = {"is_geographic": True, "geographic_level": "country", "confidence": 0.90, "method": "rule_heuristic"}
         else:
-            # Check geographic suffixes or capitalized proper nouns
             geo_morphemes = ("land", "stan", "burg", "ville", "shire", "ton", "bad", "pur", "nagar", "garh", "wood", "field", "port", "bay", "ford", "berg")
             if any(clean.endswith(m) for m in geo_morphemes) or (len(str(col)) >= 2 and str(col)[0].isupper() and not any(char.isdigit() for char in str(col))):
                 results[col] = {
                     "is_geographic": True,
-                    "geographic_level": "state",  # Default geographic level candidate
+                    "geographic_level": "state",
                     "confidence": 0.75,
                     "method": "linguistic_heuristic",
                 }
 
     return results
-
-

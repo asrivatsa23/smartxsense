@@ -346,6 +346,45 @@ export async function fetchSystemSettings() {
   return parseJsonResponse(response);
 }
 
+export async function fetchLlmStatus({ model } = {}) {
+  const params = new URLSearchParams();
+  if (model) params.set('model', model);
+  const query = params.toString();
+  const response = await fetch(`${API_BASE_URL}/api/v1/llm/status${query ? `?${query}` : ''}`);
+  return parseJsonResponse(response);
+}
+
+export async function fetchLlmSuggestions({ domain, datasetId, runId } = {}) {
+  const params = new URLSearchParams();
+  if (domain) params.set('domain', domain);
+  if (datasetId) params.set('dataset_id', datasetId);
+  if (runId) params.set('run_id', runId);
+  const query = params.toString();
+  const response = await fetch(`${API_BASE_URL}/api/v1/llm/suggestions${query ? `?${query}` : ''}`);
+  return parseJsonResponse(response);
+}
+
+export async function testLlmConnection({ model } = {}) {
+  const response = await fetch(`${API_BASE_URL}/api/v1/llm/test`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(model ? { model } : {}),
+  });
+  return parseJsonResponse(response);
+}
+
+export async function sendLlmChat({ message, history = [], contextRef = null, model } = {}) {
+  const body = { message, history };
+  if (contextRef) body.context_ref = contextRef;
+  if (model) body.model = model;
+  const response = await fetch(`${API_BASE_URL}/api/v1/llm/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return parseJsonResponse(response);
+}
+
 export async function fetchHealthStatus() {
   const response = await fetch(`${API_BASE_URL}/api/v1/health`);
   let data;

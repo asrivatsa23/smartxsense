@@ -182,16 +182,10 @@ def get_models_catalog() -> dict[str, Any]:
 
 def get_system_info() -> dict[str, Any]:
     """Read-only system information for Settings."""
-    import os
-    from flask import current_app, has_app_context
+    from .llm_service import get_llm_status
 
     catalog = get_models_catalog()
-    groq_key = None
-    if has_app_context():
-        groq_key = current_app.config.get("GROQ_API_KEY")
-    if not groq_key:
-        groq_key = os.getenv("GROQ_API_KEY")
-    groq_configured = bool(groq_key and str(groq_key).strip())
+    llm_status = get_llm_status()
     return {
         "application": "SmartXSense",
         "frontend_version": "1.0.0",
@@ -209,17 +203,20 @@ def get_system_info() -> dict[str, Any]:
             "reports": True,
             "settings": True,
             "health": True,
+            "llm": True,
         },
         "capabilities": {
             "model_persistence": True,
             "forecast_history": True,
             "client_side_export": True,
             "dataset_upload": True,
-            "groq_configured": groq_configured,
+            "groq_configured": bool(llm_status.get("groq_configured")),
+            "llm_provider": llm_status.get("provider", "none"),
+            "llm_model": llm_status.get("model"),
+            "llm_reachable": bool(llm_status.get("reachable")),
         },
         "notes": [
-            "Settings are read-only system facts derived from the live application.",
-            "User preference toggles are not persisted in this academic build.",
+            "Settings reflect live runtime system and LLM provider status.",
             "Forecast history and model artifacts use controlled file-based storage.",
         ],
     }

@@ -1,24 +1,53 @@
 import React, { useEffect, useState } from 'react';
-import { fetchSystemSettings } from '../../services/mlApi';
-import { COLORS, modelColor } from '../../styles/theme';
+import {
+  fetchLlmStatus,
+  fetchSystemSettings,
+  testLlmConnection,
+} from '../../services/mlApi';
+import { COLORS, alpha, modelColor } from '../../styles/theme';
 import { useToast } from '../common/ToastContext';
 import { CardSkeleton } from '../common/Skeleton';
 import { RunningLabel } from '../common/Spinner';
 import EmptyState from '../common/EmptyState';
+
+const SELECTED_MODEL_STORAGE_KEY = 'smartxsense_ollama_model';
 
 export default function SystemSettingsPage() {
   const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [data, setData] = useState(null);
+  const [llmStatus, setLlmStatus] = useState(null);
+  const [selectedModel, setSelectedModel] = useState('');
+  const [testingLlm, setTestingLlm] = useState(false);
+  const [testResult, setTestResult] = useState(null);
 
   const load = async ({ announce = false } = {}) => {
     setLoading(true);
     setLoadFailed(false);
+    let storedModel = '';
     try {
-      setData(await fetchSystemSettings());
+      storedModel = typeof window !== 'undefined' ? window.localStorage.getItem(SELECTED_MODEL_STORAGE_KEY) || '' : '';
+    } catch {
+      storedModel = '';
+    }
+
+    try {
+      const [sysData, llmData] = await Promise.all([
+        fetchSystemSettings(),
+        fetchLlmStatus({ model: storedModel || undefined }).catch(() => null),
+      ]);
+      setData(sysData);
+      setLlmStatus(llmData);
+      if (llmData) {
+        const installed = llmData.models_installed || [];
+        const resolved = storedModel && installed.includes(storedModel)
+          ? storedModel
+          : (llmData.model || installed[0] || '');
+        setSelectedModel(resolved);
+      }
       if (announce) {
-        showToast({ type: 'success', message: 'System capabilities refreshed.' });
+        showToast({ type: 'success', message: 'System capabilities and LLM status refreshed.' });
       }
     } catch (err) {
       setLoadFailed(true);
@@ -37,6 +66,59 @@ export default function SystemSettingsPage() {
     load();
   }, []);
 
+  const handleModelChange = async (nextModel) => {
+    setSelectedModel(nextModel);
+    setTestResult(null);
+    try {
+      if (typeof window !== 'undefined') {
+        window.localStorage.setItem(SELECTED_MODEL_STORAGE_KEY, nextModel);
+      }
+    } catch {
+      // Ignore storage failures
+    }
+    try {
+      const updated = await fetchLlmStatus({ model: nextModel || undefined });
+      setLlmStatus(updated);
+    } catch {
+      // Ignore transient status refresh failures
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setTestingLlm(true);
+    setTestResult(null);
+    try {
+      const res = await testLlmConnection({
+        model: llmStatus?.provider === 'ollama' ? (selectedModel || undefined) : undefined,
+      });
+      setLlmStatus(res);
+      setTestResult({ ok: true, message: res.message, reply: res.sample_reply });
+      showToast({ type: 'success', message: res.message || 'LLM connection verified.' });
+    } catch (err) {
+      const msg = err?.raw?.message || err.message || 'LLM connection test failed.';
+      const cmd = err?.raw?.suggested_command;
+      setTestResult({ ok: false, message: msg, suggestedCommand: cmd });
+      showToast({ type: 'warning', title: 'LLM Test Failed', message: msg });
+      try {
+        const refreshed = await fetchLlmStatus({ model: selectedModel || undefined });
+        setLlmStatus(refreshed);
+      } catch {
+        // Keep existing status
+      }
+    } finally {
+      setTestingLlm(false);
+    }
+  };
+
+  const installedModels = llmStatus?.models_installed || [];
+  const dropdownOptions = Array.from(
+    new Set([
+      ...installedModels,
+      ...(selectedModel ? [selectedModel] : []),
+      ...(llmStatus?.model ? [llmStatus.model] : []),
+    ]),
+  ).filter(Boolean);
+
   return (
     <div style={{ maxWidth: 820, display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div className="sx-page-header">
@@ -45,7 +127,7 @@ export default function SystemSettingsPage() {
             Settings
           </h2>
           <p style={{ margin: '6px 0 0', fontSize: 13, color: COLORS.text.secondary }}>
-            Live runtime status, open-local mode telemetry, and backend capability flags.
+            Live runtime status, open-local mode telemetry, LLM provider status, and backend capability flags.
           </p>
         </div>
         <button type="button" className="sx-btn" onClick={() => load({ announce: true })} disabled={loading}>
@@ -75,6 +157,117 @@ export default function SystemSettingsPage() {
 
       {data && (
         <>
+          {llmStatus && (
+            <div className="sx-card" style={{ padding: 18 }} aria-label="LLM provider settings">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 12 }}>
+                <div style={{ fontWeight: 800, fontSize: 15, color: COLORS.text.primary }}>
+                  LLM &amp; Local Ollama Status
+                </div>
+                <button
+                  type="button"
+                  className="sx-btn sx-btn-primary sx-btn-sm"
+                  onClick={handleTestConnection}
+                  disabled={testingLlm}
+                >
+                  {testingLlm ? <RunningLabel label="Testing..." /> : 'Test connection'}
+                </button>
+              </div>
+
+              <Row label="Provider" value={llmStatus.provider || 'none'} />
+              <Row label="Active Model" value={llmStatus.model || 'Not configured'} />
+              <Row
+                label="Reachable"
+                value={llmStatus.reachable ? 'Online' : 'Offline / Unavailable'}
+                ok={Boolean(llmStatus.reachable)}
+              />
+              <Row label="Ollama Base URL" value={llmStatus.ollama_base_url || 'http://localhost:11434'} />
+              <Row label="Timeout" value={`${llmStatus.timeout_seconds ?? 120}s`} />
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '10px 0', borderBottom: '1px solid var(--bg-border)', flexWrap: 'wrap' }}>
+                <label htmlFor="ollama-model-select" style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                  Installed Ollama Models (/api/tags)
+                </label>
+                <select
+                  id="ollama-model-select"
+                  aria-label="Ollama model"
+                  value={selectedModel}
+                  onChange={(e) => handleModelChange(e.target.value)}
+                  style={{
+                    minWidth: 210,
+                    background: 'var(--bg-dark)',
+                    border: '1px solid var(--bg-border)',
+                    borderRadius: 8,
+                    padding: '6px 10px',
+                    fontSize: 13,
+                    color: 'var(--text-primary)',
+                    fontWeight: 600,
+                  }}
+                >
+                  {dropdownOptions.length === 0 ? (
+                    <option value="">No models detected</option>
+                  ) : (
+                    dropdownOptions.map((m) => (
+                      <option key={m} value={m}>
+                        {m}{installedModels.includes(m) ? '' : ' (not pulled)'}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+
+              <div style={{ marginTop: 10, fontSize: 12.5, color: COLORS.text.secondary, lineHeight: 1.5 }}>
+                {llmStatus.message}
+              </div>
+
+              {testResult && (
+                <div
+                  role="status"
+                  style={{
+                    marginTop: 10,
+                    padding: 10,
+                    borderRadius: 10,
+                    background: alpha(testResult.ok ? COLORS.success : COLORS.accent, '16'),
+                    border: `1px solid ${alpha(testResult.ok ? COLORS.success : COLORS.accent, '44')}`,
+                    fontSize: 12.5,
+                    color: testResult.ok ? COLORS.success : COLORS.accent,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 4,
+                  }}
+                >
+                  <strong>{testResult.message}</strong>
+                  {testResult.suggestedCommand && (
+                    <code style={{ padding: '4px 6px', borderRadius: 6, background: 'var(--bg-dark)', color: COLORS.primary }}>
+                      {testResult.suggestedCommand}
+                    </code>
+                  )}
+                </div>
+              )}
+
+              {(!llmStatus.ollama_running || !llmStatus.model_installed) && Array.isArray(llmStatus.setup_steps) && llmStatus.setup_steps.length > 0 && (
+                <div
+                  style={{
+                    marginTop: 12,
+                    padding: 12,
+                    borderRadius: 10,
+                    background: 'var(--bg-dark)',
+                    border: '1px solid var(--bg-border)',
+                    fontSize: 12,
+                    color: COLORS.text.secondary,
+                    lineHeight: 1.55,
+                  }}
+                >
+                  <div style={{ fontWeight: 700, color: COLORS.text.primary, marginBottom: 4 }}>
+                    Local Ollama Setup Steps
+                  </div>
+                  {llmStatus.setup_steps.map((step) => (
+                    <div key={step}>{step}</div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
           <div className="sx-card" style={{ padding: 18 }}>
             <div style={{ fontWeight: 700, marginBottom: 12 }}>System Information</div>
             {[
@@ -128,7 +321,12 @@ export default function SystemSettingsPage() {
           <div className="sx-card" style={{ padding: 18 }}>
             <div style={{ fontWeight: 700, marginBottom: 12 }}>Capability Flags</div>
             {Object.entries(data.capabilities || {}).map(([key, value]) => (
-              <Row key={key} label={key.replace(/_/g, ' ')} value={value ? 'Enabled' : 'Disabled'} ok={Boolean(value)} />
+              <Row
+                key={key}
+                label={key.replace(/_/g, ' ')}
+                value={typeof value === 'boolean' ? (value ? 'Enabled' : 'Disabled') : (value ?? 'None')}
+                ok={typeof value === 'boolean' ? value : undefined}
+              />
             ))}
             {(data.notes || []).map((note) => (
               <div key={note} style={{ marginTop: 10, fontSize: 12, color: COLORS.text.muted }}>{note}</div>

@@ -227,6 +227,7 @@ export function buildWhyForecastSummary({
   attributions = [],
   isLocal = false,
   sampleTimestamp = null,
+  seriesLabel = null,
   sampleIndex = 0,
   model = '',
   targetTransform = 'none',
@@ -256,7 +257,10 @@ export function buildWhyForecastSummary({
 
   const upDrivers = attributions.filter((a) => a.value > 0).sort((a, b) => b.value - a.value).slice(0, 3);
   const downDrivers = attributions.filter((a) => a.value < 0).sort((a, b) => a.value - b.value).slice(0, 3);
-  const rowLabel = sampleTimestamp ? `${sampleTimestamp} (Sample #${sampleIndex})` : `Sample #${sampleIndex}`;
+  const tsWithSeries = sampleTimestamp
+    ? (seriesLabel ? `${sampleTimestamp} · ${seriesLabel}` : sampleTimestamp)
+    : (seriesLabel || null);
+  const rowLabel = tsWithSeries ? `${tsWithSeries} (Sample #${sampleIndex})` : `Sample #${sampleIndex}`;
   const upText = upDrivers.length > 0
     ? `Pushed higher by ${upDrivers.map((d) => `${d.feature} (+${d.value.toFixed(4)})`).join(', ')}.`
     : 'No positive upward drivers observed on this sample.';

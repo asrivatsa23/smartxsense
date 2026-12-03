@@ -5,8 +5,8 @@ import {
 import {
   explainForecast,
   fetchLlmExplanation,
+  fetchLlmStatus,
   fetchDatasets,
-  fetchSystemSettings,
   DOMAIN_FEATURE_ARTIFACTS,
 } from '../../services/mlApi';
 import { COLORS, alpha, modelColor } from '../../styles/theme';
@@ -163,8 +163,9 @@ export default function ExplainabilityPage() {
   const [data, setData] = useState(null);
   const [compareLimeData, setCompareLimeData] = useState(null);
   const [sampleTimestamps, setSampleTimestamps] = useState([]);
+  const [sampleSeriesLabels, setSampleSeriesLabels] = useState([]);
 
-  const [groqConfigured, setGroqConfigured] = useState(false);
+  const [llmStatus, setLlmStatus] = useState({ provider: 'none', reachable: false, model: null });
   const [llmLoading, setLlmLoading] = useState(false);
   const [llmNarrative, setLlmNarrative] = useState(null);
 
@@ -173,13 +174,14 @@ export default function ExplainabilityPage() {
   const activeColor = modelColor(model);
   const isLocal = activeModeOpt.explanationType === 'local';
   const isComparisonMode = mode === 'shap_vs_lime';
+  const llmAvailable = Boolean(llmStatus?.provider && llmStatus.provider !== 'none' && llmStatus.reachable);
 
   const loadCapabilities = useCallback(async () => {
     try {
-      const info = await fetchSystemSettings();
-      setGroqConfigured(Boolean(info?.capabilities?.groq_configured));
+      const status = await fetchLlmStatus();
+      setLlmStatus(status || { provider: 'none', reachable: false, model: null });
     } catch {
-      setGroqConfigured(false);
+      setLlmStatus({ provider: 'none', reachable: false, model: null });
     }
   }, []);
 
@@ -211,6 +213,7 @@ export default function ExplainabilityPage() {
     setData(null);
     setCompareLimeData(null);
     setSampleTimestamps([]);
+    setSampleSeriesLabels([]);
     setErrorMsg(null);
     setLlmNarrative(null);
     setSampleIndex(0);
@@ -260,6 +263,9 @@ export default function ExplainabilityPage() {
         if (Array.isArray(shapRes?.sample_timestamps) && shapRes.sample_timestamps.length > 0) {
           setSampleTimestamps(shapRes.sample_timestamps);
         }
+        if (Array.isArray(shapRes?.sample_series_labels)) {
+          setSampleSeriesLabels(shapRes.sample_series_labels);
+        }
         showToast({
           type: 'success',
           message: `Computed side-by-side SHAP & LIME comparison for ${selectedModelMeta.label} (Sample #${safeIdx}).`,
@@ -277,6 +283,9 @@ export default function ExplainabilityPage() {
         setData(res);
         if (Array.isArray(res?.sample_timestamps) && res.sample_timestamps.length > 0) {
           setSampleTimestamps(res.sample_timestamps);
+        }
+        if (Array.isArray(res?.sample_series_labels)) {
+          setSampleSeriesLabels(res.sample_series_labels);
         }
         showToast({
           type: 'success',
@@ -312,7 +321,13 @@ export default function ExplainabilityPage() {
         featuresDir,
       });
       setLlmNarrative(res);
-      showToast({ type: 'success', message: 'Generated Groq LLM explanation narrative.' });
+      const provLabel = res?.provider && res.provider !== 'deterministic'
+        ? `${res.provider}${res?.model ? ` (${res.model})` : ''}`
+        : 'deterministic template fallback';
+      showToast({
+        type: res?.fallback_used ? 'info' : 'success',
+        message: `Generated forecast narrative via ${provLabel}.`,
+      });
     } catch (err) {
       const friendly = isApplicabilityNaError(err.message)
         ? formatUserFacingError(err.message)
@@ -349,6 +364,11 @@ export default function ExplainabilityPage() {
   );
   const activeSampleIdx = Number(data?.sample_index ?? sampleIndex);
   const activeTimestamp = data?.timestamp || sampleTimestamps[sampleIndex] || null;
+  const activeSeriesLabel = data?.series_label || sampleSeriesLabels[sampleIndex] || null;
+  const activeSampleDisplay = activeTimestamp
+    ? (activeSeriesLabel ? `${activeTimestamp} · ${activeSeriesLabel}` : activeTimestamp)
+    : (activeSeriesLabel || null);
+  const pickerSeriesLabel = sampleSeriesLabels[sampleIndex] || null;
   const formattedActiveTs = activeTimestamp ? formatTimestamp(activeTimestamp) : null;
   const activeUnits = data?.model_space_units === 'log1p' || data?.target_transform === 'log1p'
     ? 'log1p (model space)'
@@ -359,11 +379,12 @@ export default function ExplainabilityPage() {
       attributions,
       isLocal,
       sampleTimestamp: activeTimestamp,
+      seriesLabel: activeSeriesLabel,
       sampleIndex: activeSampleIdx,
       model: data?.model || model,
       targetTransform: data?.target_transform || 'none',
     }),
-    [attributions, isLocal, activeTimestamp, activeSampleIdx, data?.model, data?.target_transform, model],
+    [attributions, isLocal, activeTimestamp, activeSeriesLabel, activeSampleIdx, data?.model, data?.target_transform, model],
   );
 
   const top = attributions.slice(0, 12);
@@ -412,12 +433,14 @@ export default function ExplainabilityPage() {
             </h3>
             {formattedActiveTs && isLocal && (
               <span style={{ fontSize: 11.5, fontFamily: 'var(--font-mono)', color: activeColor, background: alpha(activeColor, '1A'), padding: '2px 8px', borderRadius: 6, border: `1px solid ${alpha(activeColor, '44')}` }}>
-                Sample #{activeSampleIdx} · {activeTimestamp}
+                Sample #{activeSampleIdx} · {activeSampleDisplay}
               </span>
             )}
           </div>
           <span style={{ fontSize: 11, color: COLORS.text.muted, fontFamily: 'var(--font-mono)' }}>
-            {groqConfigured ? 'Deterministic SHAP + Optional Groq LLM' : 'Deterministic SHAP Template'}
+            {llmAvailable
+              ? `Deterministic SHAP + ${llmStatus.provider}${llmStatus.model ? ` (${llmStatus.model})` : ''}`
+              : 'Deterministic SHAP Template'}
           </span>
         </div>
 
@@ -425,7 +448,7 @@ export default function ExplainabilityPage() {
           {whyForecast.headline}
         </div>
         <div style={{ fontSize: 13, color: COLORS.text.secondary, lineHeight: 1.55 }}>
-          {whyForecast.text}
+          {llmAvailable && llmNarrative?.why_forecast ? llmNarrative.why_forecast : whyForecast.text}
         </div>
 
         {(whyForecast.upDrivers.length > 0 || whyForecast.downDrivers.length > 0) && (
@@ -465,9 +488,9 @@ export default function ExplainabilityPage() {
           </div>
         )}
 
-        {!groqConfigured && (
+        {!llmAvailable && (
           <div style={{ fontSize: 11.5, color: COLORS.text.muted }}>
-            Optional Groq LLM narrative is hidden because <code>GROQ_API_KEY</code> is not configured; all explanations above come strictly from deterministic SHAP/LIME calculations.
+            Optional AI narrative is hidden because no active LLM provider is reachable (<code>provider: {llmStatus?.provider || 'none'}</code>). Start Ollama or set <code>GROQ_API_KEY</code> in Settings; all explanations above come strictly from deterministic SHAP/LIME calculations.
           </div>
         )}
       </div>
@@ -509,6 +532,7 @@ export default function ExplainabilityPage() {
                 setData(null);
                 setCompareLimeData(null);
                 setSampleTimestamps([]);
+                setSampleSeriesLabels([]);
                 setErrorMsg(null);
               }}
               style={{
@@ -565,7 +589,9 @@ export default function ExplainabilityPage() {
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
               <label style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                 Sample Picker {maxValCount > 0 ? `(0–${maxValCount - 1})` : ''}
-                {sampleTimestamps[sampleIndex] ? ` · ${formatTimestamp(sampleTimestamps[sampleIndex])} (${sampleTimestamps[sampleIndex]})` : ''}
+                {sampleTimestamps[sampleIndex]
+                  ? ` · ${formatTimestamp(sampleTimestamps[sampleIndex])} (${sampleTimestamps[sampleIndex]})${pickerSeriesLabel ? ` · ${pickerSeriesLabel}` : ''}`
+                  : ''}
               </label>
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <button
@@ -623,7 +649,7 @@ export default function ExplainabilityPage() {
                   >
                     {sampleTimestamps.map((ts, idx) => (
                       <option key={`${idx}-${ts}`} value={idx}>
-                        #{idx} — {ts}
+                        #{idx} — {ts}{sampleSeriesLabels[idx] ? ` · ${sampleSeriesLabels[idx]}` : ''}
                       </option>
                     ))}
                   </select>
@@ -641,7 +667,7 @@ export default function ExplainabilityPage() {
             >
               {loading ? <RunningLabel label="Running..." /> : 'Run Explanation'}
             </button>
-            {groqConfigured && (
+            {llmAvailable && (
               <button
                 type="button"
                 className="sx-btn"
@@ -713,7 +739,7 @@ export default function ExplainabilityPage() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <div>
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: COLORS.text.primary }}>
-                SHAP vs LIME Comparison — Sample #{activeSampleIdx}{activeTimestamp ? ` (${activeTimestamp})` : ''}
+                SHAP vs LIME Comparison — Sample #{activeSampleIdx}{activeSampleDisplay ? ` (${activeSampleDisplay})` : ''}
               </h3>
               <p style={{ margin: '3px 0 0', fontSize: 12, color: COLORS.text.secondary }}>
                 TreeSHAP units: <strong>{activeUnits}</strong> · LIME surrogate units: <strong>demand units</strong>
@@ -797,8 +823,8 @@ export default function ExplainabilityPage() {
               <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: COLORS.text.primary }}>
                 {isLocal
                   ? (activeModeOpt.method === 'lime'
-                    ? `Local LIME Rules — Sample #${activeSampleIdx}${activeTimestamp ? ` (${activeTimestamp})` : ''}`
-                    : `Local SHAP Waterfall — Sample #${activeSampleIdx}${activeTimestamp ? ` (${activeTimestamp})` : ''}`)
+                    ? `Local LIME Rules — Sample #${activeSampleIdx}${activeSampleDisplay ? ` (${activeSampleDisplay})` : ''}`
+                    : `Local SHAP Waterfall — Sample #${activeSampleIdx}${activeSampleDisplay ? ` (${activeSampleDisplay})` : ''}`)
                   : `Global TreeSHAP Drivers — ${selectedModelMeta.label}`}
               </h3>
               <div style={{ fontSize: 12, color: COLORS.text.secondary, marginTop: 4, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
@@ -1050,14 +1076,14 @@ export default function ExplainabilityPage() {
         </div>
       )}
 
-      {groqConfigured && llmNarrative?.explanation && (
+      {llmAvailable && llmNarrative?.explanation && (
         <div className="sx-card" style={{ padding: 20, borderColor: alpha(COLORS.primary, '55') }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10, flexWrap: 'wrap', gap: 8 }}>
             <h3 style={{ margin: 0, fontSize: 15, fontWeight: 800, color: COLORS.text.primary }}>
               ✨ AI Forecast Explanation ({String(model).replace(/_/g, ' ')})
             </h3>
             <span style={{ fontSize: 11, color: COLORS.text.muted, fontFamily: 'var(--font-mono)' }}>
-              Source: {llmNarrative.source || 'groq'}
+              Provider: {llmNarrative.provider || llmStatus.provider}{llmNarrative.model ? ` · ${llmNarrative.model}` : ''}
             </span>
           </div>
           <div style={{ background: COLORS.bg.dark, borderRadius: 10, padding: 14, border: `1px solid ${COLORS.bg.border}`, fontSize: 13.5 }}>

@@ -11,6 +11,11 @@ import pytest
 from ml_engine.models.trainer import TrainerError, run_training_pipeline
 
 
+@pytest.fixture(autouse=True)
+def _deterministic_rng():
+    np.random.seed(42)
+
+
 @pytest.fixture
 def dummy_electricity_features_dir(tmp_path: Path) -> Path:
     output_dir = tmp_path / "electricity" / "features_test"

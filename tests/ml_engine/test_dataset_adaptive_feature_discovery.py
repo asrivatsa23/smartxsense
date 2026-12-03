@@ -23,6 +23,11 @@ from ml_engine.preprocessing.feature_discovery import (
 from ml_engine.preprocessing.schema import normalise_domain_schema
 
 
+@pytest.fixture(autouse=True)
+def _deterministic_rng():
+    np.random.seed(42)
+
+
 def test_aep_hourly_electricity_discovery():
     """Scenario 1: AEP_hourly-style dataset (Datetime, AEP_MW) discovers timestamp and target."""
     n = 200

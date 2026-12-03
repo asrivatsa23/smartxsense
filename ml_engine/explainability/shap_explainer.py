@@ -133,7 +133,10 @@ class ShapTreeExplainer:
         else:
             base_value = float(expected_val)
 
-        # Get point prediction
+        # Get raw model-space output and original-unit point prediction
+        raw_model_output = float(self.model.predict(row_trans)[0])
+        target_transform = getattr(self.forecaster, "target_transform", None) or "none"
+        model_space_units = "log1p" if target_transform == "log1p" else "demand_units"
         preds = self.forecaster.predict(eval_df.iloc[[sample_index]])
         prediction = float(preds.iloc[0])
 
@@ -142,9 +145,16 @@ class ShapTreeExplainer:
         items = []
 
         row_df = eval_df.iloc[sample_index]
+        sample_timestamp = (
+            str(row_df["timestamp"])
+            if "timestamp" in row_df and not pd.isna(row_df["timestamp"])
+            else None
+        )
+        tree_shap_sum = 0.0
         for f_idx, name in enumerate(self.feature_names):
             val = row_trans[0, f_idx]
             contrib = float(sample_shap[f_idx])
+            tree_shap_sum += contrib
             raw_val = row_df[name] if name in row_df else val
             
             # Format feature value for JSON
@@ -162,6 +172,13 @@ class ShapTreeExplainer:
                 "contribution": contrib,
                 "value": formatted_val,
             })
+
+        reconstructed_raw = float(base_value + tree_shap_sum)
+        reconstructed_demand = (
+            float(max(0.0, np.expm1(reconstructed_raw)))
+            if target_transform == "log1p"
+            else reconstructed_raw
+        )
 
         # For trend models (linear or piecewise_linear), add baseline_trend attribution
         # so the waterfall attribution sum (base_value + sum(contributions)) equals the point prediction.
@@ -202,15 +219,37 @@ class ShapTreeExplainer:
             [item for item in items if item["contribution"] < 0],
             key=lambda x: x["contribution"],
         )
+        sorted_features = sorted(
+            [
+                {
+                    "feature": item["feature"],
+                    "shap_value": item["contribution"],
+                    "importance": abs(item["contribution"]),
+                    "value": item["value"],
+                }
+                for item in items
+            ],
+            key=lambda x: x["importance"],
+            reverse=True,
+        )
 
         return {
             "explanation_type": "local",
             "method": "shap",
             "sample_index": sample_index,
+            "timestamp": sample_timestamp,
             "prediction": prediction,
+            "raw_prediction": raw_model_output,
             "base_value": base_value,
+            "shap_sum": float(tree_shap_sum),
+            "reconstructed_value": reconstructed_raw,
+            "reconstructed_demand_value": reconstructed_demand,
+            "target_transform": target_transform,
+            "model_space_units": model_space_units,
             "feature_values": feature_values,
             "shap_contributions": contributions,
+            "local_attributions": contributions,
+            "features": sorted_features,
             "top_positive_contributors": top_positive,
             "top_negative_contributors": top_negative,
         }

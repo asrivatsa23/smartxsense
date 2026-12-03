@@ -122,6 +122,19 @@ class LimeTabularExplainer:
                 "weight": ar_corr_val,
             })
 
+        sorted_features = sorted(
+            [
+                {
+                    "feature": item["rule"],
+                    "weight": item["weight"],
+                    "importance": abs(item["weight"]),
+                }
+                for item in feature_attributions
+            ],
+            key=lambda x: x["importance"],
+            reverse=True,
+        )
+
         return {
             "explanation_type": "local",
             "method": "lime",
@@ -129,4 +142,5 @@ class LimeTabularExplainer:
             "prediction": prediction,
             "intercept": intercept,
             "feature_attributions": feature_attributions,
+            "features": sorted_features,
         }

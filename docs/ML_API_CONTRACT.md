@@ -267,7 +267,34 @@ File-based metadata store (no prediction arrays).
 | `GET` | `/api/v1/dashboard/models` | Capability matrix catalog (no fake MAPE) |
 | `GET` | `/api/v1/reports` | Report list from history metadata |
 | `GET` | `/api/v1/reports/<run_id>` | Single report-style history entry |
-| `GET` | `/api/v1/settings` | Read-only runtime / path facts |
+| `GET` | `/api/v1/settings` | Read-only runtime facts (`capabilities.groq_configured`) |
+
+---
+
+## 8. Forecast Confidence Formula (`confidence`)
+
+`POST /api/v1/forecasting/forecast` and `POST /api/v1/forecasting/compare` attach a `confidence` object derived **strictly from held-out validation metrics** (never invented when validation metrics are missing):
+
+- Uses validation `WAPE` (falling back to validation `MAPE`, then `SMAPE`) expressed as a percentage `error_pct` (ratios `<= 2.0` multiplied by `100`) and validation `R²` (`r2`).
+- **`High`**: `error_pct <= 10%` **and** (`r2` is null or `r2 >= 0.75`)
+- **`Medium`**: `error_pct <= 25%` **and** (`r2` is null or `r2 >= 0.35`)
+- **`Low`**: `error_pct > 25%` **or** `r2 < 0.35`
+- **`Unavailable`**: returned when `validation_metrics` or percentage error metrics are missing.
+
+---
+
+## 9. Local SHAP Additivity & Model-Space Fields (`/explain`)
+
+When `explanation_type: "local"` and `method: "shap"`, `data` includes:
+
+- `timestamp`: Timestamp of the explained validation row (plus `sample_timestamps` list for all validation rows).
+- `base_value`: Expected tree output `E[f(x)]` in model space.
+- `shap_sum`: Sum of feature SHAP contributions for the sample.
+- `reconstructed_value`: `base_value + shap_sum` in model space.
+- `raw_prediction`: Direct model output `model.predict(X_row)` in model space (`reconstructed_value ≈ raw_prediction` within `1e-3` relative tolerance).
+- `target_transform`: `"log1p"` or `"none"`; `model_space_units`: `"log1p"` or `"demand_units"`.
+- `reconstructed_demand_value`: `max(0, expm1(reconstructed_value))` when `target_transform == "log1p"`, otherwise equal to `reconstructed_value`.
+- `prediction`: Forecaster point prediction in original demand units.
 
 Success envelope: `{ "status": "success", "code": 200, "data": {...} }`
 Error envelope: `{ "status": "error", "code": <int>, "message": "..." }`

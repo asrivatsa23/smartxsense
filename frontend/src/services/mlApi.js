@@ -228,7 +228,7 @@ export async function compareModels({ domain, datasetId, target, location, geoFi
   return parseJsonResponse(response);
 }
 
-export async function explainForecast({ domain, model, datasetId, target, location, geoFilters, featuresDir, explanationType = 'global', method = 'shap' }) {
+export async function explainForecast({ domain, model, datasetId, target, location, geoFilters, featuresDir, explanationType = 'global', method = 'shap', sampleIndex = 0 }) {
   const isDemo = !datasetId || datasetId.startsWith('demo_');
   const targetFeaturesDir = featuresDir || (isDemo ? (DOMAIN_FEATURE_ARTIFACTS[domain] || DOMAIN_FEATURE_ARTIFACTS.retail) : undefined);
   const response = await fetch(`${API_BASE_URL}/api/v1/explainability/explain`, {
@@ -245,6 +245,7 @@ export async function explainForecast({ domain, model, datasetId, target, locati
       features_dir: targetFeaturesDir,
       explanation_type: explanationType,
       method,
+      sample_index: sampleIndex,
     }),
   });
   return parseJsonResponse(response);

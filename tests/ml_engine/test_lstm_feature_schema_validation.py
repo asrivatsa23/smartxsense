@@ -35,6 +35,11 @@ from ml_engine.models.trainer import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _deterministic_rng():
+    np.random.seed(42)
+
+
 @pytest.fixture()
 def dataset_20_features(tmp_path):
     """Create feature split directory with 20 input features."""

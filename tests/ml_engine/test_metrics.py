@@ -8,6 +8,7 @@ import pytest
 
 from ml_engine.evaluation.metrics import (
     EvaluationError,
+    compute_forecast_confidence,
     evaluate_forecast,
     mean_absolute_error,
     mean_absolute_percentage_error,
@@ -118,3 +119,13 @@ def test_metrics_consistency_unscaled_original_units() -> None:
     assert 0.3 < mape_val < 2.0
     # R2 score is less than 1.0 for poor predictions
     assert r2_val < 1.0
+
+
+def test_compute_forecast_confidence_formula_and_missing_guard() -> None:
+    assert compute_forecast_confidence(None)["level"] == "Unavailable"
+    assert compute_forecast_confidence({})["level"] == "Unavailable"
+    assert compute_forecast_confidence({"rmse": 10.0})["level"] == "Unavailable"
+    assert compute_forecast_confidence({"wape": 0.06, "r2": 0.85})["level"] == "High"
+    assert compute_forecast_confidence({"wape": 0.18, "r2": 0.55})["level"] == "Medium"
+    assert compute_forecast_confidence({"wape": 0.32, "r2": 0.40})["level"] == "Low"
+    assert compute_forecast_confidence({"wape": 0.08, "r2": 0.20})["level"] == "Low"

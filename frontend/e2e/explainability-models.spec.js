@@ -134,6 +134,8 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
               { id: 'xai_explanation', name: 'XAI Local SHAP Narrative', page: 'Explainable AI -> Why This Forecast', endpoint: 'POST /api/v1/explainability/explain', cache: 'Per explanation response', fallback: 'Deterministic top-driver SHAP summary' },
               { id: 'why_this_forecast', name: 'Forecast Driver Summary', page: 'Forecasting -> AI Summary', endpoint: 'POST /api/v1/forecasting/forecast', cache: 'Saved inside forecast artifact', fallback: 'Deterministic driver & metric summary' },
               { id: 'report_executive_summary', name: 'Report Executive Summary', page: 'Reports -> Detail & PDF Export', endpoint: 'POST /api/v1/reports/generate', cache: 'Saved inside report artifact', fallback: 'Deterministic metrics executive summary' },
+              { id: 'intervals_summary', name: 'Prediction Intervals Explanation', page: 'Forecasting -> Confidence Band', endpoint: '/api/v1/llm/spot', cache: 'Cached per model, scope & confidence level', fallback: 'Deterministic interval width & test-coverage shortfall summary' },
+              { id: 'whatif_summary', name: 'What-If Scenario Explanation', page: 'Forecasting -> What-If Analysis', endpoint: '/api/v1/llm/spot', cache: 'Cached per model, scope & feature overrides', fallback: 'Deterministic scenario delta & driver explanation' },
               { id: 'chat_assistant', name: 'Ask SmartXSense Chat Drawer', page: 'Global Floating Drawer', endpoint: 'POST /api/v1/llm/chat', cache: 'Per session conversation', fallback: 'Grounded read-only notice when offline' },
             ],
             message: 'Connected to local Ollama (qwen3.5:4b).',
@@ -236,9 +238,10 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
   await expect(main.getByLabel('LLM provider settings')).toBeVisible();
   await expect(main.getByLabel('LLM provider settings')).toContainText('qwen3.5:4b');
   await expect(main.getByLabel('Ollama model')).toContainText('qwen3.5:4b');
-  await expect(main.getByTestId('settings-llm-spots')).toContainText('Connected LLM Spots (8)');
+  await expect(main.getByTestId('settings-llm-spots')).toContainText('Connected LLM Spots (10)');
   await expect(main.getByTestId('settings-llm-spots')).toContainText('Preprocessing Summary');
-  await expect(main.getByTestId('settings-llm-spots')).toContainText('What Happened Insight');
+  await expect(main.getByTestId('settings-llm-spots')).toContainText('Prediction Intervals Explanation');
+  await expect(main.getByTestId('settings-llm-spots')).toContainText('What-If Scenario Explanation');
   await main.getByRole('button', { name: 'Test connection' }).click();
   await expect(main.getByLabel('LLM provider settings').getByRole('status')).toContainText(/Successfully verified ollama \(qwen3\.5:4b\)/i);
 
@@ -284,12 +287,16 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
       preprocessing_summary: 'Row chain: 731 raw rows -> 731 after cleaning -> 0 warm-up rows dropped -> 731 modelling rows with no imputation.',
       compare_winner: 'Random Forest won strictly on validation RMSE (34.12 vs runner-up 37.80), leaving test split untouched.',
       history_diff: 'Comparing Random Forest vs XGBoost: XGBoost changed validation selection and shifted RMSE cleanly.',
+      intervals_summary: 'The 90% conformal interval spans width 42.10 (+/-21.05), indicating expected demand uncertainty on Agra.',
+      whatif_summary: 'Setting promo to 1 increased predicted demand from 420.00 to 448.50 (+6.79%) via the fitted Random Forest model.',
     };
     const scopes = {
       dashboard_insight: 'demo_retail · all stores/series · test_evaluation split',
       preprocessing_summary: 'retail_demo_synthetic.csv · all stores/series · full preprocessing pipeline',
       compare_winner: 'demo_retail · Agra · validation split',
       history_diff: 'retail (demo_retail, test_evaluation) vs retail (demo_retail, test_evaluation)',
+      intervals_summary: 'demo_retail · Agra · validation-calibrated, test-measured split',
+      whatif_summary: 'demo_retail · Agra · test scenario split',
     };
     const regenTag = reqBody.force_regenerate ? ' (Regenerated)' : '';
     await route.fulfill({
@@ -377,12 +384,36 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   await histSpot.getByRole('button', { name: 'Regenerate Run Comparison Summary' }).click();
   await expect(histSpot).toContainText('(Regenerated)');
 
+  // 5. Phase 6: Prediction Intervals (80% / 90% + Explain Intervals) & What-If Scenario (Explain What-If + Regenerate)
+  await main.getByRole('group', { name: 'Prediction interval level' }).getByRole('button', { name: '80% PI' }).click();
+  await expect(main.getByLabel('Conformal prediction intervals summary')).toBeVisible({ timeout: 45_000 });
+  const piSpot = main.locator('[data-llm-spot="intervals_summary"]');
+  await piSpot.getByRole('button', { name: 'Explain Intervals' }).click();
+  await expect(piSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
+  await expect(piSpot.getByTestId('spot-scope-caption')).toContainText('Scope: demo_retail');
+  await piSpot.getByRole('button', { name: 'Regenerate Prediction Intervals Explanation' }).click();
+  await expect(piSpot).toContainText('(Regenerated)');
+
+  const whatIfCard = main.getByLabel('What-If scenario analysis');
+  await expect(whatIfCard).toBeVisible();
+  await expect(whatIfCard.getByText('Recomputed by Fitted Model')).toBeVisible();
+  await whatIfCard.getByRole('button', { name: '▶ Run What-If Scenario' }).click();
+  await expect(whatIfCard.getByText('Mean Difference')).toBeVisible({ timeout: 45_000 });
+  const wfSpot = whatIfCard.locator('[data-llm-spot="whatif_summary"]');
+  await wfSpot.getByRole('button', { name: 'Explain What-If' }).click();
+  await expect(wfSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
+  await expect(wfSpot.getByTestId('spot-scope-caption')).toContainText('Scope: demo_retail');
+  await wfSpot.getByRole('button', { name: 'Regenerate What-If Scenario Explanation' }).click();
+  await expect(wfSpot).toContainText('(Regenerated)');
+
   const regenCalls = spotCalls.filter((c) => c.force_regenerate === true);
   expect(regenCalls.map((c) => c.spot).sort()).toEqual([
     'compare_winner',
     'dashboard_insight',
     'history_diff',
+    'intervals_summary',
     'preprocessing_summary',
+    'whatif_summary',
   ]);
 
   assertCleanGuards(guards);

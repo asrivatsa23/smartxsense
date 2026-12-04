@@ -44,6 +44,7 @@ import DatasetUploadPanel from './DatasetUploadPanel';
 import ForecastKpiGrid from './ForecastKpiGrid';
 import AiExplanationCard from './AiExplanationCard';
 import ForecastChartsPanel from './ForecastChartsPanel';
+import WhatIfScenarioPanel from './WhatIfScenarioPanel';
 import ForecastHistoryPanel from './ForecastHistoryPanel';
 import ModelLeaderboardPanel from './ModelLeaderboardPanel';
 import ShapDriversPanel from './ShapDriversPanel';
@@ -122,6 +123,7 @@ export default function ForecastDashboard({
   }, []);
 
   const [chartRange, setChartRange] = useState(initialQuery.range);
+  const [intervalLevel, setIntervalLevel] = useState(0.9);
   const [brushWindow, setBrushWindow] = useState({ startIndex: undefined, endIndex: undefined });
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
@@ -558,6 +560,7 @@ export default function ForecastDashboard({
     overrideLocation = undefined,
     overrideGeoMeta = undefined,
     overrideDatasetId = undefined,
+    overrideIntervalLevel = undefined,
   ) => {
     const requestToken = domainRequestToken.current;
     const activeDatasetId = overrideDatasetId !== undefined ? overrideDatasetId : selectedDatasetId;
@@ -639,6 +642,8 @@ export default function ForecastDashboard({
         geoFilters: activeGeo,
         featuresDir: activeFeaturesDir,
         predictionLimit: 100,
+        includeIntervals: true,
+        intervalLevel: overrideIntervalLevel ?? intervalLevel,
         selectionMethod: targetModel === 'auto_select' ? 'validation_rmse' : undefined,
         forceRetrain,
       });
@@ -787,6 +792,8 @@ export default function ForecastDashboard({
         geoFilters,
         horizon: Number(futureHorizon),
         featuresDir: getActiveFeaturesDir(),
+        includeIntervals: true,
+        intervalLevel,
       });
       if (requestToken !== domainRequestToken.current) return;
       setFutureData(res);
@@ -976,6 +983,7 @@ export default function ForecastDashboard({
       predicted: item.predicted !== undefined && item.predicted !== null ? Number(item.predicted) : null,
       lowerBound: lower,
       upperBound: upper,
+      intervalBand: lower !== null && upper !== null ? [lower, upper] : null,
     };
   }) || [];
 
@@ -1426,9 +1434,19 @@ export default function ForecastDashboard({
         domain={domain}
         model={model}
         activeModelKey={activeModelKey}
+        datasetId={selectedDatasetId}
+        featuresDir={getActiveFeaturesDir()}
+        geoFilters={geoFilters}
+        target={selectedTargetOverride}
         selectedLocation={selectedLocation}
+        forecastData={forecastData}
         rangedSeries={rangedSeries}
         hasChartIntervals={hasChartIntervals}
+        intervalLevel={intervalLevel}
+        onIntervalLevelChange={(lvl) => {
+          setIntervalLevel(lvl);
+          handleRunForecast(model, domain, undefined, false, undefined, undefined, undefined, undefined, lvl);
+        }}
         lastActualPoint={lastActualPoint}
         chartRange={chartRange}
         setChartRange={setChartRange}
@@ -1447,6 +1465,17 @@ export default function ForecastDashboard({
         setFutureError={setFutureError}
         handleRunFutureForecast={handleRunFutureForecast}
         handleExport={handleExport}
+      />
+
+      <WhatIfScenarioPanel
+        domain={domain}
+        activeModelKey={activeModelKey}
+        datasetId={selectedDatasetId}
+        target={selectedTargetOverride}
+        selectedLocation={selectedLocation}
+        geoFilters={geoFilters}
+        featuresDir={getActiveFeaturesDir()}
+        forecastData={forecastData}
       />
 
       <ForecastHistoryPanel

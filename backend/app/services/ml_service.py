@@ -25,6 +25,7 @@ logger = logging.getLogger(__name__)
 import pandas as pd
 
 from ml_engine.evaluation import AdaptiveModelSelector, compare_models
+from ml_engine.evaluation.conformal import build_prediction_interval_bounds, calibrate_split_conformal
 from ml_engine.explainability import ForecastExplainer, SUPPORTED_EXPLAINABLE_MODELS, ShapTreeExplainer
 from ml_engine.models.artifact_store import (
     compute_dataset_fingerprint,
@@ -830,6 +831,23 @@ def resolve_dynamic_features_and_context(payload: dict[str, Any]) -> tuple[Path,
 
 
 
+def _parse_interval_options(payload: dict[str, Any], *, default_include: bool) -> tuple[bool, float]:
+    """Validate prediction interval request flags without mutating test-split behavior."""
+    raw_include = payload.get("include_intervals", default_include)
+    if not isinstance(raw_include, bool):
+        raise MLError("Parameter 'include_intervals' must be a boolean", code=400)
+    raw_level = payload.get("interval_level", 0.90)
+    if isinstance(raw_level, bool):
+        raise MLError("Parameter 'interval_level' must be a number in (0.50, 1.0)", code=400)
+    try:
+        level = float(raw_level)
+    except (TypeError, ValueError) as err:
+        raise MLError("Parameter 'interval_level' must be a number in (0.50, 1.0)", code=400) from err
+    if not (0.50 < level < 1.0):
+        raise MLError("Parameter 'interval_level' must be between 0.50 and 1.0 (e.g. 0.80 or 0.90)", code=400)
+    return raw_include, round(level, 2)
+
+
 def forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
     """Execute forecast via compatible artifact reuse or fresh training."""
     if not isinstance(payload, dict):
@@ -928,6 +946,7 @@ def forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
         max_depth = int(max_depth)
     learning_rate = float(payload.get("learning_rate", 0.05))
     force_retrain = bool(payload.get("force_retrain", False))
+    include_intervals, interval_level = _parse_interval_options(payload, default_include=True)
 
     residual_ar = payload.get("residual_ar")
     if model_name == "trend_xgboost" and residual_ar is None and "comp_res" in locals():
@@ -956,6 +975,8 @@ def forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
             learning_rate=learning_rate,
             residual_ar=residual_ar,
             prediction_limit=prediction_limit,
+            include_intervals=include_intervals,
+            interval_level=interval_level,
             save_artifact=is_persistence_supported(model_name),
             force_retrain=force_retrain,
             artifacts_root=artifacts_root,
@@ -1434,6 +1455,7 @@ def future_forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
     force_retrain = bool(payload.get("force_retrain", False))
     components = payload.get("components")
     hybrid_weighting = payload.get("hybrid_weighting", "inverse_rmse")
+    include_intervals, interval_level = _parse_interval_options(payload, default_include=False)
 
     try:
         model, artifact_info, val_metrics, test_metrics = _obtain_fitted_model_for_inference(
@@ -1459,6 +1481,44 @@ def future_forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
             features_dir=features_dir,
             horizon=horizon,
         )
+        # Fit split conformal intervals strictly on validation residuals (never test/training)
+        try:
+            from ml_engine.models.artifact_store import predict_with_fitted_model
+            train_df_cal = pd.read_parquet(features_dir / "train.parquet")
+            val_df_cal = pd.read_parquet(features_dir / "validation.parquet")
+            test_df_cal = pd.read_parquet(features_dir / "test.parquet")
+            target_col_cal = DOMAIN_TARGET_MAP[domain]
+            cal_preds = predict_with_fitted_model(
+                model_key=model_name,
+                model=model,
+                domain=domain,
+                target_column=target_col_cal,
+                train_df=train_df_cal,
+                val_df=val_df_cal,
+                test_df=test_df_cal,
+            )
+            val_pred_cal = cal_preds["val_pred"]
+            val_targets_cal = val_df_cal.loc[val_pred_cal.index, target_col_cal]
+            conformal_cal = calibrate_split_conformal(
+                val_targets_cal,
+                val_pred_cal,
+                active_level=interval_level,
+            )
+        except Exception as cal_err:
+            logger.debug("Future conformal interval calibration skipped: %s", cal_err)
+            conformal_cal = {"available": False, "method": "split_conformal_abs_residual", "calibration_split": "validation", "levels": {}}
+
+        result["prediction_intervals"] = conformal_cal
+        if include_intervals and conformal_cal.get("available"):
+            lo_arr, hi_arr = build_prediction_interval_bounds(
+                [float(p["predicted"]) for p in result["predictions"]],
+                conformal_cal,
+                level=interval_level,
+            )
+            if lo_arr is not None and hi_arr is not None:
+                for idx, item in enumerate(result["predictions"]):
+                    item["lower_bound"] = round(float(lo_arr[idx]), 4)
+                    item["upper_bound"] = round(float(hi_arr[idx]), 4)
         result["selected_model"] = model_name
         result["selection_reason"] = selection_reason
         result["validation_metrics"] = val_metrics
@@ -1513,6 +1573,113 @@ def future_forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
         raise
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as err:
         logger.exception("Unhandled error in future_forecast_service")
+        raise MLError("Internal server error", code=500) from err
+
+
+def whatif_service(payload: dict[str, Any]) -> dict[str, Any]:
+    """Recompute real-model predictions under user feature scenario overrides."""
+    from ml_engine.models.whatif import WHATIF_SUPPORTED_MODELS, WhatIfError, run_whatif_analysis
+
+    if not isinstance(payload, dict):
+        raise MLError("Invalid JSON request body")
+
+    domain = str(payload.get("domain") or "").lower().strip()
+    if not domain or domain not in DOMAIN_TARGET_MAP:
+        raise MLError(f"Invalid or missing domain '{domain}'. Supported: {list(DOMAIN_TARGET_MAP.keys())}")
+
+    raw_model = payload.get("model")
+    if raw_model is None or str(raw_model).strip() == "" or str(raw_model).strip().lower() in ("auto_select", "best", "auto"):
+        comp_res = compare_service(payload)
+        model_name = comp_res.get("recommended_model")
+        if not model_name:
+            raise MLError("No eligible forecasting model available for What-If scenario analysis.", code=400)
+    else:
+        model_name = str(raw_model).lower().strip()
+        if model_name == "baseline":
+            model_name = "naive"
+
+    if model_name not in KNOWN_FORECAST_MODELS:
+        raise MLError(f"Unsupported model '{model_name}'.", code=400)
+    if model_name not in WHATIF_SUPPORTED_MODELS:
+        raise MLError(
+            f"Model '{model_name}' only uses historical target values and ignores exogenous feature overrides. "
+            "Choose Random Forest, XGBoost, Trend XGBoost, Hybrid, LSTM, or CNN-LSTM.",
+            code=400,
+        )
+
+    features_dir, dataset_ctx = resolve_dynamic_features_and_context(payload)
+    from ml_engine.models.applicability import assess_model_applicability
+    applicability_report = assess_model_applicability(features_dir, domain=domain)
+    app = applicability_report["models"].get(model_name)
+    if app and not app["eligible"]:
+        raise MLError(
+            f"Model '{model_name}' is not applicable to this dataset: [{app['reason_code']}] {app['reason']}",
+            code=400,
+        )
+
+    changes = payload.get("changes") or {}
+    if changes is not None and not isinstance(changes, dict):
+        raise MLError("Field 'changes' must be a JSON object of feature overrides.", code=400)
+
+    pred_limit_raw = payload.get("prediction_limit", 100)
+    if isinstance(pred_limit_raw, bool):
+        raise MLError("Parameter 'prediction_limit' must be an integer between 1 and 1000", code=400)
+    try:
+        prediction_limit = int(pred_limit_raw)
+    except (TypeError, ValueError) as err:
+        raise MLError("Parameter 'prediction_limit' must be an integer between 1 and 1000", code=400) from err
+    if prediction_limit < 1 or prediction_limit > 1000:
+        raise MLError("Parameter 'prediction_limit' must be between 1 and 1000", code=400)
+
+    order = tuple(payload.get("order", [1, 1, 1]))
+    seasonal_order = tuple(payload.get("seasonal_order")) if payload.get("seasonal_order") is not None else None
+    training_window = int(payload.get("training_window")) if payload.get("training_window") is not None else None
+    n_estimators = int(payload.get("n_estimators", 200))
+    max_depth = int(payload["max_depth"]) if payload.get("max_depth") is not None else None
+    learning_rate = float(payload.get("learning_rate", 0.05))
+    components = payload.get("components")
+    hybrid_weighting = payload.get("hybrid_weighting", "inverse_rmse")
+    residual_ar = payload.get("residual_ar")
+
+    try:
+        model, artifact_info, val_metrics, test_metrics = _obtain_fitted_model_for_inference(
+            domain=domain,
+            model_name=model_name,
+            features_dir=features_dir,
+            order=order,
+            seasonal_order=seasonal_order,
+            training_window=training_window,
+            n_estimators=n_estimators,
+            max_depth=max_depth,
+            learning_rate=learning_rate,
+            components=components,
+            hybrid_weighting=hybrid_weighting,
+            residual_ar=residual_ar,
+            force_retrain=False,
+        )
+        res = run_whatif_analysis(
+            model_key=model_name,
+            model=model,
+            domain=domain,
+            features_dir=features_dir,
+            changes=changes,
+            prediction_limit=prediction_limit,
+        )
+        res["artifact"] = artifact_info
+        res["validation_metrics"] = val_metrics
+        res["test_metrics"] = test_metrics
+        res["dataset_context"] = {
+            **dataset_ctx,
+            "model": model_name,
+            "artifact_reused": artifact_info.get("used", False),
+        }
+        return res
+    except WhatIfError as err:
+        raise MLError(err.message, code=err.code) from err
+    except TrainerError as err:
+        raise MLError(f"What-If analysis failed: {err}", code=400) from err
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError) as err:
+        logger.exception("Unhandled error in whatif_service")
         raise MLError("Internal server error", code=500) from err
 
 

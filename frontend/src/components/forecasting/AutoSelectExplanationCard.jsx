@@ -4,13 +4,23 @@ import {
 } from 'recharts';
 import { COLORS, alpha, modelColor } from '../../styles/theme';
 import GlossaryTerm from '../common/GlossaryTerm';
+import AiSpotSummary from '../llm/AiSpotSummary';
 import { customTooltipStyle, formatNumber } from './forecastFormatters';
 
 /**
  * Displays Auto Select winner rationale (computed strictly from validation RMSE)
  * plus a compact ranked validation-RMSE bar chart whenever Auto Select or Compare Models runs.
  */
-export default function AutoSelectExplanationCard({ autoSelectedModel, compareData }) {
+export default function AutoSelectExplanationCard({
+  autoSelectedModel,
+  compareData,
+  domain = 'retail',
+  datasetId = '',
+  featuresDir = undefined,
+  location = '',
+  geoFilters = undefined,
+  target = undefined,
+}) {
   const ranking = Array.isArray(compareData?.ranking)
     ? [...compareData.ranking].sort((a, b) => (a.rank ?? 999) - (b.rank ?? 999))
     : [];
@@ -95,6 +105,22 @@ export default function AutoSelectExplanationCard({ autoSelectedModel, compareDa
           </ResponsiveContainer>
         </div>
       )}
+
+      <AiSpotSummary
+        spot="compare_winner"
+        title="Why Winner Won (Validation Metrics)"
+        autoLoad={true}
+        params={{
+          domain,
+          dataset_id: datasetId || undefined,
+          features_dir: featuresDir || undefined,
+          location: location || undefined,
+          geo_filters: geoFilters && Object.keys(geoFilters).length > 0 ? geoFilters : undefined,
+          target: target || undefined,
+          selection_metric: compareData?.selection_metric || 'rmse',
+        }}
+        signature={`${domain}:${datasetId || 'demo'}:${location || 'global'}:${winnerKey}:${ranking.map((r) => `${r.model}=${r.validation_metrics?.rmse}`).join('|')}`}
+      />
     </div>
   );
 }

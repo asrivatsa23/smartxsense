@@ -265,6 +265,63 @@ export default function SystemSettingsPage() {
                   ))}
                 </div>
               )}
+
+              {Array.isArray(llmStatus.spots) && llmStatus.spots.length > 0 && (
+                <div
+                  data-testid="settings-llm-spots"
+                  style={{
+                    marginTop: 14,
+                    paddingTop: 12,
+                    borderTop: '1px solid var(--bg-border)',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: 13, marginBottom: 8 }}>
+                    Connected LLM Spots ({llmStatus.spots.length})
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {llmStatus.spots.map((spotItem) => (
+                      <div
+                        key={spotItem.id}
+                        style={{
+                          padding: '8px 10px',
+                          borderRadius: 8,
+                          background: 'var(--bg-dark)',
+                          border: '1px solid var(--bg-border)',
+                          fontSize: 12,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 3,
+                        }}
+                      >
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                          <span style={{ fontWeight: 700, color: COLORS.text.primary }}>
+                            {spotItem.name}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 10.5,
+                              fontWeight: 700,
+                              padding: '2px 7px',
+                              borderRadius: 999,
+                              background: alpha(COLORS.primary, '18'),
+                              color: COLORS.primary,
+                              border: `1px solid ${alpha(COLORS.primary, '44')}`,
+                            }}
+                          >
+                            {spotItem.page}
+                          </span>
+                        </div>
+                        <div style={{ color: COLORS.text.muted }}>
+                          <code>{spotItem.endpoint}</code> · Cache: {spotItem.cache}
+                        </div>
+                        <div style={{ color: COLORS.text.secondary }}>
+                          Fallback: {spotItem.fallback}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

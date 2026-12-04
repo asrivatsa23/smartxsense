@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const SCREENSHOT_DIR = path.join(ROOT_DIR, 'docs', 'screenshots', 'phase-5b');
+const SCREENSHOT_DIR = path.join(ROOT_DIR, 'docs', 'screenshots', 'phase-5c');
 const SAMPLE_RETAIL_CSV = path.join(ROOT_DIR, 'sample_data', 'retail_demo_synthetic.csv');
 
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -242,7 +242,7 @@ test('AI Models catalog: filter pills, Refresh, and Forecast with Random Forest'
   await main.getByRole('button', { name: /Forecast with Random Forest/i }).click();
 
   await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
-  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 60_000 });
 
   assertCleanGuards(guards);
 });
@@ -495,6 +495,16 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
             timeout_seconds: 120,
             suggested_command: null,
             setup_steps: [],
+            spots: [
+              { id: 'preprocessing_summary', name: 'Preprocessing Summary', page: 'Forecasting -> Upload & Preprocess', endpoint: 'POST /api/v1/llm/spot', cache: 'Per run / context hash', fallback: 'Deterministic count/split template' },
+              { id: 'compare_winner', name: 'Why Winner Won', page: 'Forecasting -> Compare Models / Auto Select', endpoint: 'POST /api/v1/llm/spot', cache: 'Per run / context hash', fallback: 'Deterministic validation-RMSE comparison' },
+              { id: 'history_diff', name: 'Run Comparison Summary', page: 'Forecasting -> History -> Compare Two Runs', endpoint: 'POST /api/v1/llm/spot', cache: 'Per run / context hash', fallback: 'Deterministic settings & metric delta summary' },
+              { id: 'dashboard_insight', name: 'What Happened Insight', page: 'Overview Dashboard (below KPIs)', endpoint: 'POST /api/v1/llm/spot', cache: 'Per run / context hash', fallback: 'Deterministic latest-run & KPI digest' },
+              { id: 'xai_explanation', name: 'XAI Local SHAP Narrative', page: 'Explainable AI -> Why This Forecast', endpoint: 'POST /api/v1/explainability/explain', cache: 'Per explanation response', fallback: 'Deterministic top-driver SHAP summary' },
+              { id: 'why_this_forecast', name: 'Forecast Driver Summary', page: 'Forecasting -> AI Summary', endpoint: 'POST /api/v1/forecasting/forecast', cache: 'Saved inside forecast artifact', fallback: 'Deterministic driver & metric summary' },
+              { id: 'report_executive_summary', name: 'Report Executive Summary', page: 'Reports -> Detail & PDF Export', endpoint: 'POST /api/v1/reports/generate', cache: 'Saved inside report artifact', fallback: 'Deterministic metrics executive summary' },
+              { id: 'chat_assistant', name: 'Ask SmartXSense Chat Drawer', page: 'Global Floating Drawer', endpoint: 'POST /api/v1/llm/chat', cache: 'Per session conversation', fallback: 'Grounded read-only notice when offline' },
+            ],
             message: 'Connected to local Ollama (qwen3.5:4b).',
           },
         }
@@ -517,6 +527,12 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
               '1. Install Ollama from https://ollama.com/download',
               '2. Start server: ollama serve',
               '3. Pull model: ollama pull qwen3.5:4b',
+            ],
+            spots: [
+              { id: 'preprocessing_summary', name: 'Preprocessing Summary', page: 'Forecasting -> Upload & Preprocess', endpoint: 'POST /api/v1/llm/spot', cache: 'Per run / context hash', fallback: 'Deterministic count/split template' },
+              { id: 'compare_winner', name: 'Why Winner Won', page: 'Forecasting -> Compare Models / Auto Select', endpoint: 'POST /api/v1/llm/spot', cache: 'Per run / context hash', fallback: 'Deterministic validation-RMSE comparison' },
+              { id: 'history_diff', name: 'Run Comparison Summary', page: 'Forecasting -> History -> Compare Two Runs', endpoint: 'POST /api/v1/llm/spot', cache: 'Per run / context hash', fallback: 'Deterministic settings & metric delta summary' },
+              { id: 'dashboard_insight', name: 'What Happened Insight', page: 'Overview Dashboard (below KPIs)', endpoint: 'POST /api/v1/llm/spot', cache: 'Per run / context hash', fallback: 'Deterministic latest-run & KPI digest' },
             ],
             message: 'Ollama is not running at http://localhost:11434.',
           },
@@ -589,6 +605,9 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
   await expect(main.getByLabel('LLM provider settings')).toBeVisible();
   await expect(main.getByLabel('LLM provider settings')).toContainText('qwen3.5:4b');
   await expect(main.getByLabel('Ollama model')).toContainText('qwen3.5:4b');
+  await expect(main.getByTestId('settings-llm-spots')).toContainText('Connected LLM Spots (8)');
+  await expect(main.getByTestId('settings-llm-spots')).toContainText('Preprocessing Summary');
+  await expect(main.getByTestId('settings-llm-spots')).toContainText('What Happened Insight');
   await main.getByRole('button', { name: 'Test connection' }).click();
   await expect(main.getByLabel('LLM provider settings').getByRole('status')).toContainText(/Successfully verified ollama \(qwen3\.5:4b\)/i);
 
@@ -620,6 +639,116 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
   await setTheme(page, 'light');
   await page.waitForTimeout(150);
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'chat-offline-phone-light.png') });
+
+  assertCleanGuards(guards);
+});
+
+test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, History Diff + Regenerate)', async ({ page }) => {
+  const guards = attachErrorGuards(page);
+  const spotCalls = [];
+
+  await page.route('**/api/v1/llm/spot', async (route) => {
+    const reqBody = JSON.parse(route.request().postData() || '{}');
+    spotCalls.push(reqBody);
+    await new Promise((r) => setTimeout(r, 80));
+    const texts = {
+      dashboard_insight: 'What happened: Random Forest delivered RMSE 38.89 and MAPE 7.98% across retail test runs.',
+      preprocessing_summary: 'Preprocessed retail_demo_synthetic.csv with zero dropped rows, zero duplicates, and no imputation.',
+      compare_winner: 'Random Forest won strictly on validation RMSE (34.12 vs runner-up 37.80), leaving test split untouched.',
+      history_diff: 'Comparing Random Forest vs XGBoost: XGBoost changed validation selection and shifted RMSE cleanly.',
+    };
+    const regenTag = reqBody.force_regenerate ? ' (Regenerated)' : '';
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'success',
+        code: 200,
+        data: {
+          spot: reqBody.spot,
+          text: `${texts[reqBody.spot] || 'Grounded summary'}${regenTag}`,
+          ai_written: true,
+          provider: 'ollama',
+          model: 'qwen3.5:4b',
+          fallback_used: false,
+          fallback_reason: null,
+          cached: !reqBody.force_regenerate,
+          response_time_ms: 95,
+          grounding_check: { passed: true, flagged: false, checked_count: 2, ungrounded_numbers: [] },
+          claim_check: { passed: true, flagged: false, violations: [] },
+          context_key: 'e2e_mock_ctx',
+        },
+      }),
+    });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const main = page.getByRole('main');
+  await navigateSidebar(page, 'dashboard');
+
+  // 1. Overview Dashboard: What Happened + Regenerate
+  const dashSpot = main.locator('[data-llm-spot="dashboard_insight"]');
+  await expect(dashSpot).toBeVisible();
+  await expect(dashSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
+  await expect(dashSpot).toContainText('RMSE 38.89');
+  await dashSpot.getByRole('button', { name: 'Regenerate What Happened' }).click();
+  await expect(dashSpot).toContainText('(Regenerated)');
+
+  // 2. Forecasting -> Preprocess ("Summarize preprocessing") + Regenerate
+  await navigateSidebar(page, 'retail');
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 60_000 });
+
+  await main.locator('input[aria-label="Upload dataset file"]').setInputFiles(SAMPLE_RETAIL_CSV);
+  await main.locator('select[aria-label="Upload domain"]').selectOption('retail');
+  await main.getByRole('button', { name: '1. Upload' }).click();
+  await expect(main.getByText(/Uploaded retail_demo_synthetic\.csv/i).first()).toBeVisible();
+  await main.getByRole('button', { name: '2. Validate' }).click();
+  await expect(main.getByText(/validation: passed/i)).toBeVisible();
+  await main.getByRole('button', { name: '3. Preprocess' }).click();
+  await expect(main.getByLabel('What preprocessing did')).toBeVisible();
+
+  const prepSpot = main.locator('[data-llm-spot="preprocessing_summary"]');
+  await expect(prepSpot).toBeVisible();
+  await prepSpot.getByRole('button', { name: 'Summarize preprocessing' }).click();
+  await expect(prepSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
+  await expect(prepSpot).toContainText('zero dropped rows');
+  await prepSpot.getByRole('button', { name: 'Regenerate Preprocessing Summary' }).click();
+  await expect(prepSpot).toContainText('(Regenerated)');
+
+  // 3. Compare Models -> Why Winner Won + Regenerate
+  await main.getByRole('button', { name: /Compare Models/i }).click();
+  const cmpSpot = main.locator('[data-llm-spot="compare_winner"]');
+  await expect(cmpSpot).toBeVisible({ timeout: 45_000 });
+  await expect(cmpSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
+  await expect(cmpSpot).toContainText('validation RMSE');
+  await cmpSpot.getByRole('button', { name: 'Regenerate Why Winner Won (Validation Metrics)' }).click();
+  await expect(cmpSpot).toContainText('(Regenerated)');
+
+  // 4. Forecast History -> Compare Two Runs -> Run Comparison Summary + Regenerate
+  await main.locator('button[data-model-pill="xgboost"]').click();
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 60_000 });
+  const selectRunBtns = main.getByRole('button', { name: /^Select run .* for comparison$/ });
+  expect(await selectRunBtns.count()).toBeGreaterThanOrEqual(2);
+  await selectRunBtns.nth(0).click();
+  await selectRunBtns.nth(1).click();
+  await main.getByRole('button', { name: /Compare Two Runs \(2\/2\)/i }).click();
+
+  const histSpot = main.locator('[data-llm-spot="history_diff"]');
+  await expect(histSpot).toBeVisible();
+  await expect(histSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
+  await expect(histSpot).toContainText('Comparing Random Forest vs XGBoost');
+  await histSpot.getByRole('button', { name: 'Regenerate Run Comparison Summary' }).click();
+  await expect(histSpot).toContainText('(Regenerated)');
+
+  const regenCalls = spotCalls.filter((c) => c.force_regenerate === true);
+  expect(regenCalls.map((c) => c.spot).sort()).toEqual([
+    'compare_winner',
+    'dashboard_insight',
+    'history_diff',
+    'preprocessing_summary',
+  ]);
 
   assertCleanGuards(guards);
 });

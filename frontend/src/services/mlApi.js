@@ -385,6 +385,19 @@ export async function sendLlmChat({ message, history = [], contextRef = null, mo
   return parseJsonResponse(response);
 }
 
+export async function fetchLlmSpotSummary({ spot, params = {}, forceRegenerate = false } = {}) {
+  const response = await fetch(`${API_BASE_URL}/api/v1/llm/spot`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      spot,
+      params,
+      force_regenerate: Boolean(forceRegenerate),
+    }),
+  });
+  return parseJsonResponse(response);
+}
+
 export async function fetchHealthStatus() {
   const response = await fetch(`${API_BASE_URL}/api/v1/health`);
   let data;

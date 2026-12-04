@@ -25,6 +25,7 @@ import math
 import os
 from pathlib import Path
 import re
+import threading
 import time
 from typing import Any
 
@@ -54,6 +55,87 @@ FORBIDDEN_DRIVER_KEYWORDS = {
 _VALID_PROVIDERS = frozenset({"", "auto", "ollama", "groq", "none"})
 _EXECUTIVE_SUMMARY_CACHE: OrderedDict[tuple[str, str, str, str], dict[str, Any]] = OrderedDict()
 _EXECUTIVE_CACHE_LIMIT = 64
+_SPOT_CACHE: OrderedDict[tuple[str, str, str, str], dict[str, Any]] = OrderedDict()
+_SPOT_CACHE_LIMIT = 128
+_SPOT_FLIGHT_GUARD = threading.Lock()
+_SPOT_FLIGHT_LOCKS: dict[tuple[str, str, str, str], threading.Lock] = {}
+
+
+def _get_spot_lock(cache_key: tuple[str, str, str, str]) -> threading.Lock:
+    with _SPOT_FLIGHT_GUARD:
+        lock = _SPOT_FLIGHT_LOCKS.get(cache_key)
+        if lock is None:
+            lock = threading.Lock()
+            _SPOT_FLIGHT_LOCKS[cache_key] = lock
+        return lock
+
+LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
+    {
+        "id": "preprocessing_summary",
+        "name": "Preprocess Summary",
+        "page": "Retail / Electricity / Forecasts -> Dataset Preparation",
+        "endpoint": "/api/v1/llm/spot",
+        "cache": "Cached per dataset preprocessing signature (Regenerate supported)",
+        "fallback": "Deterministic preprocessing facts summary (no hallucinated imputation/drops)",
+    },
+    {
+        "id": "compare_winner",
+        "name": "Auto Select / Compare Models Winner",
+        "page": "Retail / Electricity / Forecasts -> Auto Select & Leaderboard",
+        "endpoint": "/api/v1/llm/spot",
+        "cache": "Cached per validation ranking signature (Regenerate supported)",
+        "fallback": "Deterministic validation-RMSE comparison sentence",
+    },
+    {
+        "id": "history_diff",
+        "name": "Forecast History Run Comparison",
+        "page": "Retail / Electricity / Forecasts -> Forecast History",
+        "endpoint": "/api/v1/llm/spot",
+        "cache": "Cached per (run_id_a, run_id_b) (Regenerate supported)",
+        "fallback": "Deterministic settings & metrics delta summary",
+    },
+    {
+        "id": "dashboard_insight",
+        "name": "Dashboard 'What Happened' Insight",
+        "page": "Overview Dashboard",
+        "endpoint": "/api/v1/llm/spot",
+        "cache": "Cached per latest run & run count (Regenerate supported)",
+        "fallback": "Deterministic KPI & latest run summary",
+    },
+    {
+        "id": "xai_explanation",
+        "name": "5-Section Forecast Narrative",
+        "page": "Retail / Electricity / Forecasts / Explainability",
+        "endpoint": "/api/v1/explainability/llm-explanation",
+        "cache": "Attached per forecast execution",
+        "fallback": "5-section deterministic forecast narrative",
+    },
+    {
+        "id": "why_this_forecast",
+        "name": "Why This Forecast?",
+        "page": "Explainability Studio",
+        "endpoint": "/api/v1/explainability/llm-explanation",
+        "cache": "Per forecast / SHAP explanation",
+        "fallback": "Deterministic SHAP top-driver template",
+    },
+    {
+        "id": "report_executive_summary",
+        "name": "Report Executive Summary",
+        "page": "Reports & PDF Audit Export",
+        "endpoint": "/api/v1/reports/<run_id>",
+        "cache": "Cached per (run_id, provider, model)",
+        "fallback": "Deterministic run metadata executive summary",
+    },
+    {
+        "id": "chat_assistant",
+        "name": "Ask SmartXSense Chat",
+        "page": "Every page (floating drawer)",
+        "endpoint": "/api/v1/llm/chat",
+        "cache": "Conversational (grounded per query)",
+        "fallback": "Inline setup steps when provider=none",
+    },
+)
+VALID_SPOT_NAMES = frozenset({"preprocessing_summary", "compare_winner", "history_diff", "dashboard_insight"})
 
 
 class LLMServiceError(Exception):
@@ -233,7 +315,7 @@ def _ollama_setup_steps(model_name: str) -> list[str]:
     ]
 
 
-def get_llm_status(
+def _get_status_payload(
     *,
     model_override: str | None = None,
     check_timeout: float = OLLAMA_PROBE_TIMEOUT_SECONDS,
@@ -381,6 +463,17 @@ def get_llm_status(
             "and GROQ_API_KEY is not configured. Using deterministic explanations."
         ),
     }
+
+
+def get_llm_status(
+    *,
+    model_override: str | None = None,
+    check_timeout: float = OLLAMA_PROBE_TIMEOUT_SECONDS,
+) -> dict[str, Any]:
+    """Return active LLM provider status and registered LLM spots for Settings UI."""
+    status = _get_status_payload(model_override=model_override, check_timeout=check_timeout)
+    status["spots"] = [dict(item) for item in LLM_SPOTS_REGISTRY]
+    return status
 
 
 def call_groq_chat(
@@ -1117,19 +1210,21 @@ def generate_explanation(context: dict[str, Any]) -> dict[str, Any]:
 
     if raw_text:
         grounding = verify_reply_numbers(raw_text, user_prompt)
-        if grounding["passed"]:
+        claims = verify_spot_claims(raw_text, "xai_explanation", {})
+        if grounding["passed"] and claims["passed"]:
             final_text = raw_text
             fallback_used = False
             why_text = _extract_why_from_explanation(raw_text, det_why)
         else:
             logger.warning(
-                "Grounding check rejected %s XAI narrative due to ungrounded numbers: %s",
+                "Grounding/claim check rejected %s XAI narrative: numbers=%s claims=%s",
                 provider_used,
                 grounding["ungrounded_numbers"],
+                claims["violations"],
             )
             provider_used = "deterministic"
             model_used = None
-            fallback_reason = "grounding_check_failed"
+            fallback_reason = "grounding_check_failed" if not grounding["passed"] else "claim_check_failed"
     else:
         fallback_reason = "provider_unavailable"
 
@@ -1580,6 +1675,601 @@ def test_llm_connection(*, model_override: str | None = None) -> dict[str, Any]:
         "response_time_ms": elapsed_ms,
         "message": f"Successfully verified {provider_used} ({model_used or selected_model}) in {elapsed_ms:.0f} ms.",
     }
+
+
+# ---------------------------------------------------------------------------
+# Phase 5C: Grounded LLM Spots, Claim Checks & Per-Run Caching
+# ---------------------------------------------------------------------------
+
+def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dict[str, Any]:
+    """Verify domain-specific factual claims beyond raw numbers."""
+    text = str(reply_text or "").strip()
+    if not text:
+        return {"passed": False, "flagged": True, "violations": ["empty_reply"]}
+
+    text_lower = text.lower()
+    violations: list[str] = []
+
+    # Never call R² 'accuracy'
+    if re.search(
+        r"\b(?:r\s*(?:2|²|squared)|variance\s+explained)\b[^.\n]{0,35}\baccuracy\b|"
+        r"\baccuracy\b[^.\n]{0,30}\br\s*(?:2|²|squared)\b",
+        text_lower,
+    ):
+        violations.append("r2_called_accuracy")
+
+    # Remove negated phrases (including 'no X or Y' / 'without X, Y, or Z' within a clause) before checking positive claims
+    pos_text = re.sub(
+        r"\b(?:no|not|without|zero|0|none|neither)\b[^.;!\n]{0,70}",
+        " ",
+        text_lower,
+    )
+
+    if spot == "preprocessing_summary":
+        did_impute = bool(facts.get("imputation_applied")) or int(facts.get("missing_values_handled") or 0) > 0
+        if not did_impute and re.search(r"\b(?:imput\w*|interpolat\w*|backfill\w*|forward[\s-]?fill\w*)\b", pos_text):
+            violations.append("claimed_imputation_when_none")
+
+        did_dedup = int(facts.get("duplicates_removed") or 0) > 0 or int(facts.get("duplicate_timestamps_removed") or 0) > 0
+        if not did_dedup and re.search(
+            r"\b(?:removed|dropped|eliminated|deduplicated)\b[^.\n]{0,30}\bduplicat|"
+            r"\bduplicat\w*[^.\n]{0,30}\b(?:removed|dropped|eliminated)\b",
+            pos_text,
+        ):
+            violations.append("claimed_duplicates_removed_when_zero")
+
+        did_drop = int(facts.get("total_rows_dropped") or 0) > 0
+        if not did_drop and re.search(
+            r"\b(?:dropped|removed)\b[^.\n]{0,25}\brows?\b|\brows?\b[^.\n]{0,25}\b(?:dropped|removed)\b",
+            pos_text,
+        ):
+            violations.append("claimed_rows_dropped_when_zero")
+
+    elif spot == "compare_winner":
+        winner = str(facts.get("winner") or "").lower().strip()
+        winner_spaced = winner.replace("_", " ")
+        if winner and winner not in text_lower and winner_spaced not in text_lower:
+            violations.append("missing_winner_model")
+        # Ensure we didn't claim the winner was chosen from test metrics
+        safe_val_text = re.sub(
+            r"(?:leaving|kept|keep|untouched|isolated|without)[^.\n]{0,45}\btest\b[^.\n]{0,35}",
+            " ",
+            pos_text,
+        )
+        if re.search(r"\b(?:won|winner|selected|chosen|ranked\s*#?1)\b[^.\n]{0,35}\btest\b", safe_val_text):
+            violations.append("confused_validation_with_test")
+
+    elif spot == "history_diff":
+        m_a = str(facts.get("model_a") or "").lower().strip()
+        m_b = str(facts.get("model_b") or "").lower().strip()
+        if m_a and m_b and m_a != m_b:
+            has_a = m_a in text_lower or m_a.replace("_", " ") in text_lower
+            has_b = m_b in text_lower or m_b.replace("_", " ") in text_lower
+            if not (has_a and has_b):
+                violations.append("missing_compared_models")
+
+    elif spot == "dashboard_insight":
+        if int(facts.get("total_runs") or 0) == 0 and re.search(r"\b(?:rmse|mape|mae|r2)\b", text_lower):
+            violations.append("claimed_metrics_when_no_runs")
+
+    return {
+        "passed": len(violations) == 0,
+        "flagged": len(violations) > 0,
+        "violations": violations,
+    }
+
+
+def _build_spot_preprocessing_summary(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
+    """Build real server-side context and deterministic summary for Preprocess panel."""
+    from .dataset_service import DEMO_DATASETS, list_datasets
+
+    dataset_id = str(params.get("dataset_id") or "").strip()
+    domain = str(params.get("domain") or "retail").lower().strip()
+    if domain not in ("retail", "electricity"):
+        domain = "retail"
+
+    root_dir = Path(__file__).resolve().parents[3]
+    summary_data: dict[str, Any] | None = None
+    filename = dataset_id or "dataset"
+
+    # 1. Demo datasets read directly from controlled repo feature artifacts
+    demo_by_id = {d["dataset_id"]: d for d in DEMO_DATASETS}
+    demo_by_domain = {d["domain"]: d for d in DEMO_DATASETS}
+    if not dataset_id or dataset_id.startswith("demo_") or dataset_id in demo_by_id:
+        demo_meta = demo_by_id.get(dataset_id) or demo_by_domain.get(domain) or DEMO_DATASETS[0]
+        filename = str(demo_meta.get("filename") or demo_meta["dataset_id"])
+        dataset_id = str(demo_meta["dataset_id"])
+        feat_rel = str(demo_meta["features_dir"])
+        try:
+            import pandas as pd
+            fdir = (root_dir / feat_rel).resolve()
+            tr_df = pd.read_parquet(fdir / "train.parquet") if (fdir / "train.parquet").exists() else pd.DataFrame()
+            va_df = pd.read_parquet(fdir / "validation.parquet") if (fdir / "validation.parquet").exists() else pd.DataFrame()
+            te_df = pd.read_parquet(fdir / "test.parquet") if (fdir / "test.parquet").exists() else pd.DataFrame()
+            feat_cols = [c for c in tr_df.columns if c not in ("timestamp", "sales", "demand_mw")]
+            total_rows = len(tr_df) + len(va_df) + len(te_df)
+            summary_data = {
+                "raw_rows": total_rows,
+                "cleaned_rows": total_rows,
+                "rows_dropped_cleaning": 0,
+                "duplicate_rows_in_source": 0,
+                "missing_values_in_source": int(tr_df.isna().sum().sum()) if not tr_df.empty else 0,
+                "imputation_strategy": "none",
+                "duplicate_timestamps_removed": 0,
+                "rows_missing_history": 0,
+                "features_created_count": len(feat_cols),
+                "feature_names": feat_cols[:10],
+                "train_rows": len(tr_df),
+                "validation_rows": len(va_df),
+                "test_rows": len(te_df),
+            }
+        except Exception as err:
+            logger.debug("Demo preprocessing inspection fallback: %s", err)
+    else:
+        # 2. Uploaded dataset: inspect DB Dataset & DatasetPreprocessing record directly
+        try:
+            from ..models import Dataset, DatasetPreprocessing
+            ds = Dataset.query.filter_by(dataset_id=dataset_id).first()
+            if ds is not None:
+                filename = ds.filename
+                latest = (
+                    DatasetPreprocessing.query.filter_by(dataset_id=dataset_id)
+                    .order_by(DatasetPreprocessing.processed_at.desc())
+                    .first()
+                )
+                if latest is not None:
+                    lineage = json.loads(latest.lags_generated_json or "{}") if latest.lags_generated_json else {}
+                    snap = lineage.get("summary") if isinstance(lineage.get("summary"), dict) else {}
+                    lags = lineage.get("lags") if isinstance(lineage.get("lags"), list) else []
+                    raw_rows = int(snap.get("raw_rows") or ds.row_count or 0)
+                    cleaned_rows = int(snap.get("cleaned_rows") or raw_rows)
+                    summary_data = {
+                        "raw_rows": raw_rows,
+                        "cleaned_rows": cleaned_rows,
+                        "rows_dropped_cleaning": int(snap.get("rows_dropped_cleaning") or max(0, raw_rows - cleaned_rows)),
+                        "duplicate_rows_in_source": int(snap.get("duplicate_rows_in_source") or 0),
+                        "missing_values_in_source": int(snap.get("missing_values_in_source") or 0),
+                        "imputation_strategy": str(snap.get("imputation_strategy") or latest.imputation_strategy or "none"),
+                        "duplicate_timestamps_removed": int(snap.get("duplicate_timestamps_removed") or 0),
+                        "rows_missing_history": int(snap.get("rows_missing_history") or 0),
+                        "features_created_count": int(snap.get("features_created_count") or len(lags)),
+                        "feature_names": lags[:10],
+                        "train_rows": int(snap.get("train_rows") or 0),
+                        "validation_rows": int(snap.get("validation_rows") or 0),
+                        "test_rows": int(snap.get("test_rows") or 0),
+                    }
+        except Exception as err:
+            logger.debug("Uploaded preprocessing lookup failed: %s", err)
+
+    if summary_data is None:
+        _, ds_list = list_datasets(None, domain=domain, limit=5, offset=0)
+        raise LLMServiceError(
+            f"No preprocessing summary found for dataset '{dataset_id or filename}'. Run Preprocess first.",
+            code=400,
+            error_code="preprocessing_unavailable",
+        )
+
+    raw_rows = summary_data["raw_rows"]
+    cleaned_rows = summary_data["cleaned_rows"]
+    dropped_clean = summary_data["rows_dropped_cleaning"]
+    warmup_dropped = summary_data["rows_missing_history"]
+    dups_removed = summary_data["duplicate_timestamps_removed"] + summary_data["duplicate_rows_in_source"]
+    total_dropped = dropped_clean + warmup_dropped + summary_data["duplicate_timestamps_removed"]
+    imputation_strat = str(summary_data["imputation_strategy"] or "none").lower()
+    imputation_applied = imputation_strat not in ("none", "", "false")
+    split_total = summary_data["train_rows"] + summary_data["validation_rows"] + summary_data["test_rows"]
+
+    facts = {
+        "dataset_id": dataset_id,
+        "filename": filename,
+        "domain": domain,
+        "imputation_applied": imputation_applied,
+        "missing_values_handled": 0 if not imputation_applied else summary_data["missing_values_in_source"],
+        "duplicates_removed": dups_removed,
+        "duplicate_timestamps_removed": summary_data["duplicate_timestamps_removed"],
+        "total_rows_dropped": total_dropped,
+        "features_created_count": summary_data["features_created_count"],
+        "train_rows": summary_data["train_rows"],
+        "validation_rows": summary_data["validation_rows"],
+        "test_rows": summary_data["test_rows"],
+    }
+
+    drop_reasons: list[str] = []
+    if dropped_clean > 0:
+        drop_reasons.append(f"{dropped_clean} invalid/duplicate cleaning rows")
+    if summary_data["duplicate_timestamps_removed"] > 0:
+        drop_reasons.append(f"{summary_data['duplicate_timestamps_removed']} duplicate timestamps")
+    if warmup_dropped > 0:
+        drop_reasons.append(f"{warmup_dropped} warm-up lag rows missing history")
+    drop_clause = (
+        f"Dropped {total_dropped} rows ({', '.join(drop_reasons)})."
+        if total_dropped > 0
+        else "No rows were dropped during cleaning or feature preparation."
+    )
+    dup_clause = (
+        f"Duplicates removed: {dups_removed}."
+        if dups_removed > 0
+        else "Zero duplicate rows/timestamps were removed."
+    )
+    imp_clause = (
+        f"Applied {imputation_strat} imputation."
+        if imputation_applied
+        else "No imputation or interpolation was applied (imputation=none)."
+    )
+
+    det_text = (
+        f"Preprocessed {filename} ({domain}) from {raw_rows} raw rows into "
+        f"{summary_data['features_created_count']} model features across chronological splits "
+        f"({summary_data['train_rows']} train / {summary_data['validation_rows']} validation / {summary_data['test_rows']} test). "
+        f"{drop_clause} {dup_clause} {imp_clause}"
+    )
+
+    context_text = (
+        f"PREPROCESSING SUMMARY:\n"
+        f"- Dataset: {filename} (id={dataset_id}, domain={domain})\n"
+        f"- Raw rows: {raw_rows} | Cleaned rows: {cleaned_rows} | Split total rows: {split_total}\n"
+        f"- Rows dropped during cleaning: {dropped_clean}\n"
+        f"- Duplicate rows removed: {summary_data['duplicate_rows_in_source']} | Duplicate timestamps removed: {summary_data['duplicate_timestamps_removed']}\n"
+        f"- Warm-up lag rows dropped (missing history): {warmup_dropped}\n"
+        f"- Total rows dropped: {total_dropped} ({', '.join(drop_reasons) if drop_reasons else 'none'})\n"
+        f"- Imputation strategy: {imputation_strat} (imputation_applied={imputation_applied})\n"
+        f"- Missing values in source: {summary_data['missing_values_in_source']}\n"
+        f"- Features created: {summary_data['features_created_count']} ({', '.join(summary_data['feature_names'])})\n"
+        f"- Chronological splits: train={summary_data['train_rows']}, validation={summary_data['validation_rows']}, test={summary_data['test_rows']}"
+    )
+    return facts, context_text, det_text, "Summarize this preprocessing outcome in 2 concise factual sentences without inventing any numbers or steps."
+
+
+def _build_spot_compare_winner(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
+    """Build real server-side context for Compare Models / Auto Select winner rationale."""
+    from .ml_service import compare_service
+
+    domain = str(params.get("domain") or "retail").lower().strip()
+    if domain not in ("retail", "electricity"):
+        domain = "retail"
+    comp_payload: dict[str, Any] = {
+        "domain": domain,
+        "selection_metric": str(params.get("selection_metric") or "rmse"),
+    }
+    for key in ("dataset_id", "features_dir", "target", "location", "geo_filters"):
+        if params.get(key) is not None:
+            comp_payload[key] = params[key]
+
+    try:
+        comp_res = compare_service(comp_payload)
+    except Exception as err:
+        raise LLMServiceError(f"Model comparison unavailable: {err}", code=400, error_code="compare_unavailable") from err
+
+    ranking = comp_res.get("ranking") or []
+    winner = str(comp_res.get("recommended_model") or (ranking[0].get("model") if ranking else "") or "random_forest")
+    winner_row = next((r for r in ranking if r.get("model") == winner), ranking[0] if ranking else {})
+    runner_up = next((r for r in ranking if r.get("model") != winner), None)
+
+    w_val = (winner_row or {}).get("validation_metrics") or {}
+    r_val = (runner_up or {}).get("validation_metrics") or {}
+    w_rmse = w_val.get("rmse")
+    r_rmse = r_val.get("rmse")
+    pct_better = None
+    if isinstance(w_rmse, (int, float)) and isinstance(r_rmse, (int, float)) and float(r_rmse) > 0:
+        pct_better = round(((float(r_rmse) - float(w_rmse)) / float(r_rmse)) * 100.0, 2)
+
+    winner_label = winner.replace("_", " ")
+    if isinstance(w_rmse, (int, float)) and runner_up and isinstance(r_rmse, (int, float)):
+        det_text = (
+            f"{winner_label} won Auto Select on validation metrics alone with validation RMSE {_fmt_num(w_rmse)} "
+            f"({pct_better:.1f}% lower than runner-up {str(runner_up.get('model')).replace('_', ' ')} at {_fmt_num(r_rmse)}), "
+            "keeping the held-out test split untouched."
+        )
+    elif isinstance(w_rmse, (int, float)):
+        det_text = (
+            f"{winner_label} ranked #1 strictly on validation RMSE ({_fmt_num(w_rmse)}) "
+            f"among {len(ranking)} candidates, leaving test evaluation isolated."
+        )
+    else:
+        det_text = f"{winner_label} was selected based strictly on validation ranking without using held-out test metrics."
+
+    cand_lines = []
+    for row in ranking[:6]:
+        vm = row.get("validation_metrics") or {}
+        cand_lines.append(
+            f"#{row.get('rank')} {row.get('model')}: val_RMSE={_fmt_num(vm.get('rmse'))}, "
+            f"val_MAE={_fmt_num(vm.get('mae'))}, val_MAPE={_format_pct(vm.get('mape'))}, val_R2={_fmt_num(vm.get('r2'), 4)}"
+        )
+
+    facts = {"winner": winner, "candidate_count": len(ranking), "domain": domain}
+    context_text = (
+        f"MODEL COMPARISON (VALIDATION SPLIT ONLY):\n"
+        f"- Domain: {domain} | Winner: {winner} | Selection metric: {comp_payload['selection_metric']} (validation split only)\n"
+        f"- Margin vs runner-up: {pct_better if pct_better is not None else 'N/A'}%\n"
+        f"- Candidates ({len(ranking)}):\n  " + "\n  ".join(cand_lines)
+    )
+    return (
+        facts,
+        context_text,
+        det_text,
+        "In 2 short sentences using ONLY the validation metrics above, explain why the winner won without mentioning test-set performance.",
+    )
+
+
+def _build_spot_history_diff(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
+    """Build real server-side context comparing two forecast runs."""
+    from ml_engine.history.forecast_history import ForecastHistoryError, get_forecast_run
+
+    run_a_id = str(params.get("run_id_a") or "").strip()
+    run_b_id = str(params.get("run_id_b") or "").strip()
+    if not run_a_id or not run_b_id:
+        raise LLMServiceError("Fields 'run_id_a' and 'run_id_b' are required.", code=400, error_code="missing_run_ids")
+
+    try:
+        rep_a = get_forecast_run(run_a_id)
+        rep_b = get_forecast_run(run_b_id)
+    except ForecastHistoryError as err:
+        raise LLMServiceError(err.message, code=err.code, error_code="run_not_found") from err
+
+    m_a = rep_a.get("metrics") or {}
+    m_b = rep_b.get("metrics") or {}
+    rmse_a, rmse_b = m_a.get("rmse"), m_b.get("rmse")
+    mae_a, mae_b = m_a.get("mae"), m_b.get("mae")
+    r2_a, r2_b = m_a.get("r2"), m_b.get("r2")
+
+    rmse_delta_pct = None
+    if isinstance(rmse_a, (int, float)) and isinstance(rmse_b, (int, float)) and abs(float(rmse_a)) > 1e-9:
+        rmse_delta_pct = round(((float(rmse_b) - float(rmse_a)) / abs(float(rmse_a))) * 100.0, 2)
+
+    changes: list[str] = []
+    if rep_a.get("domain") != rep_b.get("domain"):
+        changes.append(f"domain changed from {rep_a.get('domain')} to {rep_b.get('domain')}")
+    if rep_a.get("model") != rep_b.get("model"):
+        changes.append(f"model changed from {rep_a.get('model')} to {rep_b.get('model')}")
+    if rep_a.get("forecast_type") != rep_b.get("forecast_type"):
+        changes.append(f"type changed from {rep_a.get('forecast_type')} to {rep_b.get('forecast_type')}")
+    if rep_a.get("horizon") != rep_b.get("horizon"):
+        changes.append(f"horizon changed from {rep_a.get('horizon')} to {rep_b.get('horizon')}")
+    if rmse_delta_pct is not None:
+        direction = "improved (lower)" if rmse_delta_pct < 0 else ("increased" if rmse_delta_pct > 0 else "remained equal")
+        changes.append(f"RMSE {direction} by {abs(rmse_delta_pct):.2f}% ({_fmt_num(rmse_a)} vs {_fmt_num(rmse_b)})")
+
+    model_a = str(rep_a.get("model") or "model_a")
+    model_b = str(rep_b.get("model") or "model_b")
+    det_text = (
+        f"Comparing Run A ({model_a.replace('_', ' ')}, {rep_a.get('domain')}) against Run B "
+        f"({model_b.replace('_', ' ')}, {rep_b.get('domain')}): "
+        + ("; ".join(changes) if changes else "both runs share identical configuration settings.")
+    )
+
+    facts = {"model_a": model_a, "model_b": model_b, "same_model": model_a == model_b}
+    context_text = (
+        f"FORECAST RUN COMPARISON:\n"
+        f"- Run A ({run_a_id}): domain={rep_a.get('domain')}, model={model_a}, type={rep_a.get('forecast_type')}, "
+        f"horizon={rep_a.get('horizon')}, selection={rep_a.get('selection_method')}, "
+        f"RMSE={_fmt_num(rmse_a)}, MAE={_fmt_num(mae_a)}, MAPE={_format_pct(m_a.get('mape'))}, R2={_fmt_num(r2_a, 4)}\n"
+        f"- Run B ({run_b_id}): domain={rep_b.get('domain')}, model={model_b}, type={rep_b.get('forecast_type')}, "
+        f"horizon={rep_b.get('horizon')}, selection={rep_b.get('selection_method')}, "
+        f"RMSE={_fmt_num(rmse_b)}, MAE={_fmt_num(mae_b)}, MAPE={_format_pct(m_b.get('mape'))}, R2={_fmt_num(r2_b, 4)}\n"
+        f"- Delta RMSE (B vs A): {rmse_delta_pct if rmse_delta_pct is not None else 'N/A'}%"
+    )
+    return (
+        facts,
+        context_text,
+        det_text,
+        "Summarize in 2 concise sentences what changed between Run A and Run B across settings and metrics.",
+    )
+
+
+def _build_spot_dashboard_insight(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
+    """Build real server-side 'What happened' insight beneath Overview Dashboard KPIs."""
+    from .app_summary_service import get_dashboard_summary
+
+    summary = get_dashboard_summary(recent_limit=5)
+    total_runs = int(summary.get("total_forecast_runs") or 0)
+    latest = summary.get("latest_forecast") or {}
+    metrics = summary.get("latest_metrics") or {}
+    latest_domain = str(summary.get("latest_domain") or latest.get("domain") or "none")
+    latest_model = str(summary.get("latest_model") or latest.get("model") or "none")
+    future_runs = int(summary.get("future_forecast_runs") or 0)
+
+    has_metrics = bool(metrics and any(metrics.get(k) is not None for k in ("rmse", "mae", "mape", "r2")))
+    if total_runs == 0:
+        det_text = (
+            "No forecast runs have been recorded yet. Run a Retail or Electricity forecast "
+            "to populate evaluation KPIs and AI insights."
+        )
+        facts = {"total_runs": 0, "has_metrics": False}
+        context_text = "DASHBOARD STATE:\n- Total forecast runs: 0\n- Latest forecast: none"
+        return facts, context_text, det_text, ""
+
+    det_text = (
+        f"Across {total_runs} recorded forecast run{'s' if total_runs != 1 else ''} ({future_runs} future), "
+        f"the latest run evaluated {latest_domain} demand using {latest_model.replace('_', ' ')} "
+        + (
+            f"with RMSE {_fmt_num(metrics.get('rmse'))}, MAPE {_format_pct(metrics.get('mape'))}, and R² {_fmt_num(metrics.get('r2'), 4)}."
+            if has_metrics
+            else f"({latest.get('forecast_type', 'future')} mode with {latest.get('prediction_count', 0)} forecast points)."
+        )
+    )
+    facts = {"total_runs": total_runs, "has_metrics": has_metrics, "latest_model": latest_model}
+    context_text = (
+        f"DASHBOARD STATE:\n"
+        f"- Total Forecast Runs: {total_runs} (Future forecasts: {future_runs})\n"
+        f"- Latest Run ID: {latest.get('run_id')} | Domain: {latest_domain} | Model: {latest_model} | Type: {latest.get('forecast_type')}\n"
+        f"- Latest RMSE: {_fmt_num(metrics.get('rmse'))} | Latest MAE: {_fmt_num(metrics.get('mae'))} | "
+        f"Latest MAPE: {_format_pct(metrics.get('mape'))} | Latest R2: {_fmt_num(metrics.get('r2'), 4)}\n"
+        f"- Domain distribution: {json.dumps(summary.get('domain_distribution') or {})}"
+    )
+    return (
+        facts,
+        context_text,
+        det_text,
+        "In 2 short plain-English sentences under 'What happened', summarize the latest forecast outcome using ONLY these numbers.",
+    )
+
+
+def generate_spot_summary(
+    spot: str,
+    *,
+    params: dict[str, Any] | None = None,
+    force_regenerate: bool = False,
+) -> dict[str, Any]:
+    """Generate, cache, verify (number + claim check), or fall back for any registered UI LLM spot."""
+    spot_key = str(spot or "").strip().lower()
+    if spot_key not in VALID_SPOT_NAMES:
+        raise LLMServiceError(
+            f"Unsupported LLM spot '{spot}'. Supported: {sorted(VALID_SPOT_NAMES)}.",
+            code=400,
+            error_code="invalid_spot",
+        )
+
+    req_params = params if isinstance(params, dict) else {}
+    builders = {
+        "preprocessing_summary": _build_spot_preprocessing_summary,
+        "compare_winner": _build_spot_compare_winner,
+        "history_diff": _build_spot_history_diff,
+        "dashboard_insight": _build_spot_dashboard_insight,
+    }
+    facts, context_text, deterministic_text, task_instruction = builders[spot_key](req_params)
+    context_hash = hashlib.sha256(context_text.encode("utf-8")).hexdigest()[:16]
+
+    # Empty dashboard state does not call LLM (no runs exist to interpret)
+    if spot_key == "dashboard_insight" and int(facts.get("total_runs") or 0) == 0:
+        return {
+            "spot": spot_key,
+            "text": deterministic_text,
+            "ai_written": False,
+            "provider": "deterministic",
+            "model": None,
+            "fallback_used": True,
+            "fallback_reason": "no_forecast_runs",
+            "cached": False,
+            "response_time_ms": 0.0,
+            "grounding_check": {"passed": True, "flagged": False, "checked_count": 0, "ungrounded_numbers": []},
+            "claim_check": {"passed": True, "flagged": False, "violations": []},
+            "context_key": context_hash,
+        }
+
+    status = get_llm_status()
+    provider = status["provider"]
+    model = status.get("model")
+    cache_key = (spot_key, context_hash, provider, str(model or ""))
+
+    if not force_regenerate and cache_key in _SPOT_CACHE:
+        _SPOT_CACHE.move_to_end(cache_key)
+        cached_item = dict(_SPOT_CACHE[cache_key])
+        cached_item["cached"] = True
+        return cached_item
+
+    spot_lock = _get_spot_lock(cache_key)
+    with spot_lock:
+        if not force_regenerate and cache_key in _SPOT_CACHE:
+            _SPOT_CACHE.move_to_end(cache_key)
+            cached_item = dict(_SPOT_CACHE[cache_key])
+            cached_item["cached"] = True
+            return cached_item
+
+        if provider == "none" or not status.get("reachable"):
+            return {
+                "spot": spot_key,
+                "text": deterministic_text,
+                "ai_written": False,
+                "provider": "deterministic",
+                "model": None,
+                "fallback_used": True,
+                "fallback_reason": "provider_unavailable",
+                "cached": False,
+                "response_time_ms": 0.0,
+                "grounding_check": {"passed": True, "flagged": False, "checked_count": 0, "ungrounded_numbers": []},
+                "claim_check": {"passed": True, "flagged": False, "violations": []},
+                "context_key": context_hash,
+            }
+
+        system_prompt = (
+            "You are SmartXSense Assistant writing a compact grounded summary paragraph. "
+            "Use ONLY numbers and facts explicitly shown in CONTEXT. Never invent rows, imputation, duplicates, "
+            "metrics, or test-set claims. Never call R2 'accuracy'. Keep replies to 2 concise sentences without <think> blocks."
+        )
+        user_prompt = f"{context_text}\n\n{task_instruction}"
+
+        t0 = time.perf_counter()
+        raw_text = None
+        active_provider = "deterministic"
+        active_model = None
+        fallback_reason = None
+
+        try:
+            raw_text, active_provider, active_model = _invoke_selected_provider(
+                [
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_prompt},
+                ],
+                max_tokens=160,
+                raise_on_error=True,
+            )
+        except LLMServiceError as err:
+            fallback_reason = err.error_code
+            raw_text = None
+        elapsed_ms = round((time.perf_counter() - t0) * 1000, 1)
+
+        if not raw_text:
+            return {
+                "spot": spot_key,
+                "text": deterministic_text,
+                "ai_written": False,
+                "provider": "deterministic",
+                "model": None,
+                "fallback_used": True,
+                "fallback_reason": fallback_reason or "provider_failed",
+                "cached": False,
+                "response_time_ms": elapsed_ms,
+                "grounding_check": {"passed": True, "flagged": False, "checked_count": 0, "ungrounded_numbers": []},
+                "claim_check": {"passed": True, "flagged": False, "violations": []},
+                "context_key": context_hash,
+            }
+
+        grounding = verify_reply_numbers(raw_text, context_text)
+        claims = verify_spot_claims(raw_text, spot_key, facts)
+
+        if not grounding["passed"] or not claims["passed"]:
+            reason = "grounding_check_failed" if not grounding["passed"] else "claim_check_failed"
+            logger.warning(
+                "Spot '%s' rejected %s narrative (%s): numbers=%s claims=%s",
+                spot_key,
+                active_provider,
+                reason,
+                grounding.get("ungrounded_numbers"),
+                claims.get("violations"),
+            )
+            return {
+                "spot": spot_key,
+                "text": deterministic_text,
+                "ai_written": False,
+                "provider": "deterministic",
+                "model": None,
+                "fallback_used": True,
+                "fallback_reason": reason,
+                "cached": False,
+                "response_time_ms": elapsed_ms,
+                "grounding_check": grounding,
+                "claim_check": claims,
+                "context_key": context_hash,
+            }
+
+        result = {
+            "spot": spot_key,
+            "text": raw_text,
+            "ai_written": True,
+            "provider": active_provider,
+            "model": active_model,
+            "fallback_used": False,
+            "fallback_reason": None,
+            "cached": False,
+            "response_time_ms": elapsed_ms,
+            "grounding_check": grounding,
+            "claim_check": claims,
+            "context_key": context_hash,
+        }
+        _SPOT_CACHE[cache_key] = dict(result)
+        if len(_SPOT_CACHE) > _SPOT_CACHE_LIMIT:
+            _SPOT_CACHE.popitem(last=False)
+        return result
 
 
 def semantic_match_columns_llm(

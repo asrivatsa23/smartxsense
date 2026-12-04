@@ -5,6 +5,7 @@ import { useToast } from '../common/ToastContext';
 import { KpiGridSkeleton, CardSkeleton } from '../common/Skeleton';
 import { RunningLabel } from '../common/Spinner';
 import EmptyState from '../common/EmptyState';
+import AiSpotSummary from '../llm/AiSpotSummary';
 
 const formatMape = (val) => {
   if (val === undefined || val === null || Number.isNaN(Number(val))) return '—';
@@ -140,6 +141,17 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onRunHisto
               </div>
             ))}
           </div>
+
+          <AiSpotSummary
+            spot="dashboard_insight"
+            title="What Happened"
+            autoLoad={true}
+            params={{
+              domain: data.latest_domain || undefined,
+              latest_run_id: latest?.run_id || undefined,
+            }}
+            signature={`${data.total_forecast_runs ?? 0}:${latest?.run_id || 'empty'}`}
+          />
 
           <div className="sx-grid-2-1">
             <div className="sx-card" style={{ padding: 18 }}>

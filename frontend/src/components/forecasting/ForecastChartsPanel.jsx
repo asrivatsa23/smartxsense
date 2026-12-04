@@ -276,6 +276,7 @@ export default function ForecastChartsPanel({
                   title="Prediction Intervals Explanation"
                   autoLoad={false}
                   triggerLabel="Explain Intervals"
+                  disabled={forecastLoading}
                   params={{
                     domain,
                     model: activeModelKey,

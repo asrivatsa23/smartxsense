@@ -386,8 +386,9 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
 
   // 5. Phase 6: Prediction Intervals (80% / 90% + Explain Intervals) & What-If Scenario (Explain What-If + Regenerate)
   await main.getByRole('group', { name: 'Prediction interval level' }).getByRole('button', { name: '80% PI' }).click();
-  await expect(main.getByLabel('Conformal prediction intervals summary')).toBeVisible({ timeout: 45_000 });
+  await expect(main.getByText(/80% Target · Validation-Calibrated/i)).toBeVisible({ timeout: 45_000 });
   const piSpot = main.locator('[data-llm-spot="intervals_summary"]');
+  await expect(piSpot.getByRole('button', { name: 'Explain Intervals' })).toBeEnabled({ timeout: 15_000 });
   await piSpot.getByRole('button', { name: 'Explain Intervals' }).click();
   await expect(piSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
   await expect(piSpot.getByTestId('spot-scope-caption')).toContainText('Scope: demo_retail');
@@ -397,9 +398,15 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   const whatIfCard = main.getByLabel('What-If scenario analysis');
   await expect(whatIfCard).toBeVisible();
   await expect(whatIfCard.getByText('Recomputed by Fitted Model')).toBeVisible();
-  await whatIfCard.getByRole('button', { name: '▶ Run What-If Scenario' }).click();
-  await expect(whatIfCard.getByText('Mean Difference')).toBeVisible({ timeout: 45_000 });
+  const wfRunBtn = whatIfCard.getByRole('button', { name: '▶ Run What-If Scenario' });
+  await expect(wfRunBtn).toBeEnabled({ timeout: 45_000 });
+  await wfRunBtn.click();
+  // Reset is disabled until the non-empty scenario recomputation completes
+  await expect(whatIfCard.getByRole('button', { name: 'Reset' })).toBeEnabled({ timeout: 45_000 });
+  await expect(wfRunBtn).toBeEnabled({ timeout: 15_000 });
+  await expect(whatIfCard.getByText('Mean Difference')).toBeVisible();
   const wfSpot = whatIfCard.locator('[data-llm-spot="whatif_summary"]');
+  await expect(wfSpot.getByRole('button', { name: 'Explain What-If' })).toBeEnabled({ timeout: 15_000 });
   await wfSpot.getByRole('button', { name: 'Explain What-If' }).click();
   await expect(wfSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
   await expect(wfSpot.getByTestId('spot-scope-caption')).toContainText('Scope: demo_retail');

@@ -288,6 +288,7 @@ export default function WhatIfScenarioPanel({
                 title="What-If Scenario Explanation"
                 autoLoad={false}
                 triggerLabel="Explain What-If"
+                disabled={loading}
                 params={{
                   domain,
                   model: activeModelKey,

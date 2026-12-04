@@ -1,6 +1,7 @@
 import React from 'react';
 import { COLORS, alpha } from '../../styles/theme';
 import { RunningLabel } from '../common/Spinner';
+import AiSpotSummary from '../llm/AiSpotSummary';
 import { formatNumber } from './forecastFormatters';
 
 /**
@@ -240,6 +241,18 @@ export default function DatasetUploadPanel({
               )}
             </div>
           )}
+
+          <AiSpotSummary
+            spot="preprocessing_summary"
+            title="Preprocessing Summary"
+            triggerLabel="Summarize preprocessing"
+            autoLoad={false}
+            params={{
+              dataset_id: uploadedDatasetId || selectedDatasetId || undefined,
+              domain: uploadDomain || 'retail',
+            }}
+            signature={`${uploadedDatasetId || selectedDatasetId || uploadDomain}:${uploadProcess.processed_dataset_id || uploadProcess.processed_rows}:${uploadProcess.train_rows}-${uploadProcess.validation_rows}-${uploadProcess.test_rows}`}
+          />
         </div>
       )}
     </div>

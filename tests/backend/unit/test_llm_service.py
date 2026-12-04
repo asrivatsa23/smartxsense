@@ -24,13 +24,17 @@ import requests
 
 from backend.app.services.llm_service import (
     FORBIDDEN_DRIVER_KEYWORDS,
+    LLM_SPOTS_REGISTRY,
+    _SPOT_CACHE,
     build_grounded_context,
     check_ollama_model_available,
     generate_deterministic_explanation,
     generate_explanation,
+    generate_spot_summary,
     get_llm_status,
     strip_thinking_blocks,
     verify_reply_numbers,
+    verify_spot_claims,
 )
 from backend.app.services.forecast_summary_service import build_forecast_summary
 from backend.app.services.ml_service import _attach_llm_explanation, explain_service
@@ -608,6 +612,316 @@ def test_explain_service_multi_series_labels_and_hybrid_additivity(tmp_path):
     assert res["series_label"] == "Electronics · Delhi"
     rel_diff = abs(res["reconstructed_value"] - res["raw_prediction"]) / max(abs(res["raw_prediction"]), 1.0)
     assert rel_diff <= 1e-3
+
+
+def test_phase5c_spots_registry_validation_and_rate_limit(tmp_path, monkeypatch):
+    """Status lists all LLM spots; POST /api/v1/llm/spot validates payloads and enforces llm rate limit."""
+    _SPOT_CACHE.clear()
+    monkeypatch.setattr(requests, "get", lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("offline")))
+
+    for client in _make_llm_client(tmp_path, LLM_PROVIDER="none", RATE_LIMIT_ENABLED=True, RATE_LIMIT_LLM_MAX=2):
+        status_res = client.get("/api/v1/llm/status")
+        assert status_res.status_code == 200
+        spots = status_res.get_json()["data"]["spots"]
+        spot_ids = {s["id"] for s in spots}
+        assert {"preprocessing_summary", "compare_winner", "history_diff", "dashboard_insight"}.issubset(spot_ids)
+        assert len(spots) == len(LLM_SPOTS_REGISTRY)
+
+        # Validation: non-JSON and unknown spot
+        assert client.post("/api/v1/llm/spot", data="bad", content_type="text/plain").status_code == 400
+        assert client.post("/api/v1/llm/spot", json={"spot": "unknown_spot"}).status_code == 400
+
+        # Reset limiter bucket cleanly and verify max=2 permits r1, r2 and blocks r3 with 429
+        from backend.app.services.rate_limit import get_rate_limiter
+        with client.application.app_context():
+            get_rate_limiter().reset()
+
+        r1 = client.post("/api/v1/llm/spot", json={"spot": "preprocessing_summary", "params": {"domain": "retail", "dataset_id": "demo_retail"}})
+        r2 = client.post("/api/v1/llm/spot", json={"spot": "preprocessing_summary", "params": {"domain": "retail", "dataset_id": "demo_retail"}})
+        r3 = client.post("/api/v1/llm/spot", json={"spot": "preprocessing_summary", "params": {"domain": "retail", "dataset_id": "demo_retail"}})
+        assert r1.status_code == 200
+        assert r2.status_code == 200
+        assert r3.status_code == 429
+
+
+def test_phase5c_spot_preprocessing_summary_success_offline_claim_and_cache(tmp_path, monkeypatch):
+    """Preprocess spot handles Ollama success, caching, force_regenerate, offline fallback & false imputation/drop claims."""
+    _SPOT_CACHE.clear()
+
+    with patch("backend.app.services.llm_service._build_spot_preprocessing_summary") as mock_builder:
+        facts = {
+            "dataset_id": "demo_retail",
+            "filename": "retail_demo.csv",
+            "domain": "retail",
+            "scope_label": "retail_demo.csv (demo_retail) · all stores/series · full preprocessing pipeline",
+            "raw_rows": 1000,
+            "cleaned_rows": 1000,
+            "modelling_rows": 1000,
+            "imputation_applied": False,
+            "missing_values_handled": 0,
+            "duplicates_removed": 0,
+            "duplicate_timestamps_removed": 0,
+            "total_rows_dropped": 0,
+            "features_created_count": 18,
+            "train_rows": 700,
+            "validation_rows": 150,
+            "test_rows": 150,
+        }
+        ctx = (
+            "PREPROCESSING SUMMARY:\n"
+            "- Raw rows: 1000 | Cleaned rows: 1000 | Dropped: 0\n"
+            "- Imputation strategy: none | Duplicates: 0\n"
+            "- Features created: 18 | Splits: train=700, validation=150, test=150"
+        )
+        det = "Preprocessed retail_demo.csv from 1000 raw rows into 18 features (700/150/150). No rows dropped, zero duplicates, no imputation."
+        mock_builder.return_value = (facts, ctx, det, "Summarize preprocessing.")
+
+        post_calls = []
+
+        def fake_get(*a, **kw):
+            resp = MagicMock(status_code=200, content=b"{}")
+            resp.json.return_value = {"models": [{"name": "qwen3.5:4b"}]}
+            return resp
+
+        def fake_post_valid(*a, **kw):
+            post_calls.append(1)
+            resp = MagicMock(status_code=200, text="")
+            resp.json.return_value = {
+                "message": {
+                    "content": "<think>checking numbers</think>Preprocessed 1000 rows into 18 features across 700 train, 150 validation, and 150 test rows with no imputation or dropped rows."
+                }
+            }
+            return resp
+
+        monkeypatch.setattr(requests, "get", fake_get)
+        monkeypatch.setattr(requests, "post", fake_post_valid)
+
+        for client in _make_llm_client(tmp_path, LLM_PROVIDER="ollama"):
+            r1 = client.post("/api/v1/llm/spot", json={"spot": "preprocessing_summary", "params": {"domain": "retail", "dataset_id": "demo_retail"}})
+            assert r1.status_code == 200
+            d1 = r1.get_json()["data"]
+            assert d1["ai_written"] is True
+            assert d1["provider"] == "ollama"
+            assert d1["cached"] is False
+            assert "<think>" not in d1["text"]
+            assert d1["grounding_check"]["passed"] is True
+            assert d1["claim_check"]["passed"] is True
+            assert "retail_demo.csv" in d1["scope"]
+
+            # Cache hit skips provider POST
+            r2 = client.post("/api/v1/llm/spot", json={"spot": "preprocessing_summary", "params": {"domain": "retail", "dataset_id": "demo_retail"}})
+            d2 = r2.get_json()["data"]
+            assert d2["cached"] is True
+            assert len(post_calls) == 1
+
+            # Force regenerate calls provider again and claims false imputation -> rejected to deterministic
+            def fake_post_bad_claim(*a, **kw):
+                post_calls.append(1)
+                resp = MagicMock(status_code=200, text="")
+                resp.json.return_value = {
+                    "message": {"content": "Interpolated 1000 missing values and dropped duplicate rows across 18 features."}
+                }
+                return resp
+
+            monkeypatch.setattr(requests, "post", fake_post_bad_claim)
+            r3 = client.post(
+                "/api/v1/llm/spot",
+                json={"spot": "preprocessing_summary", "params": {"domain": "retail", "dataset_id": "demo_retail"}, "force_regenerate": True},
+            )
+            d3 = r3.get_json()["data"]
+            assert len(post_calls) == 2
+            assert d3["ai_written"] is False
+            assert d3["fallback_used"] is True
+            assert d3["fallback_reason"] == "claim_check_failed"
+            assert "claimed_imputation_when_none" in d3["claim_check"]["violations"]
+            assert d3["text"] == det
+
+            # Offline fallback when Ollama drops
+            monkeypatch.setattr(requests, "get", lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("offline")))
+            r4 = client.post(
+                "/api/v1/llm/spot",
+                json={"spot": "preprocessing_summary", "params": {"domain": "retail", "dataset_id": "demo_retail"}, "force_regenerate": True},
+            )
+            d4 = r4.get_json()["data"]
+            assert d4["ai_written"] is False
+            assert d4["provider"] == "deterministic"
+            assert d4["fallback_reason"] == "provider_unavailable"
+
+    # Explicit row-chain claim check: 'retained all N rows' when rows WERE dropped must fail
+    claims_retained = verify_spot_claims(
+        "The dataset retained all 731 rows after removing 28 warm-up entries across 511 train / 109 validation / 111 test.",
+        "preprocessing_summary",
+        {
+            "raw_rows": 731,
+            "cleaned_rows": 731,
+            "modelling_rows": 703,
+            "total_rows_dropped": 28,
+            "imputation_applied": False,
+            "duplicates_removed": 0,
+        },
+    )
+    assert claims_retained["passed"] is False
+    assert "claimed_all_rows_retained_when_dropped" in claims_retained["violations"]
+
+    # Also test end-to-end mocked reply with total_rows_dropped > 0 claiming 'retained all 731 rows'
+    _SPOT_CACHE.clear()
+    with patch("backend.app.services.llm_service._build_spot_preprocessing_summary") as mock_drop_builder:
+        mock_drop_builder.return_value = (
+            {
+                "scope_label": "retail_demo.csv · all stores · train/val/test",
+                "raw_rows": 731,
+                "cleaned_rows": 731,
+                "modelling_rows": 703,
+                "total_rows_dropped": 28,
+                "imputation_applied": False,
+                "duplicates_removed": 0,
+            },
+            "PREPROCESSING SUMMARY:\n- Scope: retail_demo.csv · all stores · train/val/test\n- Raw: 731 | Cleaned: 731 | Dropped: 28 | Modelling: 703 (492/105/106)",
+            "Row chain: 731 raw -> 731 cleaned -> 28 warm-up dropped -> 703 modelling.",
+            "Describe steps 1-5.",
+        )
+        monkeypatch.setattr(requests, "get", fake_get)
+        monkeypatch.setattr(
+            requests,
+            "post",
+            lambda *a, **kw: MagicMock(
+                status_code=200,
+                json=lambda: {"message": {"content": "Retained all 731 rows while removing 28 warm-up rows, leaving 703 modelling rows."}},
+            ),
+        )
+        for client in _make_llm_client(tmp_path, LLM_PROVIDER="ollama"):
+            contradiction = client.post("/api/v1/llm/spot", json={"spot": "preprocessing_summary", "params": {"domain": "retail"}}).get_json()["data"]
+            assert contradiction["ai_written"] is False
+            assert contradiction["fallback_reason"] == "claim_check_failed"
+            assert "claimed_all_rows_retained_when_dropped" in contradiction["claim_check"]["violations"]
+
+
+def test_phase5c_spot_compare_winner_history_diff_and_dashboard_insight(tmp_path, monkeypatch):
+    """Compare winner, history diff, and dashboard insight cover success, claim failures, number mismatches & caching."""
+    _SPOT_CACHE.clear()
+
+    def fake_get(*a, **kw):
+        resp = MagicMock(status_code=200, content=b"{}")
+        resp.json.return_value = {"models": [{"name": "qwen3.5:4b"}]}
+        return resp
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    for client in _make_llm_client(tmp_path, LLM_PROVIDER="ollama"):
+        # 1. compare_winner: valid vs test-confusion fallback vs cache
+        with patch(
+            "backend.app.services.ml_service.compare_service",
+            return_value={
+                "domain": "retail",
+                "recommended_model": "random_forest",
+                "ranking": [
+                    {"rank": 1, "model": "random_forest", "validation_metrics": {"rmse": 34.12, "mae": 21.5, "mape": 0.08, "r2": 0.72}},
+                    {"rank": 2, "model": "xgboost", "validation_metrics": {"rmse": 37.80, "mae": 24.1, "mape": 0.09, "r2": 0.65}},
+                ],
+            },
+        ):
+            # Claim failure: mentions test set as winner basis
+            monkeypatch.setattr(
+                requests,
+                "post",
+                lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "random_forest won test RMSE at 34.12 over xgboost at 37.80."}}),
+            )
+            bad_cmp = client.post("/api/v1/llm/spot", json={"spot": "compare_winner", "params": {"domain": "retail"}}).get_json()["data"]
+            assert bad_cmp["ai_written"] is False
+            assert bad_cmp["fallback_reason"] == "claim_check_failed"
+            assert "confused_validation_with_test" in bad_cmp["claim_check"]["violations"]
+
+            # Valid grounded validation explanation + cache check
+            monkeypatch.setattr(
+                requests,
+                "post",
+                lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "random_forest won on validation RMSE (34.12 vs xgboost 37.80), keeping test untouched."}}),
+            )
+            ok_cmp = client.post("/api/v1/llm/spot", json={"spot": "compare_winner", "params": {"domain": "retail"}}).get_json()["data"]
+            assert ok_cmp["ai_written"] is True
+            assert ok_cmp["cached"] is False
+            assert "validation split" in ok_cmp["scope"]
+            ok_cmp2 = client.post("/api/v1/llm/spot", json={"spot": "compare_winner", "params": {"domain": "retail"}}).get_json()["data"]
+            assert ok_cmp2["cached"] is True
+
+        # 2. history_diff: valid vs missing model name claim failure
+        run_map = {
+            "run_a": {"run_id": "run_a", "domain": "retail", "model": "random_forest", "forecast_type": "test_evaluation", "horizon": 14, "selection_method": "manual", "metrics": {"rmse": 40.0, "mae": 25.0, "mape": 0.10, "r2": 0.65}},
+            "run_b": {"run_id": "run_b", "domain": "retail", "model": "xgboost", "forecast_type": "test_evaluation", "horizon": 14, "selection_method": "auto_select", "metrics": {"rmse": 36.0, "mae": 22.0, "mape": 0.09, "r2": 0.72}},
+        }
+        with patch("ml_engine.history.forecast_history.get_forecast_run", side_effect=lambda rid: run_map[rid]):
+            monkeypatch.setattr(
+                requests,
+                "post",
+                lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "Metrics improved from 40.0 to 36.0."}}),
+            )
+            bad_hd = client.post("/api/v1/llm/spot", json={"spot": "history_diff", "params": {"run_id_a": "run_a", "run_id_b": "run_b"}}).get_json()["data"]
+            assert bad_hd["ai_written"] is False
+            assert "missing_compared_models" in bad_hd["claim_check"]["violations"]
+
+            monkeypatch.setattr(
+                requests,
+                "post",
+                lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "Switching from random_forest to xgboost lowered RMSE from 40.00 to 36.00 (10.0% lower)."}}),
+            )
+            ok_hd = client.post("/api/v1/llm/spot", json={"spot": "history_diff", "params": {"run_id_a": "run_a", "run_id_b": "run_b"}}).get_json()["data"]
+            assert ok_hd["ai_written"] is True
+            assert ok_hd["grounding_check"]["passed"] is True
+            assert ok_hd["scope"]
+
+        # 3. dashboard_insight: zero-run deterministic + ungrounded number rejection + grounded success
+        with patch("backend.app.services.app_summary_service.get_dashboard_summary", return_value={"total_forecast_runs": 0, "future_forecast_runs": 0}):
+            zero_dash = client.post("/api/v1/llm/spot", json={"spot": "dashboard_insight", "params": {}}).get_json()["data"]
+            assert zero_dash["ai_written"] is False
+            assert zero_dash["fallback_reason"] == "no_forecast_runs"
+
+        with patch(
+            "backend.app.services.app_summary_service.get_dashboard_summary",
+            return_value={
+                "total_forecast_runs": 3,
+                "future_forecast_runs": 1,
+                "latest_domain": "retail",
+                "latest_model": "random_forest",
+                "latest_forecast": {"run_id": "run_3", "domain": "retail", "model": "random_forest", "forecast_type": "test_evaluation"},
+                "latest_metrics": {"rmse": 38.89, "mae": 24.5, "mape": 0.08, "r2": 0.71},
+                "domain_distribution": {"retail": 3},
+            },
+        ):
+            # Ungrounded number 999.99 rejected cleanly
+            monkeypatch.setattr(
+                requests,
+                "post",
+                lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "Latest random_forest scored RMSE 999.99 on retail."}}),
+            )
+            bad_num = client.post("/api/v1/llm/spot", json={"spot": "dashboard_insight", "params": {}}).get_json()["data"]
+            assert bad_num["ai_written"] is False
+            assert bad_num["fallback_reason"] == "grounding_check_failed"
+            assert "999.99" in bad_num["grounding_check"]["ungrounded_numbers"]
+
+            # Leaked raw run ID rejected cleanly
+            monkeypatch.setattr(
+                requests,
+                "post",
+                lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "Latest run af480d1c994f4a1098bcac5016d588c3 scored RMSE 38.89."}}),
+            )
+            bad_id = client.post("/api/v1/llm/spot", json={"spot": "dashboard_insight", "params": {"run_tag": "leak"}}).get_json()["data"]
+            assert bad_id["ai_written"] is False
+            assert bad_id["fallback_reason"] == "claim_check_failed"
+            assert "leaked_run_id" in bad_id["claim_check"]["violations"]
+
+            # Grounded insight succeeds, includes scope, & caches
+            monkeypatch.setattr(
+                requests,
+                "post",
+                lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "What happened: the latest random_forest run scored RMSE 38.89 and R2 0.7100 across 3 runs."}}),
+            )
+            ok_dash = client.post("/api/v1/llm/spot", json={"spot": "dashboard_insight", "params": {}}).get_json()["data"]
+            assert ok_dash["ai_written"] is True
+            assert ok_dash["cached"] is False
+            assert "retail" in ok_dash["scope"]
+            ok_dash2 = client.post("/api/v1/llm/spot", json={"spot": "dashboard_insight", "params": {}}).get_json()["data"]
+            assert ok_dash2["cached"] is True
+
 
 
 

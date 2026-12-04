@@ -11,6 +11,7 @@ from ...services.llm_service import (
     LLMServiceError,
     build_grounded_context,
     chat_with_llm,
+    generate_spot_summary,
     get_llm_status,
     test_llm_connection,
 )
@@ -121,4 +122,38 @@ def llm_chat_route():
         return _llm_error_response(err)
     except Exception:
         logger.exception("Unhandled error in llm_chat_route")
+        return jsonify({"status": "error", "code": 500, "message": "Internal server error"}), 500
+
+
+@llm_bp.post("/spot")
+@auth_required()
+@rate_limit("llm")
+def llm_spot_route():
+    """Generate, cache, verify, or fall back cleanly for embedded UI LLM insight spots."""
+    try:
+        payload = require_json_object()
+        spot = payload.get("spot")
+        if not isinstance(spot, str) or not spot.strip():
+            raise LLMServiceError("Field 'spot' must be a non-empty string.", code=400, error_code="invalid_spot")
+
+        params = payload.get("params")
+        if params is not None and not isinstance(params, dict):
+            raise LLMServiceError("Field 'params' must be a JSON object.", code=400, error_code="invalid_params")
+
+        force_regen = payload.get("force_regenerate", False)
+        if not isinstance(force_regen, bool):
+            raise LLMServiceError("Field 'force_regenerate' must be a boolean.", code=400, error_code="invalid_flag")
+
+        result = generate_spot_summary(
+            spot,
+            params=params or {},
+            force_regenerate=force_regen,
+        )
+        return jsonify({"status": "success", "code": 200, "data": result}), 200
+    except MLError as err:
+        return jsonify({"status": "error", "code": err.code, "message": err.message}), err.code
+    except LLMServiceError as err:
+        return _llm_error_response(err)
+    except Exception:
+        logger.exception("Unhandled error in llm_spot_route")
         return jsonify({"status": "error", "code": 500, "message": "Internal server error"}), 500

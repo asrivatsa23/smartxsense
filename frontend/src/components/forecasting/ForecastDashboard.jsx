@@ -1365,6 +1365,12 @@ export default function ForecastDashboard({
           <AutoSelectExplanationCard
             autoSelectedModel={autoSelectedModel}
             compareData={compareData}
+            domain={domain}
+            datasetId={selectedDatasetId}
+            featuresDir={customFeaturesDir}
+            location={selectedLocation}
+            geoFilters={geoFilters}
+            target={selectedTargetOverride}
           />
         )}
 

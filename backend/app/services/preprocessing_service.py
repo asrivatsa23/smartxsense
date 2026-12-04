@@ -155,6 +155,11 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
             target=eff_target,
             time_column=eff_time,
         )
+        raw_rows_count = int(len(frame))
+        source_duplicates_count = int(frame.duplicated().sum())
+        source_missing_count = int(frame.isna().sum().sum())
+        cleaned_rows_count = int(len(processed))
+        cleaning_dropped_count = int(_removed_rows or 0)
         # Region travels with the existing feature artifact.  It is a declared
         # dataset attribute, not inferred from the source or silently assumed.
         processed["calendar_region"] = options["dataset_region"]
@@ -216,6 +221,23 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
                 "time_column": schema_res.time_column,
                 "column_mapping": schema_res.canonical_mapping,
             }
+            preprocessing_summary = {
+                "raw_rows": raw_rows_count,
+                "cleaned_rows": cleaned_rows_count,
+                "rows_dropped_cleaning": cleaning_dropped_count,
+                "duplicate_rows_in_source": source_duplicates_count,
+                "missing_values_in_source": source_missing_count,
+                "imputation_strategy": options["imputation"],
+                "scaler": options["scaler"],
+                "duplicate_timestamps_removed": int((materialized.get("report") or {}).get("duplicate_timestamps_removed") or 0),
+                "rows_missing_history": int((materialized.get("report") or {}).get("rows_missing_history") or 0),
+                "series_columns": list((materialized.get("report") or {}).get("series_columns") or []),
+                "excluded_columns": list((materialized.get("report") or {}).get("excluded_columns") or []),
+                "features_created_count": len(materialized["feature_names"]),
+                "train_rows": int(materialized["train_rows"]),
+                "validation_rows": int(materialized["validation_rows"]),
+                "test_rows": int(materialized["test_rows"]),
+            }
             lineage = {
                 "lags": list(materialized["feature_names"]),
                 "features_ready": True,
@@ -225,6 +247,7 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
                 "canonical_target": schema_res.canonical_target,
                 "time_column": schema_res.time_column,
                 "column_mapping": schema_res.canonical_mapping,
+                "summary": preprocessing_summary,
             }
         except (FeatureEngineeringError, TimeSeriesSplitError, ValueError, OSError) as exc:
             if features_dir_path is not None and _is_managed_features(features_dir_path):
@@ -242,7 +265,26 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
                     "after cleaning (at least 3 unique timestamps; lag warm-up may remove early rows)."
                 ),
             }
-            lineage = {"lags": [], "features_ready": False, "features_error": str(exc)}
+            lineage = {
+                "lags": [],
+                "features_ready": False,
+                "features_error": str(exc),
+                "summary": {
+                    "raw_rows": raw_rows_count,
+                    "cleaned_rows": cleaned_rows_count,
+                    "rows_dropped_cleaning": cleaning_dropped_count,
+                    "duplicate_rows_in_source": source_duplicates_count,
+                    "missing_values_in_source": source_missing_count,
+                    "imputation_strategy": options["imputation"],
+                    "scaler": options["scaler"],
+                    "duplicate_timestamps_removed": 0,
+                    "rows_missing_history": 0,
+                    "features_created_count": 0,
+                    "train_rows": 0,
+                    "validation_rows": 0,
+                    "test_rows": 0,
+                },
+            }
 
     try:
         record = DatasetPreprocessing(
@@ -268,6 +310,7 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
         "processed_rows": len(processed),
         "features_generated": features,
         "output_file_path": _safe_relative_path(output_path),
+        "preprocessing_summary": lineage.get("summary"),
         **features_payload,
     }
 

@@ -6,6 +6,7 @@ import { COLORS, alpha, modelColor } from '../../styles/theme';
 import TrendValue from '../common/TrendValue';
 import { RunningLabel } from '../common/Spinner';
 import EmptyState from '../common/EmptyState';
+import AiSpotSummary from '../llm/AiSpotSummary';
 import { customTooltipStyle, formatMape, formatNumber, formatTimestamp } from './forecastFormatters';
 
 /**
@@ -206,6 +207,17 @@ export default function ForecastHistoryPanel({
                 </LineChart>
               </ResponsiveContainer>
             )}
+
+            <AiSpotSummary
+              spot="history_diff"
+              title="Run Comparison Summary"
+              autoLoad={true}
+              params={{
+                run_id_a: repA.run_id,
+                run_id_b: repB.run_id,
+              }}
+              signature={`${repA.run_id}::${repB.run_id}`}
+            />
           </div>
         );
       })()}

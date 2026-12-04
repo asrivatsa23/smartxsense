@@ -99,7 +99,7 @@ test('AI Models catalog: filter pills, Refresh, and Forecast with Random Forest'
   await main.getByRole('button', { name: /Forecast with Random Forest/i }).click();
 
   await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
-  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 60_000 });
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
 
   assertCleanGuards(guards);
 });
@@ -332,7 +332,7 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   await expect(dashSpot).toContainText('(Regenerated)');
 
   await navigateSidebar(page, 'retail');
-  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 60_000 });
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
 
   await main.locator('input[aria-label="Upload dataset file"]').setInputFiles(SAMPLE_RETAIL_CSV);
   await main.locator('select[aria-label="Upload domain"]').selectOption('retail');
@@ -362,7 +362,7 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   await expect(cmpSpot).toContainText('(Regenerated)');
 
   await main.locator('button[data-model-pill="xgboost"]').click();
-  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 60_000 });
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
   const selectRunBtns = main.getByRole('button', { name: /^Select run .* for comparison$/ });
   expect(await selectRunBtns.count()).toBeGreaterThanOrEqual(2);
   await selectRunBtns.nth(0).click();

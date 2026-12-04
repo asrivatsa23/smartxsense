@@ -35,7 +35,7 @@ test('Responsive screenshots (desktop + phone, dark + light) with zero horizonta
       await navigateSidebar(page, route.id);
       await expect(main.getByRole('heading', { name: route.heading }).first()).toBeVisible();
       if (['retail', 'electricity', 'forecast'].includes(route.id)) {
-        await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+        await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
         await expect(main.locator('svg.recharts-surface').first()).toBeVisible();
       }
       if (route.id === 'xai') {

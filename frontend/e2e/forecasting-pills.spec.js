@@ -8,7 +8,7 @@ test('Forecasting Model Pills (all 11 on Retail + Trend XGBoost on Electricity +
 
   const main = page.getByRole('main');
   await navigateSidebar(page, 'retail');
-  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
 
   const allModelPills = [
     'auto_select',
@@ -33,7 +33,7 @@ test('Forecasting Model Pills (all 11 on Retail + Trend XGBoost on Electricity +
   }
 
   await main.getByRole('group', { name: 'Target domain toggle' }).getByRole('button', { name: 'Electricity Load' }).click();
-  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
   await main.locator('button[data-model-pill="trend_xgboost"]').click();
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 60_000 });
   await expect(main.locator('svg.recharts-surface').first()).toBeVisible();

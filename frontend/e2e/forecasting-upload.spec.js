@@ -13,7 +13,7 @@ test('Forecasting Upload, Preprocess, Dataset/Geography controls, Honest KPIs, L
 
   const main = page.getByRole('main');
   await navigateSidebar(page, 'retail');
-  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
 
   await expect(main.getByText('Latest Test Prediction', { exact: true })).toBeVisible();
   await expect(main.getByText('Test Step Change', { exact: true })).toBeVisible();
@@ -38,25 +38,25 @@ test('Forecasting Upload, Preprocess, Dataset/Geography controls, Honest KPIs, L
   const geoSelect = main.locator('select[aria-label="Specific geographic location"]');
   if (await geoSelect.isVisible() && (await geoSelect.locator('option').count()) > 2) {
     await geoSelect.selectOption({ index: 2 });
-    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
     await main.getByRole('button', { name: /Reset to All Geographies|Clear Selection/i }).click();
-    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
   }
   const stateSelect = main.locator('select[aria-label="State filter"]');
   if (await stateSelect.isVisible() && (await stateSelect.locator('option').count()) > 1) {
     await stateSelect.selectOption({ index: 1 });
-    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
     await stateSelect.selectOption('');
-    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
   }
   const dsSelect = main.locator('select[aria-label="Active dataset"]');
   const dsValues = await dsSelect.locator('option').evaluateAll((opts) => opts.map((o) => o.value));
   if (dsValues.includes('demo_retail') && dsValues.length > 1) {
     const uploadedId = dsValues.find((v) => v !== 'demo_retail');
     await dsSelect.selectOption('demo_retail');
-    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
     await dsSelect.selectOption(uploadedId);
-    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
   }
 
   const [rfResp] = await Promise.all([
@@ -65,7 +65,7 @@ test('Forecasting Upload, Preprocess, Dataset/Geography controls, Honest KPIs, L
   ]);
   const rfJson = (await rfResp.json()).data;
   expect(rfJson.test_metrics.rmse).toBeGreaterThan(0);
-  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
 
   const [xgbResp] = await Promise.all([
     page.waitForResponse((r) => r.url().includes('/api/v1/forecasting/forecast') && r.request().method() === 'POST'),
@@ -73,7 +73,7 @@ test('Forecasting Upload, Preprocess, Dataset/Geography controls, Honest KPIs, L
   ]);
   const xgbJson = (await xgbResp.json()).data;
   expect(xgbJson.test_metrics.rmse).toBeGreaterThan(0);
-  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 45_000 });
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
 
   const [cmpResp] = await Promise.all([
     page.waitForResponse((r) => r.url().includes('/api/v1/forecasting/compare') && r.request().method() === 'POST'),

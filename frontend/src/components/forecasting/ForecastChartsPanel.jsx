@@ -9,6 +9,7 @@ import { COLORS, alpha, modelColor } from '../../styles/theme';
 import { RunningLabel } from '../common/Spinner';
 import { CardSkeleton } from '../common/Skeleton';
 import EmptyState from '../common/EmptyState';
+import AiSpotSummary from '../llm/AiSpotSummary';
 import { customTooltipStyle, formatNumber, formatTimestamp } from './forecastFormatters';
 
 /**
@@ -21,9 +22,16 @@ export default function ForecastChartsPanel({
   domain,
   model,
   activeModelKey,
+  datasetId,
+  featuresDir,
+  geoFilters,
+  target,
   selectedLocation,
+  forecastData,
   rangedSeries,
   hasChartIntervals,
+  intervalLevel = 0.9,
+  onIntervalLevelChange,
   lastActualPoint,
   chartRange,
   setChartRange,
@@ -43,6 +51,12 @@ export default function ForecastChartsPanel({
   handleRunFutureForecast,
   handleExport,
 }) {
+  const intervalMeta = forecastData?.prediction_intervals;
+  const intervalLevels = intervalMeta?.levels || {};
+  const futureHasIntervals = futureChartData.some((pt) => pt.lowerBound !== null && pt.upperBound !== null);
+  const activeLvlPct = Math.round((intervalLevel || 0.9) * 100);
+  const lvlKey = (intervalLevel || 0.9).toFixed(2);
+  const activeLevelInfo = intervalLevels[lvlKey] || {};
   return (
     <>
       <div ref={sectionForecastRef} className="sx-card" style={{ padding: 24 }}>
@@ -57,10 +71,27 @@ export default function ForecastChartsPanel({
               )}
             </h3>
             <p style={{ fontSize: 12, color: COLORS.text.secondary, margin: '2px 0 0' }}>
-              {rangedSeries.length} points plotted · {hasChartIntervals ? 'Confidence band provided by backend' : 'Intervals not provided by backend for this model'}
+              {rangedSeries.length} points plotted · {hasChartIntervals ? `Split Conformal ${activeLvlPct}% band (validation-calibrated)` : 'Intervals not provided by backend for this model'}
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div className="sx-segmented" role="group" aria-label="Prediction interval level">
+              {[
+                { val: 0.8, label: '80% PI' },
+                { val: 0.9, label: '90% PI' },
+              ].map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  className={`sx-seg-btn ${Math.abs((intervalLevel || 0.9) - opt.val) < 0.01 ? 'is-active' : ''}`}
+                  aria-pressed={Math.abs((intervalLevel || 0.9) - opt.val) < 0.01}
+                  disabled={forecastLoading}
+                  onClick={() => onIntervalLevelChange && onIntervalLevelChange(opt.val)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
             <div className="sx-segmented" role="group" aria-label="Forecast chart date range">
               {[
                 { id: '7d', label: '7d' },
@@ -126,7 +157,7 @@ export default function ForecastChartsPanel({
                   <Area
                     type="monotone"
                     dataKey="intervalBand"
-                    name="Prediction Interval"
+                    name={`Prediction Interval (${activeLvlPct}%)`}
                     stroke="none"
                     fill={alpha(modelColor(activeModelKey), '24')}
                   />
@@ -184,6 +215,82 @@ export default function ForecastChartsPanel({
                 />
               </ComposedChart>
             </ResponsiveContainer>
+
+            {intervalMeta?.available && (
+              <div
+                aria-label="Conformal prediction intervals summary"
+                style={{
+                  marginTop: 14,
+                  padding: '12px 14px',
+                  borderRadius: 10,
+                  background: COLORS.bg.dark,
+                  border: `1px solid ${COLORS.bg.border}`,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ fontSize: 12, fontWeight: 700, color: COLORS.text.primary }}>
+                    Split Conformal Prediction Intervals ({activeLvlPct}% Target · Validation-Calibrated, Test-Measured)
+                  </div>
+                  <div style={{ fontSize: 11.5, color: COLORS.text.muted, fontFamily: 'var(--font-mono)' }}>
+                    ±{formatNumber(intervalMeta.active_half_width)} half-width · Mean test width: {formatNumber(activeLevelInfo.mean_width)} · Calibration n={intervalMeta.calibration_samples}
+                  </div>
+                </div>
+
+                <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+                  {['0.80', '0.90'].map((lv) => {
+                    const row = intervalLevels[lv];
+                    if (!row) return null;
+                    const empPct = row.empirical_test_coverage != null ? (row.empirical_test_coverage * 100).toFixed(1) : 'N/A';
+                    const targPct = Math.round(row.target_coverage * 100);
+                    return (
+                      <div
+                        key={lv}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: 8,
+                          background: alpha(row.meets_target ? COLORS.success : COLORS.warning, '14'),
+                          border: `1px solid ${alpha(row.meets_target ? COLORS.success : COLORS.warning, '44')}`,
+                          fontSize: 12,
+                          color: COLORS.text.primary,
+                        }}
+                      >
+                        <strong>{targPct}% Target:</strong> Test coverage{' '}
+                        <strong style={{ color: row.meets_target ? COLORS.success : COLORS.warning }}>{empPct}%</strong>
+                        {' '}({row.meets_target ? 'Meets target' : 'Falls short'}) · Width {formatNumber(row.mean_width)}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {activeLevelInfo.shortfall_note && (
+                  <div style={{ fontSize: 12, color: activeLevelInfo.meets_target ? COLORS.text.secondary : COLORS.warning }}>
+                    {activeLevelInfo.shortfall_note}
+                  </div>
+                )}
+
+                <AiSpotSummary
+                  spot="intervals_summary"
+                  title="Prediction Intervals Explanation"
+                  autoLoad={false}
+                  triggerLabel="Explain Intervals"
+                  disabled={forecastLoading}
+                  params={{
+                    domain,
+                    model: activeModelKey,
+                    dataset_id: datasetId || undefined,
+                    features_dir: featuresDir || undefined,
+                    location: selectedLocation || undefined,
+                    geo_filters: geoFilters && Object.keys(geoFilters).length > 0 ? geoFilters : undefined,
+                    target: target || undefined,
+                    interval_level: intervalLevel,
+                  }}
+                  signature={`${domain}:${activeModelKey}:${datasetId || 'demo'}:${selectedLocation || 'global'}:${lvlKey}:${intervalMeta.active_half_width}`}
+                />
+              </div>
+            )}
           </div>
         ) : (
           <EmptyState
@@ -352,12 +459,29 @@ export default function ForecastChartsPanel({
           <CardSkeleton height={280} />
         ) : futureChartData.length > 0 ? (
           <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={futureChartData} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
+            <ComposedChart data={futureChartData} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} opacity={0.6} />
               <XAxis dataKey="timestamp" tick={{ fill: COLORS.text.muted, fontSize: 11 }} interval="preserveStartEnd" minTickGap={20} />
               <YAxis tick={{ fill: COLORS.text.muted, fontSize: 11 }} domain={['auto', 'auto']} />
-              <Tooltip contentStyle={customTooltipStyle} formatter={(val) => [formatNumber(val), 'Predicted']} />
+              <Tooltip
+                contentStyle={customTooltipStyle}
+                formatter={(val, name) => {
+                  if (Array.isArray(val)) {
+                    return [`${formatNumber(val[0])} – ${formatNumber(val[1])}`, 'Prediction Interval'];
+                  }
+                  return [formatNumber(val), name];
+                }}
+              />
               <Legend wrapperStyle={{ fontSize: 13, color: COLORS.text.secondary, paddingTop: 10 }} />
+              {futureHasIntervals && (
+                <Area
+                  type="monotone"
+                  dataKey="intervalBand"
+                  name={`Future Interval (${activeLvlPct}%)`}
+                  stroke="none"
+                  fill={alpha(modelColor(futureModel), '24')}
+                />
+              )}
               <Line
                 type="monotone"
                 dataKey="predicted"
@@ -367,7 +491,7 @@ export default function ForecastChartsPanel({
                 dot={{ r: 3 }}
                 activeDot={{ r: 5 }}
               />
-            </LineChart>
+            </ComposedChart>
           </ResponsiveContainer>
         ) : (
           <EmptyState

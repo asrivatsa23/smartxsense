@@ -13,6 +13,7 @@ from ...services.ml_service import (
     future_forecast_service,
     get_history_run_service,
     list_history_service,
+    whatif_service,
 )
 from ...services.rate_limit import rate_limit
 from ..validation import require_json_object
@@ -81,6 +82,21 @@ def compare_route():
         return _error_response(err)
     except Exception:
         logger.exception("Unhandled error in compare_route")
+        return _internal_error()
+
+
+@forecasting_bp.post("/whatif")
+@auth_required()
+@rate_limit("ml")
+def whatif_route():
+    try:
+        payload = require_json_object()
+        result = whatif_service(payload)
+        return jsonify({"status": "success", "code": 200, "data": result}), 200
+    except MLError as err:
+        return _error_response(err)
+    except Exception:
+        logger.exception("Unhandled error in whatif_route")
         return _internal_error()
 
 

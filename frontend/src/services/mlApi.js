@@ -143,6 +143,8 @@ export async function runForecast({
   geoFilters,
   featuresDir,
   predictionLimit = 100,
+  includeIntervals = true,
+  intervalLevel = 0.90,
   selectionMethod,
   forceRetrain = false,
 }) {
@@ -158,6 +160,8 @@ export async function runForecast({
     geo_filters: geoFilters,
     features_dir: targetFeaturesDir,
     prediction_limit: predictionLimit,
+    include_intervals: includeIntervals,
+    interval_level: intervalLevel,
     force_retrain: forceRetrain,
   };
   if (selectionMethod) {
@@ -183,7 +187,18 @@ export async function fetchForecastHistory({ domain, model, limit = 20 } = {}) {
   return parseJsonResponse(response);
 }
 
-export async function runFutureForecast({ domain, model, datasetId, target, location, geoFilters, horizon, featuresDir }) {
+export async function runFutureForecast({
+  domain,
+  model,
+  datasetId,
+  target,
+  location,
+  geoFilters,
+  horizon,
+  featuresDir,
+  includeIntervals = true,
+  intervalLevel = 0.90,
+}) {
   const isDemo = !datasetId || datasetId.startsWith('demo_');
   const targetFeaturesDir = featuresDir || (isDemo ? (DOMAIN_FEATURE_ARTIFACTS[domain] || DOMAIN_FEATURE_ARTIFACTS.retail) : undefined);
   const response = await fetch(`${API_BASE_URL}/api/v1/forecasting/future`, {
@@ -199,6 +214,40 @@ export async function runFutureForecast({ domain, model, datasetId, target, loca
       geo_filters: geoFilters,
       features_dir: targetFeaturesDir,
       horizon,
+      include_intervals: includeIntervals,
+      interval_level: intervalLevel,
+    }),
+  });
+  return parseJsonResponse(response);
+}
+
+export async function runWhatIfScenario({
+  domain,
+  model,
+  datasetId,
+  target,
+  location,
+  geoFilters,
+  featuresDir,
+  changes = {},
+  predictionLimit = 100,
+}) {
+  const isDemo = !datasetId || datasetId.startsWith('demo_');
+  const targetFeaturesDir = featuresDir || (isDemo ? (DOMAIN_FEATURE_ARTIFACTS[domain] || DOMAIN_FEATURE_ARTIFACTS.retail) : undefined);
+  const response = await fetch(`${API_BASE_URL}/api/v1/forecasting/whatif`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      domain,
+      model,
+      dataset_id: datasetId,
+      dataset: datasetId,
+      target,
+      location,
+      geo_filters: geoFilters,
+      features_dir: targetFeaturesDir,
+      changes,
+      prediction_limit: predictionLimit,
     }),
   });
   return parseJsonResponse(response);

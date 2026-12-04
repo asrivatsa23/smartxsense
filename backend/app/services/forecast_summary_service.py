@@ -98,8 +98,8 @@ def _number(value: Any, digits: int = 2) -> str | None:
         return None
 
 
-def build_forecast_summary(record: dict[str, Any]) -> dict[str, Any]:
-    """Produce a concise summary from actual stored run metadata only."""
+def build_forecast_summary(record: dict[str, Any], *, use_llm: bool = True) -> dict[str, Any]:
+    """Produce a concise executive summary using active LLM provider with deterministic fallback."""
     domain = str(record.get("domain") or "forecasting").capitalize()
     model = str(record.get("model") or "model").replace("_", " ").title()
     forecast_type = str(record.get("forecast_type") or "test_evaluation")
@@ -135,7 +135,26 @@ def build_forecast_summary(record: dict[str, Any]) -> dict[str, Any]:
             insights.append(f"Forecast peak period: {derived['forecast_peak_period']}.")
         if derived.get("forecast_low_period"):
             insights.append(f"Forecast low-demand period: {derived['forecast_low_period']}.")
-        return {"facts": facts, "summary": summary, "interpretation": interpretation, "insights": insights}
+        summary_meta = {"provider": "deterministic", "model": None, "fallback_used": True, "summary": summary}
+        if use_llm:
+            try:
+                from .llm_service import generate_report_executive_summary
+                summary_meta = generate_report_executive_summary(
+                    record,
+                    deterministic_summary=summary,
+                    facts=facts,
+                )
+            except Exception:
+                pass
+        return {
+            "facts": facts,
+            "summary": summary_meta["summary"],
+            "interpretation": interpretation,
+            "insights": insights,
+            "summary_provider": summary_meta.get("provider", "deterministic"),
+            "summary_model": summary_meta.get("model"),
+            "fallback_used": bool(summary_meta.get("fallback_used", True)),
+        }
 
     metric_parts = []
     for label, key, suffix in (("RMSE", "rmse", ""), ("MAPE", "mape", "%"), ("R²", "r2", "")):
@@ -177,4 +196,23 @@ def build_forecast_summary(record: dict[str, Any]) -> dict[str, Any]:
         insights.append(f"Highest category: {derived['category_peak']}; lowest category: {derived['category_low']}.")
     if derived.get("seasonal_month_peak") is not None:
         insights.append(f"Available seasonal pattern: highest average in month {derived['seasonal_month_peak']}; lowest in month {derived['seasonal_month_low']}.")
-    return {"facts": facts, "summary": summary, "interpretation": interpretation, "insights": insights}
+    summary_meta = {"provider": "deterministic", "model": None, "fallback_used": True, "summary": summary}
+    if use_llm:
+        try:
+            from .llm_service import generate_report_executive_summary
+            summary_meta = generate_report_executive_summary(
+                record,
+                deterministic_summary=summary,
+                facts=facts,
+            )
+        except Exception:
+            pass
+    return {
+        "facts": facts,
+        "summary": summary_meta["summary"],
+        "interpretation": interpretation,
+        "insights": insights,
+        "summary_provider": summary_meta.get("provider", "deterministic"),
+        "summary_model": summary_meta.get("model"),
+        "fallback_used": bool(summary_meta.get("fallback_used", True)),
+    }

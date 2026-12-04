@@ -8,6 +8,7 @@ import ExplainabilityPage from "./components/xai/ExplainabilityPage";
 import ModelsCatalogPage from "./components/models/ModelsCatalogPage";
 import ReportsPage from "./components/reports/ReportsPage";
 import SystemSettingsPage from "./components/settings/SystemSettingsPage";
+import AskSmartXSenseChat from "./components/llm/AskSmartXSenseChat";
 import { COLORS, alpha, modelColor } from "./styles/theme";
 import useTheme from "./hooks/useTheme";
 import { ToastProvider, useToast } from "./components/common/ToastContext";
@@ -847,6 +848,13 @@ function AppShell() {
 
         <main className="sx-content">{renderPage()}</main>
       </div>
+
+      <AskSmartXSenseChat
+        activePage={active}
+        domain={forecastTarget.domain}
+        recentRuns={recentRuns}
+        onOpenSettings={() => handleSelectPage("settings")}
+      />
     </div>
   );
 }

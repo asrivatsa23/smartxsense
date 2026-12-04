@@ -245,7 +245,7 @@ def _attach_llm_explanation(
 
         domain = payload.get("domain", "retail").lower().strip()
         model_name = res.get("model") or payload.get("model") or "random_forest"
-        metrics = res.get("metrics") or {}
+        metrics = res.get("metrics") or res.get("test_metrics") or {}
         baseline_metrics = res.get("baseline_metrics") or {}
 
         t_shap_start = time.perf_counter()
@@ -1900,6 +1900,40 @@ def _load_or_train_for_shap(
     return None
 
 
+def _build_validation_series_labels(val_df: pd.DataFrame) -> list[str]:
+    """Build per-row store/series labels when validation rows share timestamps."""
+    if val_df.empty or "timestamp" not in val_df.columns:
+        return []
+    if not bool(val_df["timestamp"].duplicated().any()):
+        return []
+
+    candidate_cols = (
+        "store_id", "store", "series_id", "series",
+        "substation", "category", "city", "region", "state", "location",
+    )
+    dim_cols = [
+        c for c in candidate_cols
+        if c in val_df.columns and int(val_df[c].nunique(dropna=True)) > 1
+    ]
+    if not dim_cols:
+        # Fall back to per-timestamp occurrence index when multiple rows share one timestamp
+        occ = val_df.groupby(val_df["timestamp"].astype(str)).cumcount() + 1
+        return [f"Series #{int(n)}" for n in occ.tolist()]
+
+    labels: list[str] = []
+    for _, row in val_df[dim_cols].iterrows():
+        parts: list[str] = []
+        for c in dim_cols:
+            if pd.notna(row[c]):
+                val = str(row[c]).strip()
+                if val and val not in parts:
+                    parts.append(val)
+            if len(parts) >= 2:
+                break
+        labels.append(" · ".join(parts) if parts else "")
+    return labels
+
+
 def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
 
     """Generate SHAP or LIME explanations for tree-based forecasting models."""
@@ -1952,9 +1986,15 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
         if "timestamp" in val_df.columns
         else []
     )
+    sample_series_labels = _build_validation_series_labels(val_df)
     selected_timestamp = (
         sample_timestamps[sample_index]
         if explanation_type == "local" and 0 <= sample_index < len(sample_timestamps)
+        else None
+    )
+    selected_series_label = (
+        sample_series_labels[sample_index]
+        if explanation_type == "local" and 0 <= sample_index < len(sample_series_labels) and sample_series_labels[sample_index]
         else None
     )
 
@@ -2046,6 +2086,14 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
 
             # Linear sum of Shapley values by Additivity Axiom
             hybrid_attributions = {}
+            hybrid_shap_contribs: dict[str, float] = {}
+            hybrid_feature_values: dict[str, Any] = {}
+            hybrid_base_value = 0.0
+            hybrid_shap_sum = 0.0
+            hybrid_raw_pred = 0.0
+            hybrid_pred_demand = 0.0
+            comp_transforms: set[str] = set()
+            has_local_math = False
             for comp, expl in component_explainers.items():
                 c_res = expl.explain_global(val_df) if explanation_type == "global" else expl.explain_local(val_df, sample_index=sample_index)
                 w = norm_weights[comp]
@@ -2053,10 +2101,46 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
                     fname = item["feature"]
                     fimp = float(item["importance"])
                     hybrid_attributions[fname] = hybrid_attributions.get(fname, 0.0) + (w * fimp)
+                if explanation_type == "local":
+                    has_local_math = True
+                    hybrid_base_value += w * float(c_res.get("base_value") or 0.0)
+                    hybrid_shap_sum += w * float(c_res.get("shap_sum") or 0.0)
+                    hybrid_raw_pred += w * float(c_res.get("raw_prediction") or 0.0)
+                    hybrid_pred_demand += w * float(c_res.get("prediction") or 0.0)
+                    comp_transforms.add(str(c_res.get("target_transform") or "none"))
+                    for k, v in (c_res.get("shap_contributions") or {}).items():
+                        hybrid_shap_contribs[k] = hybrid_shap_contribs.get(k, 0.0) + (w * float(v))
+                    if not hybrid_feature_values and isinstance(c_res.get("feature_values"), dict):
+                        hybrid_feature_values = dict(c_res["feature_values"])
 
             sorted_feats = sorted(hybrid_attributions.items(), key=lambda x: x[1], reverse=True)
             features_list = [{"feature": k, "importance": round(v, 4)} for k, v in sorted_feats]
             feature_imp_map = {k: round(v, 4) for k, v in sorted_feats}
+
+            local_extras: dict[str, Any] = {}
+            if has_local_math:
+                import math
+                hybrid_reconstructed = hybrid_base_value + hybrid_shap_sum
+                if comp_transforms == {"log1p"}:
+                    resolved_t = "log1p"
+                    units_str = "log1p"
+                    recon_demand = max(0.0, float(math.expm1(hybrid_reconstructed)))
+                else:
+                    resolved_t = "none" if len(comp_transforms) <= 1 else "mixed"
+                    units_str = "demand_units" if resolved_t == "none" else "mixed"
+                    recon_demand = hybrid_reconstructed
+                local_extras = {
+                    "base_value": round(hybrid_base_value, 6),
+                    "shap_sum": round(hybrid_shap_sum, 6),
+                    "reconstructed_value": round(hybrid_reconstructed, 6),
+                    "raw_prediction": round(hybrid_raw_pred, 6),
+                    "reconstructed_demand_value": round(recon_demand, 6),
+                    "prediction": round(hybrid_pred_demand, 6),
+                    "target_transform": resolved_t,
+                    "model_space_units": units_str,
+                    "shap_contributions": {k: round(v, 6) for k, v in hybrid_shap_contribs.items()},
+                    "feature_values": hybrid_feature_values,
+                }
 
             from ml_engine.explainability.forecast_explainer import generate_natural_language_explanation
             weights_str = " + ".join(f"{c.replace('_', ' ')} ({norm_weights[c]:.1%})" for c in component_explainers)
@@ -2075,7 +2159,10 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
                 "sample_count": len(val_df),
                 "validation_sample_count": len(val_df),
                 "sample_timestamps": sample_timestamps,
+                "sample_series_labels": sample_series_labels,
                 **({"timestamp": selected_timestamp, "sample_index": sample_index} if selected_timestamp is not None or explanation_type == "local" else {}),
+                **({"series_label": selected_series_label, "sample_series_id": selected_series_label} if selected_series_label else {}),
+                **local_extras,
                 "feature_count": len(features_list),
                 "explanation_status": "success",
                 "natural_language_explanation": nl_text,
@@ -2131,8 +2218,12 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
         explanation["forbidden_features_count"] = len(raw_shap_features) - len(clean_features)
         explanation["validation_sample_count"] = len(val_df)
         explanation["sample_timestamps"] = sample_timestamps
+        explanation["sample_series_labels"] = sample_series_labels
         if selected_timestamp is not None and not explanation.get("timestamp"):
             explanation["timestamp"] = selected_timestamp
+        if selected_series_label is not None:
+            explanation["series_label"] = selected_series_label
+            explanation["sample_series_id"] = selected_series_label
         explanation.setdefault("sample_count", len(val_df))
         explanation["consistency_status"] = "VERIFIED"
         return explanation

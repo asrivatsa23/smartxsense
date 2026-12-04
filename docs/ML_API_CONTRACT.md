@@ -288,6 +288,7 @@ File-based metadata store (no prediction arrays).
 When `explanation_type: "local"` and `method: "shap"`, `data` includes:
 
 - `timestamp`: Timestamp of the explained validation row (plus `sample_timestamps` list for all validation rows).
+- `series_label` / `sample_series_labels`: Store, category, city, or series identifier when multiple validation rows share one timestamp.
 - `base_value`: Expected tree output `E[f(x)]` in model space.
 - `shap_sum`: Sum of feature SHAP contributions for the sample.
 - `reconstructed_value`: `base_value + shap_sum` in model space.
@@ -295,6 +296,23 @@ When `explanation_type: "local"` and `method: "shap"`, `data` includes:
 - `target_transform`: `"log1p"` or `"none"`; `model_space_units`: `"log1p"` or `"demand_units"`.
 - `reconstructed_demand_value`: `max(0, expm1(reconstructed_value))` when `target_transform == "log1p"`, otherwise equal to `reconstructed_value`.
 - `prediction`: Forecaster point prediction in original demand units.
+
+---
+
+## 10. Local Ollama & Grounded LLM Chat Endpoints (`/api/v1/llm/*`)
+
+Provider selection obeys `LLM_PROVIDER = ollama | groq | none` (when unset or `auto`: `ollama` if reachable on `OLLAMA_BASE_URL/api/tags`, else `groq` if `GROQ_API_KEY` is configured, else `none`). Default model is `qwen3.5:4b` with `OLLAMA_TIMEOUT_SECONDS >= 120`, `num_ctx=8192`, `keep_alive="30m"`, `think=false`, and `<think>...</think>` stripping.
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| `GET` | `/api/v1/llm/status` | Returns `{ provider, model, reachable, models_installed, message, setup_steps, suggested_command }` |
+| `GET` | `/api/v1/llm/suggestions` | Returns grounded suggested questions from real server-side history & datasets |
+| `POST` | `/api/v1/llm/test` | Performs a live minimal generation handshake (`{ model? }`), switching active runtime Ollama model when valid |
+| `POST` | `/api/v1/llm/chat` | Grounded assistant `{ message, history[], context_ref? }` (`@rate_limit("llm")`) |
+
+- **Request validation (`POST /api/v1/llm/chat`)**: Rejects non-JSON bodies, empty `message`, messages over `2000` characters, or non-list `history` / non-object `context_ref` with HTTP `400`.
+- **Grounding post-check**: Every numeric literal in LLM replies is verified against the server-built context. Chat responses attach `grounding_check: { passed, flagged, checked_count, ungrounded_numbers }`; XAI explanations (`/api/v1/explainability/llm-explanation` `why_forecast` / `explanation`) and report executive summaries automatically fall back to deterministic templates when ungrounded numbers appear or when the provider fails.
+- **Clear non-500 failure responses**: Ollama unreachable (`503`, `ollama serve`), model not pulled (`404`, exact `ollama pull <model>` in `suggested_command` and `message`), and inference timeout (`504`).
 
 Success envelope: `{ "status": "success", "code": 200, "data": {...} }`
 Error envelope: `{ "status": "error", "code": <int>, "message": "..." }`

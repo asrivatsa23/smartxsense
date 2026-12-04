@@ -20,6 +20,9 @@ load_dotenv(_ROOT_DIR / ".env", override=False)
 load_dotenv(_BACKEND_DIR / ".env", override=False)
 
 DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_OLLAMA_MODEL = "qwen3.5:4b"
+DEFAULT_OLLAMA_BASE_URL = "http://localhost:11434"
+DEFAULT_OLLAMA_TIMEOUT_SECONDS = 120
 
 _PLACEHOLDER_SECRETS = frozenset({
     "",
@@ -152,8 +155,13 @@ class Config:
     RATE_LIMIT_ML_MAX = _env_int("RATE_LIMIT_ML_PER_MINUTE", 120)
     RATE_LIMIT_LLM_MAX = _env_int("RATE_LIMIT_LLM_PER_MINUTE", 20)
 
-    # LLM Explanation Layer Configuration
+    # LLM Explanation & Assistant Configuration
+    LLM_PROVIDER = os.getenv("LLM_PROVIDER", "").strip().lower()
     GROQ_API_KEY = os.getenv("GROQ_API_KEY")
     GROQ_MODEL = os.getenv("GROQ_MODEL", DEFAULT_GROQ_MODEL)
-    OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
-    OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:8b")
+    OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", DEFAULT_OLLAMA_BASE_URL)
+    OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", DEFAULT_OLLAMA_MODEL)
+    OLLAMA_TIMEOUT_SECONDS = max(
+        DEFAULT_OLLAMA_TIMEOUT_SECONDS,
+        _env_int("OLLAMA_TIMEOUT_SECONDS", DEFAULT_OLLAMA_TIMEOUT_SECONDS),
+    )

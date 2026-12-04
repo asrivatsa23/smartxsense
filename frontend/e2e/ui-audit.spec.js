@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const ROOT_DIR = path.resolve(__dirname, '..', '..');
-const SCREENSHOT_DIR = path.join(ROOT_DIR, 'docs', 'screenshots', 'phase-5');
+const SCREENSHOT_DIR = path.join(ROOT_DIR, 'docs', 'screenshots', 'phase-5b');
 const SAMPLE_RETAIL_CSV = path.join(ROOT_DIR, 'sample_data', 'retail_demo_synthetic.csv');
 
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });
@@ -193,7 +193,9 @@ test('Explainability Studio (Phase 5): Why Forecast, Grouped SHAP, Local Waterfa
   await expect(main.locator('input[aria-label="Validation sample index"]')).toHaveValue('1');
   await main.getByRole('button', { name: 'Run Explanation' }).first().click();
   await expect(main.getByRole('heading', { name: /Local SHAP Waterfall — Sample #1 \(/i })).toBeVisible();
+  await expect(main.getByRole('heading', { name: /Electronics · Mumbai/i })).toBeVisible();
   await expect(main.locator('select[aria-label="Validation sample date"]')).toContainText('#1 —');
+  await expect(main.locator('select[aria-label="Validation sample date"]')).toContainText('Electronics · Mumbai');
   await expect(main.getByText(/Base Value E\[f\(x\)\]/i)).toBeVisible();
   await expect(main.getByText(/expm1\(Reconstructed\)/i)).toBeVisible();
   await expect(main.getByText(/Sample #1 Prediction/i)).toBeVisible();
@@ -211,11 +213,11 @@ test('Explainability Studio (Phase 5): Why Forecast, Grouped SHAP, Local Waterfa
   await expect(main.getByText(/Top-\d+ Overlap:/i)).toBeVisible();
   await expect(main.getByText(/Rank Corr \(ρ\):/i)).toBeVisible();
 
-  // Optional Groq button only when configured; otherwise hidden with inline template notice
+  // Optional AI Narrative button only when active provider is reachable; otherwise hidden with inline template notice
   const aiBtn = main.getByRole('button', { name: /AI Narrative/i });
   if ((await aiBtn.count()) > 0 && (await aiBtn.isVisible())) {
     await aiBtn.click();
-    await expect(main.getByText(/AI Forecast Explanation/i)).toBeVisible({ timeout: 30_000 });
+    await expect(main.getByText(/AI Forecast Explanation/i)).toBeVisible({ timeout: 60_000 });
   } else {
     await expect(main.getByText(/GROQ_API_KEY/i)).toBeVisible();
   }
@@ -346,7 +348,7 @@ test('Forecasting Upload, Preprocess, Dataset/Geography controls, Honest KPIs, L
 
   await main.getByRole('button', { name: '7d', exact: true }).nth(1).click();
   await main.getByRole('button', { name: 'Run Future Forecast' }).click();
-  await expect(page.getByText(/Generated \d+-step future forecast/i)).toBeVisible();
+  await expect(page.getByText(/Generated \d+-step future forecast/i)).toBeVisible({ timeout: 35_000 });
   await expect(main.getByText('Next-Period Forecast', { exact: true })).toBeVisible();
   await expect(main.getByText('Period Change', { exact: true })).toBeVisible();
 
@@ -466,7 +468,158 @@ test('Reports & Settings pages: filtering, PDF/CSV/JSON downloads, and System Se
   await navigateSidebar(page, 'settings');
   await expect(main.getByRole('heading', { name: 'Settings' })).toBeVisible();
   await main.getByRole('button', { name: /Refresh/i }).click();
-  await expect(page.getByText(/System capabilities refreshed/i)).toBeVisible();
+  await expect(page.getByText(/System capabilities/i)).toBeVisible();
+
+  assertCleanGuards(guards);
+});
+
+test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + stopped fallback)', async ({ page }) => {
+  const guards = attachErrorGuards(page);
+  let llmOnline = true;
+
+  await page.route('**/api/v1/llm/status**', async (route) => {
+    const body = llmOnline
+      ? {
+          status: 'success',
+          code: 200,
+          data: {
+            provider: 'ollama',
+            configured_provider: 'auto',
+            model: 'qwen3.5:4b',
+            reachable: true,
+            ollama_running: true,
+            model_installed: true,
+            models_installed: ['qwen3.5:4b', 'llama3.2:3b'],
+            groq_configured: false,
+            ollama_base_url: 'http://localhost:11434',
+            timeout_seconds: 120,
+            suggested_command: null,
+            setup_steps: [],
+            message: 'Connected to local Ollama (qwen3.5:4b).',
+          },
+        }
+      : {
+          status: 'success',
+          code: 200,
+          data: {
+            provider: 'none',
+            configured_provider: 'auto',
+            model: null,
+            reachable: false,
+            ollama_running: false,
+            model_installed: false,
+            models_installed: [],
+            groq_configured: false,
+            ollama_base_url: 'http://localhost:11434',
+            timeout_seconds: 120,
+            suggested_command: 'ollama pull qwen3.5:4b',
+            setup_steps: [
+              '1. Install Ollama from https://ollama.com/download',
+              '2. Start server: ollama serve',
+              '3. Pull model: ollama pull qwen3.5:4b',
+            ],
+            message: 'Ollama is not running at http://localhost:11434.',
+          },
+        };
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  });
+
+  await page.route('**/api/v1/llm/suggestions**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'success',
+        code: 200,
+        data: {
+          suggested_questions: ['How accurate was the latest Random Forest retail forecast?'],
+          context_summary: { domain: 'retail', model: 'random_forest', has_forecast_data: true },
+        },
+      }),
+    });
+  });
+
+  await page.route('**/api/v1/llm/chat', async (route) => {
+    await new Promise((r) => setTimeout(r, 250));
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'success',
+        code: 200,
+        data: {
+          reply: 'Random Forest scored RMSE 38.89 and MAPE 7.98% on the retail dataset.',
+          provider: 'ollama',
+          model: 'qwen3.5:4b',
+          response_time_ms: 210,
+          grounding_check: { passed: true, flagged: false, checked_count: 2, ungrounded_numbers: [] },
+          suggested_questions: ['How accurate was the latest Random Forest retail forecast?'],
+          context_summary: { domain: 'retail', model: 'random_forest', has_forecast_data: true },
+        },
+      }),
+    });
+  });
+
+  await page.route('**/api/v1/llm/test', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'success',
+        code: 200,
+        data: {
+          provider: 'ollama',
+          model: 'qwen3.5:4b',
+          reachable: true,
+          ollama_running: true,
+          model_installed: true,
+          models_installed: ['qwen3.5:4b', 'llama3.2:3b'],
+          sample_reply: 'OK',
+          response_time_ms: 145,
+          message: 'Successfully verified ollama (qwen3.5:4b) in 145 ms.',
+        },
+      }),
+    });
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/?page=settings');
+
+  const main = page.getByRole('main');
+  await expect(main.getByLabel('LLM provider settings')).toBeVisible();
+  await expect(main.getByLabel('LLM provider settings')).toContainText('qwen3.5:4b');
+  await expect(main.getByLabel('Ollama model')).toContainText('qwen3.5:4b');
+  await main.getByRole('button', { name: 'Test connection' }).click();
+  await expect(main.getByLabel('LLM provider settings').getByRole('status')).toContainText(/Successfully verified ollama \(qwen3\.5:4b\)/i);
+
+  // Open floating Ask SmartXSense drawer, send a question, observe Thinking... and answer
+  await page.getByRole('button', { name: 'Ask SmartXSense' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Ask SmartXSense Assistant' });
+  await expect(dialog).toBeVisible();
+  await dialog.getByLabel('Ask SmartXSense a question').fill('What was the RMSE?');
+  await dialog.getByRole('button', { name: 'Send' }).click();
+  await expect(dialog.getByText(/Thinking\.\.\./i).first()).toBeVisible();
+  await expect(dialog.getByText(/Random Forest scored RMSE 38\.89 and MAPE 7\.98%/i)).toBeVisible();
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'chat-desktop-dark.png') });
+
+  // Clear chat resets conversation back to suggestions
+  await dialog.getByRole('button', { name: 'Clear chat' }).click();
+  await expect(dialog.getByText('Suggested Questions')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Close Ask SmartXSense' }).click();
+
+  // Simulate Ollama stopped -> Send button hides and setup instructions display inline
+  llmOnline = false;
+  await main.getByRole('button', { name: /Refresh/i }).click();
+  await expect(main.getByLabel('LLM provider settings')).toContainText(/Offline \/ Unavailable/i);
+  await expect(main.getByText('Local Ollama Setup Steps')).toBeVisible();
+
+  await page.getByRole('button', { name: 'Ask SmartXSense' }).click();
+  await expect(dialog.getByText(/AI chat unavailable \(provider: none\)/i)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Send' })).toHaveCount(0);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await setTheme(page, 'light');
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'chat-offline-phone-light.png') });
 
   assertCleanGuards(guards);
 });

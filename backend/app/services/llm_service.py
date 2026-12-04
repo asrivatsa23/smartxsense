@@ -1718,12 +1718,23 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
         ):
             violations.append("claimed_duplicates_removed_when_zero")
 
-        did_drop = int(facts.get("total_rows_dropped") or 0) > 0
+        did_drop = (
+            int(facts.get("total_rows_dropped") or 0) > 0
+            or int(facts.get("raw_rows") or 0) > int(facts.get("modelling_rows") or facts.get("raw_rows") or 0)
+        )
         if not did_drop and re.search(
             r"\b(?:dropped|removed)\b[^.\n]{0,25}\brows?\b|\brows?\b[^.\n]{0,25}\b(?:dropped|removed)\b",
             pos_text,
         ):
             violations.append("claimed_rows_dropped_when_zero")
+
+        if did_drop and re.search(
+            r"\b(?:retained|kept|preserved)\s+all(?:\s+\d+)?\s+rows?\b|"
+            r"\ball(?:\s+\d+)?\s+rows?\s+(?:were\s+)?(?:retained|kept|preserved)\b|"
+            r"\b(?:no|zero|0)\s+rows?\s+(?:were\s+)?(?:dropped|removed)\b",
+            text_lower,
+        ):
+            violations.append("claimed_all_rows_retained_when_dropped")
 
     elif spot == "compare_winner":
         winner = str(facts.get("winner") or "").lower().strip()
@@ -1751,6 +1762,8 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
     elif spot == "dashboard_insight":
         if int(facts.get("total_runs") or 0) == 0 and re.search(r"\b(?:rmse|mape|mae|r2)\b", text_lower):
             violations.append("claimed_metrics_when_no_runs")
+        if re.search(r"\b[0-9a-f]{12,}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-", text_lower):
+            violations.append("leaked_run_id")
 
     return {
         "passed": len(violations) == 0,
@@ -1852,21 +1865,32 @@ def _build_spot_preprocessing_summary(params: dict[str, Any]) -> tuple[dict[str,
     raw_rows = summary_data["raw_rows"]
     cleaned_rows = summary_data["cleaned_rows"]
     dropped_clean = summary_data["rows_dropped_cleaning"]
-    warmup_dropped = summary_data["rows_missing_history"]
+    split_total = summary_data["train_rows"] + summary_data["validation_rows"] + summary_data["test_rows"]
+    warmup_flagged = summary_data["rows_missing_history"]
     dups_removed = summary_data["duplicate_timestamps_removed"] + summary_data["duplicate_rows_in_source"]
+    warmup_dropped = max(0, cleaned_rows - summary_data["duplicate_timestamps_removed"] - split_total)
     total_dropped = dropped_clean + warmup_dropped + summary_data["duplicate_timestamps_removed"]
+    modelling_rows = split_total
     imputation_strat = str(summary_data["imputation_strategy"] or "none").lower()
     imputation_applied = imputation_strat not in ("none", "", "false")
-    split_total = summary_data["train_rows"] + summary_data["validation_rows"] + summary_data["test_rows"]
+    series_cols = summary_data.get("series_columns") or []
+    geo_scope = f"by {'/'.join(series_cols)}" if series_cols else "all stores/series"
+    scope_label = f"{filename} ({dataset_id}) · {geo_scope} · full preprocessing pipeline (train/val/test)"
 
     facts = {
         "dataset_id": dataset_id,
         "filename": filename,
         "domain": domain,
+        "scope_label": scope_label,
+        "raw_rows": raw_rows,
+        "cleaned_rows": cleaned_rows,
+        "modelling_rows": modelling_rows,
         "imputation_applied": imputation_applied,
         "missing_values_handled": 0 if not imputation_applied else summary_data["missing_values_in_source"],
         "duplicates_removed": dups_removed,
         "duplicate_timestamps_removed": summary_data["duplicate_timestamps_removed"],
+        "warmup_dropped": warmup_dropped,
+        "rows_missing_history_flagged": warmup_flagged,
         "total_rows_dropped": total_dropped,
         "features_created_count": summary_data["features_created_count"],
         "train_rows": summary_data["train_rows"],
@@ -1876,15 +1900,19 @@ def _build_spot_preprocessing_summary(params: dict[str, Any]) -> tuple[dict[str,
 
     drop_reasons: list[str] = []
     if dropped_clean > 0:
-        drop_reasons.append(f"{dropped_clean} invalid/duplicate cleaning rows")
+        drop_reasons.append(f"{dropped_clean} invalid cleaning rows")
     if summary_data["duplicate_timestamps_removed"] > 0:
         drop_reasons.append(f"{summary_data['duplicate_timestamps_removed']} duplicate timestamps")
     if warmup_dropped > 0:
-        drop_reasons.append(f"{warmup_dropped} warm-up lag rows missing history")
+        drop_reasons.append(f"{warmup_dropped} warm-up rows dropped for lag/rolling features")
     drop_clause = (
-        f"Dropped {total_dropped} rows ({', '.join(drop_reasons)})."
+        f"Dropped {total_dropped} rows ({', '.join(drop_reasons)}), leaving {modelling_rows} modelling rows."
         if total_dropped > 0
-        else "No rows were dropped during cleaning or feature preparation."
+        else (
+            f"Zero rows were dropped across cleaning or lag warm-up ({warmup_flagged} initial rows flagged for incomplete history remained in the {modelling_rows} modelling rows)."
+            if warmup_flagged > 0
+            else f"Zero rows were dropped, leaving all {modelling_rows} rows for modelling."
+        )
     )
     dup_clause = (
         f"Duplicates removed: {dups_removed}."
@@ -1894,30 +1922,33 @@ def _build_spot_preprocessing_summary(params: dict[str, Any]) -> tuple[dict[str,
     imp_clause = (
         f"Applied {imputation_strat} imputation."
         if imputation_applied
-        else "No imputation or interpolation was applied (imputation=none)."
+        else "No dataset imputation or interpolation was applied (imputation=none)."
     )
 
     det_text = (
-        f"Preprocessed {filename} ({domain}) from {raw_rows} raw rows into "
-        f"{summary_data['features_created_count']} model features across chronological splits "
+        f"Row chain for {filename}: {raw_rows} raw rows -> {cleaned_rows} rows after cleaning -> "
+        f"{warmup_dropped} warm-up rows dropped -> {modelling_rows} modelling rows across {summary_data['features_created_count']} features "
         f"({summary_data['train_rows']} train / {summary_data['validation_rows']} validation / {summary_data['test_rows']} test). "
         f"{drop_clause} {dup_clause} {imp_clause}"
     )
 
     context_text = (
-        f"PREPROCESSING SUMMARY:\n"
-        f"- Dataset: {filename} (id={dataset_id}, domain={domain})\n"
-        f"- Raw rows: {raw_rows} | Cleaned rows: {cleaned_rows} | Split total rows: {split_total}\n"
-        f"- Rows dropped during cleaning: {dropped_clean}\n"
-        f"- Duplicate rows removed: {summary_data['duplicate_rows_in_source']} | Duplicate timestamps removed: {summary_data['duplicate_timestamps_removed']}\n"
-        f"- Warm-up lag rows dropped (missing history): {warmup_dropped}\n"
-        f"- Total rows dropped: {total_dropped} ({', '.join(drop_reasons) if drop_reasons else 'none'})\n"
-        f"- Imputation strategy: {imputation_strat} (imputation_applied={imputation_applied})\n"
-        f"- Missing values in source: {summary_data['missing_values_in_source']}\n"
-        f"- Features created: {summary_data['features_created_count']} ({', '.join(summary_data['feature_names'])})\n"
-        f"- Chronological splits: train={summary_data['train_rows']}, validation={summary_data['validation_rows']}, test={summary_data['test_rows']}"
+        f"PREPROCESSING SUMMARY (EXPLICIT ROW CHAIN):\n"
+        f"- Scope: {scope_label}\n"
+        f"- 1. Raw rows in source: {raw_rows}\n"
+        f"- 2. Rows after cleaning: {cleaned_rows} (rows dropped during cleaning: {dropped_clean}; duplicates removed: {dups_removed})\n"
+        f"- 3. Warm-up rows dropped for lag/rolling features: {warmup_dropped} (rows with incomplete initial lag history: {warmup_flagged})\n"
+        f"- 4. Total rows dropped overall: {total_dropped} ({', '.join(drop_reasons) if drop_reasons else '0'})\n"
+        f"- 5. Rows used for modelling: {modelling_rows} -> chronological split: train={summary_data['train_rows']}, validation={summary_data['validation_rows']}, test={summary_data['test_rows']}\n"
+        f"- Imputation strategy: {imputation_strat} (imputation_applied={imputation_applied}) | Missing values in source: {summary_data['missing_values_in_source']}\n"
+        f"- Features created: {summary_data['features_created_count']} ({', '.join(summary_data['feature_names'])})"
     )
-    return facts, context_text, det_text, "Summarize this preprocessing outcome in 2 concise factual sentences without inventing any numbers or steps."
+    return (
+        facts,
+        context_text,
+        det_text,
+        "In 2 short sentences, state the scope and describe steps 1->5 in exact order: raw rows, rows after cleaning, warm-up rows dropped (0 if none), modelling rows, and train/validation/test split sizes. Never contradict the drop count.",
+    )
 
 
 def _build_spot_compare_winner(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
@@ -1976,18 +2007,22 @@ def _build_spot_compare_winner(params: dict[str, Any]) -> tuple[dict[str, Any], 
             f"val_MAE={_fmt_num(vm.get('mae'))}, val_MAPE={_format_pct(vm.get('mape'))}, val_R2={_fmt_num(vm.get('r2'), 4)}"
         )
 
-    facts = {"winner": winner, "candidate_count": len(ranking), "domain": domain}
+    ds_scope = str(params.get("dataset_id") or f"demo_{domain}")
+    geo_scope = str(params.get("location") or "").strip() or "all stores/series"
+    scope_label = f"{ds_scope} · {geo_scope} · validation split"
+
+    facts = {"winner": winner, "candidate_count": len(ranking), "domain": domain, "scope_label": scope_label}
     context_text = (
         f"MODEL COMPARISON (VALIDATION SPLIT ONLY):\n"
-        f"- Domain: {domain} | Winner: {winner} | Selection metric: {comp_payload['selection_metric']} (validation split only)\n"
-        f"- Margin vs runner-up: {pct_better if pct_better is not None else 'N/A'}%\n"
+        f"- Scope: {scope_label} | Selection metric: {comp_payload['selection_metric']}\n"
+        f"- Winner: {winner} | Margin vs runner-up: {pct_better if pct_better is not None else 'N/A'}%\n"
         f"- Candidates ({len(ranking)}):\n  " + "\n  ".join(cand_lines)
     )
     return (
         facts,
         context_text,
         det_text,
-        "In 2 short sentences using ONLY the validation metrics above, explain why the winner won without mentioning test-set performance.",
+        "In 2 short sentences using ONLY the validation metrics above, state the scope and explain why the winner won without mentioning test-set performance.",
     )
 
 
@@ -2037,22 +2072,29 @@ def _build_spot_history_diff(params: dict[str, Any]) -> tuple[dict[str, Any], st
         + ("; ".join(changes) if changes else "both runs share identical configuration settings.")
     )
 
-    facts = {"model_a": model_a, "model_b": model_b, "same_model": model_a == model_b}
+    ds_a = rep_a.get("dataset_id") or f"demo_{rep_a.get('domain')}"
+    ds_b = rep_b.get("dataset_id") or f"demo_{rep_b.get('domain')}"
+    loc_a = rep_a.get("location") or "all stores/series"
+    loc_b = rep_b.get("location") or "all stores/series"
+    split_a = rep_a.get("forecast_type") or "test_evaluation"
+    split_b = rep_b.get("forecast_type") or "test_evaluation"
+    scope_label = f"{ds_a} ({loc_a}, {split_a}) vs {ds_b} ({loc_b}, {split_b})"
+
+    facts = {"model_a": model_a, "model_b": model_b, "same_model": model_a == model_b, "scope_label": scope_label}
     context_text = (
         f"FORECAST RUN COMPARISON:\n"
-        f"- Run A ({run_a_id}): domain={rep_a.get('domain')}, model={model_a}, type={rep_a.get('forecast_type')}, "
-        f"horizon={rep_a.get('horizon')}, selection={rep_a.get('selection_method')}, "
-        f"RMSE={_fmt_num(rmse_a)}, MAE={_fmt_num(mae_a)}, MAPE={_format_pct(m_a.get('mape'))}, R2={_fmt_num(r2_a, 4)}\n"
-        f"- Run B ({run_b_id}): domain={rep_b.get('domain')}, model={model_b}, type={rep_b.get('forecast_type')}, "
-        f"horizon={rep_b.get('horizon')}, selection={rep_b.get('selection_method')}, "
-        f"RMSE={_fmt_num(rmse_b)}, MAE={_fmt_num(mae_b)}, MAPE={_format_pct(m_b.get('mape'))}, R2={_fmt_num(r2_b, 4)}\n"
+        f"- Scope: {scope_label}\n"
+        f"- Run A: domain={rep_a.get('domain')}, model={model_a}, type={split_a}, "
+        f"horizon={rep_a.get('horizon')}, RMSE={_fmt_num(rmse_a)}, MAE={_fmt_num(mae_a)}, MAPE={_format_pct(m_a.get('mape'))}, R2={_fmt_num(r2_a, 4)}\n"
+        f"- Run B: domain={rep_b.get('domain')}, model={model_b}, type={split_b}, "
+        f"horizon={rep_b.get('horizon')}, RMSE={_fmt_num(rmse_b)}, MAE={_fmt_num(mae_b)}, MAPE={_format_pct(m_b.get('mape'))}, R2={_fmt_num(r2_b, 4)}\n"
         f"- Delta RMSE (B vs A): {rmse_delta_pct if rmse_delta_pct is not None else 'N/A'}%"
     )
     return (
         facts,
         context_text,
         det_text,
-        "Summarize in 2 concise sentences what changed between Run A and Run B across settings and metrics.",
+        "In 2 short sentences, note the scope and summarize what changed between Run A and Run B across settings and metrics without printing run IDs.",
     )
 
 
@@ -2074,33 +2116,38 @@ def _build_spot_dashboard_insight(params: dict[str, Any]) -> tuple[dict[str, Any
             "No forecast runs have been recorded yet. Run a Retail or Electricity forecast "
             "to populate evaluation KPIs and AI insights."
         )
-        facts = {"total_runs": 0, "has_metrics": False}
-        context_text = "DASHBOARD STATE:\n- Total forecast runs: 0\n- Latest forecast: none"
+        facts = {"total_runs": 0, "has_metrics": False, "scope_label": "all domains · no runs recorded"}
+        context_text = "DASHBOARD:\n- Scope: all domains · no runs recorded\n- Runs: 0"
         return facts, context_text, det_text, ""
 
+    latest_ds = latest.get("dataset_id") or (f"demo_{latest_domain}" if latest_domain in ("retail", "electricity") else "active_dataset")
+    latest_geo = latest.get("location") or "all stores/series"
+    latest_type = latest.get("forecast_type") or "test_evaluation"
+    scope_label = f"{latest_ds} · {latest_geo} · {latest_type} split"
+    model_pretty = latest_model.replace("_", " ")
+
     det_text = (
-        f"Across {total_runs} recorded forecast run{'s' if total_runs != 1 else ''} ({future_runs} future), "
-        f"the latest run evaluated {latest_domain} demand using {latest_model.replace('_', ' ')} "
+        f"What happened: across {total_runs} runs ({future_runs} future), the latest {model_pretty} run "
+        f"evaluated {latest_domain} demand "
         + (
             f"with RMSE {_fmt_num(metrics.get('rmse'))}, MAPE {_format_pct(metrics.get('mape'))}, and R² {_fmt_num(metrics.get('r2'), 4)}."
             if has_metrics
-            else f"({latest.get('forecast_type', 'future')} mode with {latest.get('prediction_count', 0)} forecast points)."
+            else f"in future mode with {latest.get('prediction_count', 0)} forecast points."
         )
     )
-    facts = {"total_runs": total_runs, "has_metrics": has_metrics, "latest_model": latest_model}
+    facts = {"total_runs": total_runs, "has_metrics": has_metrics, "latest_model": latest_model, "scope_label": scope_label}
     context_text = (
-        f"DASHBOARD STATE:\n"
-        f"- Total Forecast Runs: {total_runs} (Future forecasts: {future_runs})\n"
-        f"- Latest Run ID: {latest.get('run_id')} | Domain: {latest_domain} | Model: {latest_model} | Type: {latest.get('forecast_type')}\n"
-        f"- Latest RMSE: {_fmt_num(metrics.get('rmse'))} | Latest MAE: {_fmt_num(metrics.get('mae'))} | "
-        f"Latest MAPE: {_format_pct(metrics.get('mape'))} | Latest R2: {_fmt_num(metrics.get('r2'), 4)}\n"
-        f"- Domain distribution: {json.dumps(summary.get('domain_distribution') or {})}"
+        f"DASHBOARD:\n"
+        f"- Scope: {scope_label}\n"
+        f"- Latest {model_pretty} run ({latest_domain}, total_runs={total_runs}, future={future_runs}): "
+        f"RMSE={_fmt_num(metrics.get('rmse'))}, MAE={_fmt_num(metrics.get('mae'))}, "
+        f"MAPE={_format_pct(metrics.get('mape'))}, R2={_fmt_num(metrics.get('r2'), 4)}"
     )
     return (
         facts,
         context_text,
         det_text,
-        "In 2 short plain-English sentences under 'What happened', summarize the latest forecast outcome using ONLY these numbers.",
+        "In 2 very short sentences starting with 'What happened:', summarize the latest run using the phrase 'the latest <model> run'. Never include raw run IDs.",
     )
 
 
@@ -2127,12 +2174,14 @@ def generate_spot_summary(
         "dashboard_insight": _build_spot_dashboard_insight,
     }
     facts, context_text, deterministic_text, task_instruction = builders[spot_key](req_params)
+    scope_label = str(facts.get("scope_label") or "")
     context_hash = hashlib.sha256(context_text.encode("utf-8")).hexdigest()[:16]
 
     # Empty dashboard state does not call LLM (no runs exist to interpret)
     if spot_key == "dashboard_insight" and int(facts.get("total_runs") or 0) == 0:
         return {
             "spot": spot_key,
+            "scope": scope_label,
             "text": deterministic_text,
             "ai_written": False,
             "provider": "deterministic",
@@ -2168,6 +2217,7 @@ def generate_spot_summary(
         if provider == "none" or not status.get("reachable"):
             return {
                 "spot": spot_key,
+                "scope": scope_label,
                 "text": deterministic_text,
                 "ai_written": False,
                 "provider": "deterministic",
@@ -2184,7 +2234,7 @@ def generate_spot_summary(
         system_prompt = (
             "You are SmartXSense Assistant writing a compact grounded summary paragraph. "
             "Use ONLY numbers and facts explicitly shown in CONTEXT. Never invent rows, imputation, duplicates, "
-            "metrics, or test-set claims. Never call R2 'accuracy'. Keep replies to 2 concise sentences without <think> blocks."
+            "metrics, run IDs, or test-set claims. Never call R2 'accuracy'. Keep replies to 2 concise sentences without <think> blocks."
         )
         user_prompt = f"{context_text}\n\n{task_instruction}"
 
@@ -2200,7 +2250,7 @@ def generate_spot_summary(
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
-                max_tokens=160,
+                max_tokens=150,
                 raise_on_error=True,
             )
         except LLMServiceError as err:
@@ -2211,6 +2261,7 @@ def generate_spot_summary(
         if not raw_text:
             return {
                 "spot": spot_key,
+                "scope": scope_label,
                 "text": deterministic_text,
                 "ai_written": False,
                 "provider": "deterministic",
@@ -2239,6 +2290,7 @@ def generate_spot_summary(
             )
             return {
                 "spot": spot_key,
+                "scope": scope_label,
                 "text": deterministic_text,
                 "ai_written": False,
                 "provider": "deterministic",
@@ -2254,6 +2306,7 @@ def generate_spot_summary(
 
         result = {
             "spot": spot_key,
+            "scope": scope_label,
             "text": raw_text,
             "ai_written": True,
             "provider": active_provider,

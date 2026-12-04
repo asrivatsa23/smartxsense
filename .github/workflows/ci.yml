@@ -71,6 +71,10 @@ jobs:
 
   frontend-e2e:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1/3, 2/3, 3/3]
     defaults:
       run:
         working-directory: .
@@ -118,15 +122,15 @@ jobs:
         working-directory: frontend
         run: npx playwright install --with-deps chromium --only-shell
 
-      - name: Run Playwright UI audit E2E suite
+      - name: Run Playwright UI audit E2E shard (${{ matrix.shard }})
         working-directory: frontend
-        run: npm run test:e2e
+        run: npx playwright test --shard=${{ matrix.shard }}
 
       - name: Upload Playwright screenshots and report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-ui-artifacts
+          name: playwright-ui-artifacts-shard-${{ strategy.job-index }}
           path: |
             docs/screenshots/
             frontend/playwright-report/

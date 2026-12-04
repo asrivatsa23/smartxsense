@@ -653,6 +653,10 @@ def test_phase5c_spot_preprocessing_summary_success_offline_claim_and_cache(tmp_
             "dataset_id": "demo_retail",
             "filename": "retail_demo.csv",
             "domain": "retail",
+            "scope_label": "retail_demo.csv (demo_retail) · all stores/series · full preprocessing pipeline",
+            "raw_rows": 1000,
+            "cleaned_rows": 1000,
+            "modelling_rows": 1000,
             "imputation_applied": False,
             "missing_values_handled": 0,
             "duplicates_removed": 0,
@@ -702,6 +706,7 @@ def test_phase5c_spot_preprocessing_summary_success_offline_claim_and_cache(tmp_
             assert "<think>" not in d1["text"]
             assert d1["grounding_check"]["passed"] is True
             assert d1["claim_check"]["passed"] is True
+            assert "retail_demo.csv" in d1["scope"]
 
             # Cache hit skips provider POST
             r2 = client.post("/api/v1/llm/spot", json={"spot": "preprocessing_summary", "params": {"domain": "retail", "dataset_id": "demo_retail"}})
@@ -741,6 +746,54 @@ def test_phase5c_spot_preprocessing_summary_success_offline_claim_and_cache(tmp_
             assert d4["ai_written"] is False
             assert d4["provider"] == "deterministic"
             assert d4["fallback_reason"] == "provider_unavailable"
+
+    # Explicit row-chain claim check: 'retained all N rows' when rows WERE dropped must fail
+    claims_retained = verify_spot_claims(
+        "The dataset retained all 731 rows after removing 28 warm-up entries across 511 train / 109 validation / 111 test.",
+        "preprocessing_summary",
+        {
+            "raw_rows": 731,
+            "cleaned_rows": 731,
+            "modelling_rows": 703,
+            "total_rows_dropped": 28,
+            "imputation_applied": False,
+            "duplicates_removed": 0,
+        },
+    )
+    assert claims_retained["passed"] is False
+    assert "claimed_all_rows_retained_when_dropped" in claims_retained["violations"]
+
+    # Also test end-to-end mocked reply with total_rows_dropped > 0 claiming 'retained all 731 rows'
+    _SPOT_CACHE.clear()
+    with patch("backend.app.services.llm_service._build_spot_preprocessing_summary") as mock_drop_builder:
+        mock_drop_builder.return_value = (
+            {
+                "scope_label": "retail_demo.csv · all stores · train/val/test",
+                "raw_rows": 731,
+                "cleaned_rows": 731,
+                "modelling_rows": 703,
+                "total_rows_dropped": 28,
+                "imputation_applied": False,
+                "duplicates_removed": 0,
+            },
+            "PREPROCESSING SUMMARY:\n- Scope: retail_demo.csv · all stores · train/val/test\n- Raw: 731 | Cleaned: 731 | Dropped: 28 | Modelling: 703 (492/105/106)",
+            "Row chain: 731 raw -> 731 cleaned -> 28 warm-up dropped -> 703 modelling.",
+            "Describe steps 1-5.",
+        )
+        monkeypatch.setattr(requests, "get", fake_get)
+        monkeypatch.setattr(
+            requests,
+            "post",
+            lambda *a, **kw: MagicMock(
+                status_code=200,
+                json=lambda: {"message": {"content": "Retained all 731 rows while removing 28 warm-up rows, leaving 703 modelling rows."}},
+            ),
+        )
+        for client in _make_llm_client(tmp_path, LLM_PROVIDER="ollama"):
+            contradiction = client.post("/api/v1/llm/spot", json={"spot": "preprocessing_summary", "params": {"domain": "retail"}}).get_json()["data"]
+            assert contradiction["ai_written"] is False
+            assert contradiction["fallback_reason"] == "claim_check_failed"
+            assert "claimed_all_rows_retained_when_dropped" in contradiction["claim_check"]["violations"]
 
 
 def test_phase5c_spot_compare_winner_history_diff_and_dashboard_insight(tmp_path, monkeypatch):
@@ -787,6 +840,7 @@ def test_phase5c_spot_compare_winner_history_diff_and_dashboard_insight(tmp_path
             ok_cmp = client.post("/api/v1/llm/spot", json={"spot": "compare_winner", "params": {"domain": "retail"}}).get_json()["data"]
             assert ok_cmp["ai_written"] is True
             assert ok_cmp["cached"] is False
+            assert "validation split" in ok_cmp["scope"]
             ok_cmp2 = client.post("/api/v1/llm/spot", json={"spot": "compare_winner", "params": {"domain": "retail"}}).get_json()["data"]
             assert ok_cmp2["cached"] is True
 
@@ -813,6 +867,7 @@ def test_phase5c_spot_compare_winner_history_diff_and_dashboard_insight(tmp_path
             ok_hd = client.post("/api/v1/llm/spot", json={"spot": "history_diff", "params": {"run_id_a": "run_a", "run_id_b": "run_b"}}).get_json()["data"]
             assert ok_hd["ai_written"] is True
             assert ok_hd["grounding_check"]["passed"] is True
+            assert ok_hd["scope"]
 
         # 3. dashboard_insight: zero-run deterministic + ungrounded number rejection + grounded success
         with patch("backend.app.services.app_summary_service.get_dashboard_summary", return_value={"total_forecast_runs": 0, "future_forecast_runs": 0}):
@@ -843,15 +898,27 @@ def test_phase5c_spot_compare_winner_history_diff_and_dashboard_insight(tmp_path
             assert bad_num["fallback_reason"] == "grounding_check_failed"
             assert "999.99" in bad_num["grounding_check"]["ungrounded_numbers"]
 
-            # Grounded insight succeeds & caches
+            # Leaked raw run ID rejected cleanly
             monkeypatch.setattr(
                 requests,
                 "post",
-                lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "Across 3 runs, latest retail random_forest delivered RMSE 38.89 and R2 0.7100."}}),
+                lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "Latest run af480d1c994f4a1098bcac5016d588c3 scored RMSE 38.89."}}),
+            )
+            bad_id = client.post("/api/v1/llm/spot", json={"spot": "dashboard_insight", "params": {"run_tag": "leak"}}).get_json()["data"]
+            assert bad_id["ai_written"] is False
+            assert bad_id["fallback_reason"] == "claim_check_failed"
+            assert "leaked_run_id" in bad_id["claim_check"]["violations"]
+
+            # Grounded insight succeeds, includes scope, & caches
+            monkeypatch.setattr(
+                requests,
+                "post",
+                lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "What happened: the latest random_forest run scored RMSE 38.89 and R2 0.7100 across 3 runs."}}),
             )
             ok_dash = client.post("/api/v1/llm/spot", json={"spot": "dashboard_insight", "params": {}}).get_json()["data"]
             assert ok_dash["ai_written"] is True
             assert ok_dash["cached"] is False
+            assert "retail" in ok_dash["scope"]
             ok_dash2 = client.post("/api/v1/llm/spot", json={"spot": "dashboard_insight", "params": {}}).get_json()["data"]
             assert ok_dash2["cached"] is True
 

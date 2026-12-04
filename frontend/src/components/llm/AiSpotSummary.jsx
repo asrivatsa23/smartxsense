@@ -169,6 +169,14 @@ export default function AiSpotSummary({
       {result && (
         <div style={{ fontSize: 12.8, color: COLORS.text.primary, lineHeight: 1.55 }}>
           {result.text}
+          {result.scope && (
+            <span
+              data-testid="spot-scope-caption"
+              style={{ display: 'block', marginTop: 4, fontSize: 11, color: COLORS.text.muted, fontFamily: 'var(--font-mono)' }}
+            >
+              Scope: {result.scope}
+            </span>
+          )}
           {!result.ai_written && result.fallback_reason && (
             <span style={{ display: 'block', marginTop: 4, fontSize: 11, color: COLORS.text.muted }}>
               Fallback basis ({result.fallback_reason.replace(/_/g, ' ')}) — verified from backend metrics only.

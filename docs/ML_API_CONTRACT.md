@@ -354,23 +354,23 @@ Provider selection obeys `LLM_PROVIDER = ollama | groq | none` (when unset or `a
 
 ## 11. Drift & Error Monitoring (`GET /api/v1/monitoring/drift`)
 
-Computes rolling-window error drift (`RMSE`, `WAPE`, `MAE`, `R²` trends across recorded runs sorted oldest -> newest), residual spike / z-score anomaly detection, and retrain recommendations **strictly from real saved forecast history runs** (or an honest `insufficient_history` state when fewer than two comparable runs exist).
+Computes chronological rolling-window error drift (`RMSE`, `MAE`, `MAPE`, `R²` across evaluated runs sorted oldest -> newest, excluding future forecast runs), anomaly flags (`>= 25%` RMSE jump or z-score `>= 2.0` with `>= 15%` jump, test/validation RMSE ratio `>= 1.50x`, or negative held-out `R²`), and retrain advisories **strictly from real saved forecast history runs** (or an honest `empty` / `insufficient_history` state when fewer than two evaluated runs exist).
 
-- **Query params:** `domain?` (`retail` | `electricity`), `dataset?` (dataset ID), `window?` (rolling window size, `2..20`, default `3`), `limit?` (`5..200`, default `50`).
+- **Query params:** `domain?` (`retail` | `electricity`), `model?` (model slug), `window?` (rolling window size `2..20`, default `3`), `limit?` (`1..100`, default `50`).
 - **Response `data` fields:**
-  - `available` (`bool`), `status` (`"insufficient_history" | "stable" | "watch" | "drift_detected"`), `reason_code`, `message`
-  - `scope`: `{ domain, dataset, window, total_runs_scanned, comparable_runs }`
-  - `summary`: `{ latest_run_id, latest_model, latest_rmse, baseline_rmse, rmse_change_pct, latest_wape_pct, baseline_wape_pct, wape_change_pct, wape_delta_pct, anomaly_count, trend, retrain_recommended, retrain_reason }`
-  - `thresholds`: `{ warn_relative_increase_pct, alert_relative_increase_pct, anomaly_z_threshold, min_runs_required }`
-  - `points`: chronological list of runs with `{ run_id, timestamp, model, dataset, domain, split, rmse, wape_pct, mae, r2, rolling_rmse, rolling_wape_pct, rolling_residual_mean, rolling_residual_std, rmse_z_score, is_anomaly, drift_ratio }`
-  - `anomalies`: subset of `points` where `is_anomaly` is `true`
+  - `domain`, `model`, `rolling_window`, `effective_window`, `total_history_runs`, `evaluated_runs`, `excluded_future_runs`
+  - `status` (`"empty" | "insufficient_history" | "ok"`), `has_sufficient_data` (`bool`), `message`
+  - `summary`: `{ baseline_rmse, latest_rmse, latest_rolling_rmse, rolling_drift_pct, latest_mae, latest_r2, latest_val_test_ratio, anomaly_count }`
+  - `series`: chronological evaluated run list with `{ index, run_id, timestamp, domain, model, dataset_id, rmse, rolling_rmse, mae, rolling_mae, mape, r2, val_rmse, val_test_ratio, drift_vs_baseline_pct, is_anomaly, anomaly_reasons }`
+  - `anomalies`: reverse-chronological flagged anomaly entries `{ run_id, timestamp, domain, model, rmse, baseline_rmse, reasons }`
+  - `retrain_recommendation`: `{ should_retrain, urgency ("none" | "watch" | "recommended"), reason, triggers[] }`
 
 ---
 
 ## 12. OpenAPI 3.0 Spec & Interactive API Explorer
 
 - `GET /api/openapi.json` and `GET /api/v1/openapi.json` return the OpenAPI `3.0.3` JSON specification (`servers`, `components.schemas`, and live path contracts).
-- `GET /api/docs` serves a self-contained interactive HTML API Explorer built cleanly from the OpenAPI JSON endpoint (`Try it out` request runner for GET/POST routes).
+- `GET /api/docs` serves a self-contained interactive HTML API Explorer built cleanly from the OpenAPI JSON endpoint (`Try GET <path>` live request tester for parameterless `GET` endpoints).
 
 Success envelope: `{ "status": "success", "code": 200, "data": {...} }`
 Error envelope: `{ "status": "error", "code": <int>, "message": "..." }`

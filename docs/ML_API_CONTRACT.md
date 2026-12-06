@@ -41,6 +41,8 @@ Train/predict with a single model or hybrid ensemble and receive evaluation metr
 | `features_dir` | String | Yes | — | Relative path to Phase 5C feature directory |
 | `model` | String | Yes | — | `"naive"`, `"seasonal_naive"`, `"arima"`, `"random_forest"`, `"xgboost"`, `"lstm"`, `"cnn_lstm"`, or `"hybrid"` |
 | `prediction_limit` | Integer | No | `100` | Max predictions to return for plotting (range: 1–1000) |
+| `include_intervals` | Boolean | No | `true` (`/forecast`), `false` (`/future`) | Include validation-calibrated split-conformal `lower_bound` / `upper_bound` in `predictions[]` |
+| `interval_level` | Float | No | `0.90` | Target prediction interval coverage level in `(0.50, 1.0)` (e.g. `0.80` or `0.90`) |
 | `n_estimators` | Integer | No | `200` | Tree count for RF / XGBoost |
 | `max_depth` | Integer | No | `null` | Max tree depth |
 | `learning_rate` | Float | No | `0.05` | Learning rate for XGBoost |
@@ -81,23 +83,56 @@ Train/predict with a single model or hybrid ensemble and receive evaluation metr
       "mape": 0.23,
       "r2": 0.72
     },
+    "prediction_intervals": {
+      "available": true,
+      "method": "split_conformal_abs_residual",
+      "calibration_split": "validation",
+      "evaluation_split": "test",
+      "calibration_samples": 164,
+      "active_level": 0.90,
+      "active_half_width": 19.82,
+      "empirical_test_coverage": 0.8963,
+      "mean_width": 39.64,
+      "meets_target": false,
+      "shortfall_note": "Test coverage 89.6% fell short of 90% target by 0.4 pp; calibrated strictly on validation without test retuning.",
+      "levels": {
+        "0.80": { "target_coverage": 0.80, "half_width": 14.12, "empirical_test_coverage": 0.8110, "mean_width": 28.24, "meets_target": true },
+        "0.90": { "target_coverage": 0.90, "half_width": 19.82, "empirical_test_coverage": 0.8963, "mean_width": 39.64, "meets_target": false }
+      }
+    },
     "prediction_count": 100,
     "total_test_predictions": 165,
     "predictions": [
       {
         "timestamp": "2024-07-20T00:00:00+00:00",
         "actual": 80.0,
-        "predicted": 103.9
-      },
-      {
-        "timestamp": "2024-07-29T00:00:00+00:00",
-        "actual": 13.0,
-        "predicted": 13.95
+        "predicted": 103.9,
+        "lower_bound": 84.08,
+        "upper_bound": 123.72
       }
     ]
   }
 }
 ```
+
+#### Split Conformal Interval Calibration Guarantee (Phase 6)
+- Residual quantiles $q_{1-\alpha}$ are calibrated **strictly on validation residuals** (`|y_val - yhat_val|`), never tuned or fitted on test rows, requiring at least `max(20, ceil(1 / alpha) - 1)` validation residuals (`available: false`, `"Not enough calibration data"` when below minimum).
+- Both `0.80` (`80%`) and `0.90` (`90%`) target levels are evaluated on held-out test rows (`empirical_test_coverage`, `mean_width`, `test_coverage_gap`, `meets_target`, `shortfall_note`).
+- `POST /api/v1/forecasting/future` also supports `include_intervals: true` & `interval_level` to populate `lower_bound` / `upper_bound` on out-of-sample future horizons. **Horizon Caveat**: future intervals use **one-step validation residuals** (`interval_basis: "one_step_validation_residual"`, `horizon_calibrated: false`) — giving constant width across horizon steps unless horizon-specific calibration exists; multi-step uncertainty may widen with horizon.
+
+---
+
+## 1B. What-If / Scenario Analysis Endpoint
+
+Recompute forecasts using the **real fitted model** under user feature overrides (never heuristics or scalar multipliers).
+
+- **HTTP Method**: `POST`
+- **URL**: `/api/v1/forecasting/whatif` (`@auth_required()`, `@rate_limit("ml")`, `require_json_object()`)
+- **Semantics**: Retrospective sensitivity check on the held-out test period showing how the fitted model responds to feature overrides (non-causal).
+- **Request**: `{ "domain": "retail", "model": "random_forest", "dataset_id": "demo_retail", "location": "Agra", "changes": { "promo": { "mode": "set", "value": 1 }, "temperature": { "mode": "add", "value": -3 } } }`
+- **Supported change modes**: `"set"` (exact numeric value), `"pct_delta"` (percentage change, e.g. `-15` for `-15%`), `"add"` (additive offset).
+- **Supported models**: `random_forest`, `xgboost`, `trend_xgboost`, `hybrid`, `lstm`, `cnn_lstm`. Pure univariate models (`naive`, `seasonal_naive`, `arima`, `sarima`) return `400` explaining that they ignore exogenous/feature overrides.
+- **Response (`200 OK`)**: `{ recomputed_by_model: true, editable_features[], applied_changes[], summary: { point_count, base_mean, scenario_mean, mean_delta, mean_pct_delta, min_delta, max_delta, max_abs_delta }, series: [{ timestamp, base_predicted, scenario_predicted, delta, pct_delta }], top_model_features[] }`.
 
 ---
 
@@ -309,7 +344,7 @@ Provider selection obeys `LLM_PROVIDER = ollama | groq | none` (when unset or `a
 | `GET` | `/api/v1/llm/suggestions` | Returns grounded suggested questions from real server-side history & datasets |
 | `POST` | `/api/v1/llm/test` | Performs a live minimal generation handshake (`{ model? }`), switching active runtime Ollama model when valid |
 | `POST` | `/api/v1/llm/chat` | Grounded assistant `{ message, history[], context_ref? }` (`@rate_limit("llm")`) |
-| `POST` | `/api/v1/llm/spot` | Cached, number- and claim-checked insight spots (`{ spot, params?, force_regenerate? }`, `@rate_limit("llm")`) returning `{ spot, scope, text, ai_written, provider, model, fallback_used, fallback_reason, cached, response_time_ms, grounding_check, claim_check }` for `preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight` |
+| `POST` | `/api/v1/llm/spot` | Cached, number- and claim-checked insight spots (`{ spot, params?, force_regenerate? }`, `@rate_limit("llm")`) returning `{ spot, scope, text, ai_written, provider, model, fallback_used, fallback_reason, cached, response_time_ms, grounding_check, claim_check }` for `preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight`, `intervals_summary`, `whatif_summary` |
 
 - **Request validation (`POST /api/v1/llm/chat`)**: Rejects non-JSON bodies, empty `message`, messages over `2000` characters, or non-list `history` / non-object `context_ref` with HTTP `400`.
 - **Grounding post-check**: Every numeric literal in LLM replies is verified against the server-built context. Chat responses attach `grounding_check: { passed, flagged, checked_count, ungrounded_numbers }`; XAI explanations (`/api/v1/explainability/llm-explanation` `why_forecast` / `explanation`) and report executive summaries automatically fall back to deterministic templates when ungrounded numbers appear or when the provider fails.

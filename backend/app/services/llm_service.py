@@ -127,6 +127,22 @@ LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
         "fallback": "Deterministic run metadata executive summary",
     },
     {
+        "id": "intervals_summary",
+        "name": "Prediction Intervals Explanation",
+        "page": "Retail / Electricity / Forecasts -> Confidence Band",
+        "endpoint": "/api/v1/llm/spot",
+        "cache": "Cached per model, scope & confidence level (Regenerate supported)",
+        "fallback": "Deterministic interval width & test-coverage shortfall summary",
+    },
+    {
+        "id": "whatif_summary",
+        "name": "What-If Scenario Explanation",
+        "page": "Retail / Electricity / Forecasts -> What-If Analysis",
+        "endpoint": "/api/v1/llm/spot",
+        "cache": "Cached per model, scope & feature overrides (Regenerate supported)",
+        "fallback": "Deterministic scenario delta & driver explanation",
+    },
+    {
         "id": "chat_assistant",
         "name": "Ask SmartXSense Chat",
         "page": "Every page (floating drawer)",
@@ -135,7 +151,14 @@ LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
         "fallback": "Inline setup steps when provider=none",
     },
 )
-VALID_SPOT_NAMES = frozenset({"preprocessing_summary", "compare_winner", "history_diff", "dashboard_insight"})
+VALID_SPOT_NAMES = frozenset({
+    "preprocessing_summary",
+    "compare_winner",
+    "history_diff",
+    "dashboard_insight",
+    "intervals_summary",
+    "whatif_summary",
+})
 
 
 class LLMServiceError(Exception):
@@ -810,6 +833,7 @@ _URL_RE = re.compile(r"https?://\S+")
 def _extract_numeric_tokens(text: str) -> list[tuple[str, float]]:
     """Extract numeric tokens outside identifiers/URLs as ``(raw_token, float_value)``."""
     sanitized = _URL_RE.sub(" ", str(text or ""))
+    sanitized = re.sub(r"\+/\-|±", " ", sanitized)
     tokens: list[tuple[str, float]] = []
     for match in _NUMBER_TOKEN_RE.finditer(sanitized):
         raw = match.group(0)
@@ -1700,7 +1724,7 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
 
     # Remove negated phrases (including 'no X or Y' / 'without X, Y, or Z' within a clause) before checking positive claims
     pos_text = re.sub(
-        r"\b(?:no|not|without|zero|0|none|neither)\b[^.;!\n]{0,70}",
+        r"(?<![.\d])\b(?:no|not|without|zero|none|neither)\b[^.;!\n]{0,70}",
         " ",
         text_lower,
     )
@@ -1764,6 +1788,31 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
             violations.append("claimed_metrics_when_no_runs")
         if re.search(r"\b[0-9a-f]{12,}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-", text_lower):
             violations.append("leaked_run_id")
+
+    elif spot == "intervals_summary":
+        if facts.get("available") and facts.get("meets_target") is False:
+            if re.search(r"\b(?:met|exceeded|achieved|reached|hit)\b[^.\n]{0,30}\btarget\b", pos_text):
+                violations.append("claimed_interval_target_met_when_shortfall")
+
+    elif spot == "whatif_summary":
+        changed = [str(f).lower().strip() for f in (facts.get("changed_features") or []) if f]
+        if changed and not any((c in text_lower or c.replace("_", " ") in text_lower) for c in changed):
+            violations.append("missing_changed_feature")
+        # Reject causal claims (allowing explicit disclaimers such as 'non-causal' or 'not causal')
+        no_non_causal = re.sub(r"\b(?:non-causal|non\s+causal|not\s+(?:a\s+)?causal)\b", " ", text_lower)
+        if re.search(r"\b(?:because|caused?|causes|causing|tree\s+split\s+weights?|causal)\b", no_non_causal):
+            violations.append("wrong_causal_claim_whatif")
+        if not facts.get("has_driver_numbers") and re.search(
+            r"\b(?:contributed?|contribution|importance\s+(?:weight|score)|driver\s+(?:weight|score))\b",
+            pos_text,
+        ):
+            violations.append("ungrounded_driver_claim")
+        mean_delta = facts.get("mean_delta")
+        if isinstance(mean_delta, (int, float)):
+            if mean_delta < -1e-6 and re.search(r"\b(?:forecast|demand|sales)\b[^.\n]{0,35}\b(?:increased|rose|higher|went up)\b", pos_text):
+                violations.append("wrong_scenario_direction")
+            elif mean_delta > 1e-6 and re.search(r"\b(?:forecast|demand|sales)\b[^.\n]{0,35}\b(?:decreased|dropped|fell|lower|went down)\b", pos_text):
+                violations.append("wrong_scenario_direction")
 
     return {
         "passed": len(violations) == 0,
@@ -2151,6 +2200,199 @@ def _build_spot_dashboard_insight(params: dict[str, Any]) -> tuple[dict[str, Any
     )
 
 
+def _build_spot_intervals_summary(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
+    """Build real server-side context explaining prediction interval width & coverage."""
+    import pandas as pd
+    from ml_engine.evaluation.conformal import calibrate_split_conformal, evaluate_conformal_on_test
+    from ml_engine.models.artifact_store import predict_with_fitted_model
+    from ml_engine.models.trainer import DOMAIN_TARGET_MAP
+    from .ml_service import _obtain_fitted_model_for_inference, _parse_interval_options, compare_service, resolve_dynamic_features_and_context
+
+    domain = str(params.get("domain") or "retail").lower().strip()
+    if domain not in ("retail", "electricity"):
+        domain = "retail"
+    _, interval_level = _parse_interval_options(params, default_include=True)
+
+    payload: dict[str, Any] = {"domain": domain}
+    for key in ("dataset_id", "features_dir", "target", "location", "geo_filters"):
+        if params.get(key) is not None:
+            payload[key] = params[key]
+
+    raw_model = str(params.get("model") or "").lower().strip()
+    if not raw_model or raw_model == "auto_select":
+        comp_res = compare_service(payload)
+        model_name = str(comp_res.get("recommended_model") or "random_forest")
+    else:
+        model_name = "naive" if raw_model == "baseline" else raw_model
+
+    try:
+        features_dir, dataset_ctx = resolve_dynamic_features_and_context(payload)
+        target_col = DOMAIN_TARGET_MAP[domain]
+        train_df = pd.read_parquet(features_dir / "train.parquet")
+        val_df = pd.read_parquet(features_dir / "validation.parquet")
+        test_df = pd.read_parquet(features_dir / "test.parquet")
+        model, _, _, _ = _obtain_fitted_model_for_inference(
+            domain=domain,
+            model_name=model_name,
+            features_dir=features_dir,
+            order=tuple(params.get("order", [1, 1, 1])),
+            seasonal_order=tuple(params["seasonal_order"]) if params.get("seasonal_order") is not None else None,
+            training_window=int(params["training_window"]) if params.get("training_window") is not None else None,
+            n_estimators=int(params.get("n_estimators", 200)),
+            max_depth=int(params["max_depth"]) if params.get("max_depth") is not None else None,
+            learning_rate=float(params.get("learning_rate", 0.05)),
+            force_retrain=False,
+        )
+        preds = predict_with_fitted_model(
+            model_key=model_name,
+            model=model,
+            domain=domain,
+            target_column=target_col,
+            train_df=train_df,
+            val_df=val_df,
+            test_df=test_df,
+        )
+        val_pred = preds["val_pred"]
+        test_pred = preds["test_pred"]
+        val_targets = val_df.loc[val_pred.index, target_col]
+        test_targets = test_df.loc[test_pred.index, target_col]
+        cal = calibrate_split_conformal(val_targets, val_pred, active_level=interval_level)
+        summary = evaluate_conformal_on_test(cal, test_targets, test_pred)
+    except Exception as err:
+        raise LLMServiceError(f"Prediction interval context unavailable: {err}", code=400, error_code="intervals_unavailable") from err
+
+    ds_scope = dataset_ctx.get("dataset_id") or f"demo_{domain}"
+    geo_scope = dataset_ctx.get("geography_label") or str(params.get("location") or "").strip() or "all stores/series"
+    scope_label = f"{ds_scope} · {geo_scope} · validation-calibrated, test-measured split"
+
+    if not summary.get("available"):
+        det_text = str(summary.get("message") or f"Not enough calibration data for {model_name.replace('_', ' ')} intervals.")
+        return (
+            {"available": False, "scope_label": scope_label},
+            f"PREDICTION INTERVALS:\n- Scope: {scope_label}\n- Status: unavailable ({det_text})",
+            det_text,
+            "",
+        )
+
+    lv_pct = int(round(interval_level * 100))
+    half_w = float(summary.get("active_half_width") or 0.0)
+    mean_w = float(summary.get("mean_width") or (half_w * 2))
+    emp_cov = summary.get("empirical_test_coverage")
+    emp_pct = round(float(emp_cov) * 100.0, 1) if emp_cov is not None else None
+    meets = bool(summary.get("meets_target"))
+    model_pretty = model_name.replace("_", " ")
+
+    cov_phrase = (
+        f"Test coverage reached {emp_pct:.1f}% ({'meeting' if meets else 'short of'} the {lv_pct}% target; "
+        f"{'within target bounds' if meets else 'possible temporal shift between validation and test'})."
+        if emp_pct is not None
+        else f"Calibrated from {summary.get('calibration_samples')} validation residuals."
+    )
+    det_text = (
+        f"The {lv_pct}% conformal band for {model_pretty} spans roughly ±{_fmt_num(half_w)} units "
+        f"(average total width {_fmt_num(mean_w)} units), indicating expected forecast uncertainty. {cov_phrase}"
+    )
+
+    facts = {
+        "available": True,
+        "meets_target": meets,
+        "target_pct": lv_pct,
+        "scope_label": scope_label,
+    }
+    context_text = (
+        f"PREDICTION INTERVALS (SPLIT CONFORMAL ON VALIDATION RESIDUALS):\n"
+        f"- Scope: {scope_label}\n"
+        f"- Model: {model_name} | Target level: {lv_pct}% | Calibration samples: {summary.get('calibration_samples')}\n"
+        f"- Half-width (+/-): {_fmt_num(half_w)} | Mean interval width on test: {_fmt_num(mean_w)} | Test samples: {summary.get('test_samples')}\n"
+        f"- Empirical test coverage: {emp_pct if emp_pct is not None else 'N/A'}% | Meets {lv_pct}% target: {meets}"
+    )
+    return (
+        facts,
+        context_text,
+        det_text,
+        f"In 2 short sentences using ONLY these numbers, explain how wide the {lv_pct}% interval range is, what that width means operationally, and whether test coverage met the target.",
+    )
+
+
+def _build_spot_whatif_summary(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
+    """Build real server-side context explaining What-If feature overrides and real-model deltas."""
+    from .ml_service import whatif_service
+
+    try:
+        wf = whatif_service(params)
+    except Exception as err:
+        raise LLMServiceError(f"What-If analysis unavailable: {err}", code=400, error_code="whatif_unavailable") from err
+
+    ds_ctx = wf.get("dataset_context") or {}
+    ds_scope = ds_ctx.get("dataset_id") or f"demo_{wf.get('domain', 'retail')}"
+    geo_scope = ds_ctx.get("geography_label") or str(params.get("location") or "").strip() or "all stores/series"
+    scope_label = f"{ds_scope} · {geo_scope} · {wf.get('split', 'test')} scenario split"
+
+    applied = wf.get("applied_changes") or []
+    summary = wf.get("summary") or {}
+    changed_names = [c["feature"] for c in applied]
+    model_pretty = str(wf.get("model") or "model").replace("_", " ")
+
+    base_m = float(summary.get("base_mean") or 0.0)
+    scen_m = float(summary.get("scenario_mean") or 0.0)
+    mean_d = float(summary.get("mean_delta") or 0.0)
+    mean_pct = float(summary.get("mean_pct_delta") or 0.0)
+
+    if not applied:
+        det_text = (
+            f"No feature overrides are applied for {model_pretty}; scenario predictions match "
+            f"the baseline average of {_fmt_num(base_m)} units."
+        )
+        facts = {"changed_features": [], "mean_delta": 0.0, "scope_label": scope_label}
+        context_text = f"WHAT-IF SCENARIO:\n- Scope: {scope_label}\n- Model: {wf.get('model')}\n- Overrides: none | Base mean: {_fmt_num(base_m)}"
+        return facts, context_text, det_text, "State in 1 sentence that no overrides are active and predictions match the baseline."
+
+    override_desc = ", ".join(
+        f"{c['feature']} adjusted from baseline mean {_fmt_num(c['base_mean'])} to scenario value {_fmt_num(c['scenario_mean'])} (mode={c['mode']} {c['value']})"
+        for c in applied
+    )
+    direction_word = "increased" if mean_d > 1e-6 else ("decreased" if mean_d < -1e-6 else "remained unchanged at")
+    det_text = (
+        f"In this retrospective sensitivity check across {summary.get('point_count')} rows of the test split, "
+        f"when {override_desc}, the {model_pretty} output shifted from {_fmt_num(base_m)} to {_fmt_num(scen_m)} "
+        f"(mean delta {'+' if mean_d >= 0 else ''}{_fmt_num(mean_d)}, {'+' if mean_pct >= 0 else ''}{mean_pct:.2f}%; "
+        f"forecasts {direction_word}; non-causal sensitivity view)."
+    )
+
+    changed_set = {str(n).lower() for n in changed_names}
+    matching_drivers = [
+        t for t in (wf.get("top_model_features") or [])
+        if str(t.get("feature") or "").lower() in changed_set
+    ]
+    has_driver_numbers = len(matching_drivers) > 0
+    facts = {
+        "changed_features": changed_names,
+        "mean_delta": mean_d,
+        "scope_label": scope_label,
+        "has_driver_numbers": has_driver_numbers,
+    }
+    driver_line = ""
+    if has_driver_numbers:
+        top_feats = ", ".join(f"{t['feature']}={_fmt_num(t['importance'], 3)}" for t in matching_drivers[:3])
+        driver_line = f"\n- Feature importance rank score in context (non-causal): {top_feats}"
+
+    context_text = (
+        f"WHAT-IF RETROSPECTIVE SENSITIVITY CHECK (NON-CAUSAL, TEST SPLIT):\n"
+        f"- Scope: {scope_label}\n"
+        f"- Model: {wf.get('model')} | Rows evaluated and modified: {summary.get('point_count')}\n"
+        f"- Feature overrides: {override_desc}\n"
+        f"- Base mean prediction: {_fmt_num(base_m)} | Scenario mean prediction: {_fmt_num(scen_m)} | "
+        f"Mean delta: {'+' if mean_d >= 0 else ''}{_fmt_num(mean_d)} ({'+' if mean_pct >= 0 else ''}{mean_pct:.2f}%)"
+        f"{driver_line}"
+    )
+    return (
+        facts,
+        context_text,
+        det_text,
+        "In 2 short descriptive sentences using ONLY these numbers, summarize how this retrospective sensitivity check adjusted the feature from baseline mean to scenario value and how the model output shifted from base mean to scenario mean. Write strictly in observational non-causal phrasing (e.g. 'When <feature> is set..., the model output shifts from...').",
+    )
+
+
 def generate_spot_summary(
     spot: str,
     *,
@@ -2172,13 +2414,17 @@ def generate_spot_summary(
         "compare_winner": _build_spot_compare_winner,
         "history_diff": _build_spot_history_diff,
         "dashboard_insight": _build_spot_dashboard_insight,
+        "intervals_summary": _build_spot_intervals_summary,
+        "whatif_summary": _build_spot_whatif_summary,
     }
     facts, context_text, deterministic_text, task_instruction = builders[spot_key](req_params)
     scope_label = str(facts.get("scope_label") or "")
     context_hash = hashlib.sha256(context_text.encode("utf-8")).hexdigest()[:16]
 
-    # Empty dashboard state does not call LLM (no runs exist to interpret)
-    if spot_key == "dashboard_insight" and int(facts.get("total_runs") or 0) == 0:
+    # Empty dashboard state or unavailable intervals does not call LLM
+    if (spot_key == "dashboard_insight" and int(facts.get("total_runs") or 0) == 0) or (
+        spot_key == "intervals_summary" and not facts.get("available")
+    ):
         return {
             "spot": spot_key,
             "scope": scope_label,
@@ -2187,7 +2433,7 @@ def generate_spot_summary(
             "provider": "deterministic",
             "model": None,
             "fallback_used": True,
-            "fallback_reason": "no_forecast_runs",
+            "fallback_reason": "no_forecast_runs" if spot_key == "dashboard_insight" else "insufficient_calibration_data",
             "cached": False,
             "response_time_ms": 0.0,
             "grounding_check": {"passed": True, "flagged": False, "checked_count": 0, "ungrounded_numbers": []},

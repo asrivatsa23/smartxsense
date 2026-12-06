@@ -131,12 +131,16 @@ def test_retail_portfolio_applicability_and_data_driven_rejection(client):
     resp = client.post("/api/v1/forecasting/train", json={"domain": "retail", "model": "arima", "prediction_limit": 5})
     assert resp.status_code == 400
     err_json = resp.get_json()
-    assert "INTERLEAVED_PANEL" in err_json["message"]
+    assert (err_json.get("data") or {}).get("reason_code") == "INTERLEAVED_PANEL"
+    assert "[INTERLEAVED_PANEL]" not in err_json["message"]
+    assert "multi-store data" in err_json["message"].lower()
 
     resp = client.post("/api/v1/forecasting/train", json={"domain": "retail", "model": "trend_xgboost", "prediction_limit": 5})
     assert resp.status_code == 400
     err_json = resp.get_json()
-    assert "NO_HOURLY_LAG_STRUCTURE" in err_json["message"]
+    assert (err_json.get("data") or {}).get("reason_code") == "NO_HOURLY_LAG_STRUCTURE"
+    assert "[NO_HOURLY_LAG_STRUCTURE]" not in err_json["message"]
+    assert "hourly" in err_json["message"].lower()
 
     # Verify manual execution of eligible models returns HTTP 200
     resp = client.post("/api/v1/forecasting/train", json={"domain": "retail", "model": "random_forest", "n_estimators": 5, "prediction_limit": 5})

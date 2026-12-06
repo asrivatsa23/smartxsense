@@ -137,7 +137,8 @@ def test_autoselect_picks_eligible_model_when_rf_is_ineligible(tmp_path):
             "models": ["random_forest"],
         })
     assert exc.value.code == 400
-    assert "INSUFFICIENT_HISTORY" in exc.value.message
+    assert (exc.value.data or {}).get("reason_code") == "INSUFFICIENT_HISTORY"
+    assert "minimum 15 required" in exc.value.message
 
 
 def test_manual_rf_on_ahmedabad_returns_http_400_insufficient_history(test_client):
@@ -152,7 +153,8 @@ def test_manual_rf_on_ahmedabad_returns_http_400_insufficient_history(test_clien
     assert resp.status_code == 400
     data = resp.get_json()
     err_msg = data.get("error") or data.get("message") or ""
-    assert "INSUFFICIENT_HISTORY" in err_msg
+    assert (data.get("data") or {}).get("reason_code") == "INSUFFICIENT_HISTORY"
+    assert "INSUFFICIENT_HISTORY" not in err_msg
     assert "got 14" in err_msg
 
 

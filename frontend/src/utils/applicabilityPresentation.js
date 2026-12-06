@@ -14,6 +14,9 @@ const APPLICABILITY_KEYWORDS = [
   'insufficient_sequence_history',
   'fewer_than_two_components',
   'interleaved_panel',
+  'interleaved multi-entity panel',
+  'multi-store data',
+  'intervals are not available for arima',
   'no_hourly_lag_structure',
   'not applicable to this dataset',
   'unsuitable time-series structure',
@@ -68,9 +71,13 @@ export function parseApplicabilityDetails(errMessage, context = null) {
     errMessage.toLowerCase().includes('no applicable forecasting model for the selected location');
 
   if (!isAutoSelect) {
-    const modelMatch = errMessage.match(/Model\s+'([^']+)'\s+is not applicable/i);
+    const modelMatch =
+      errMessage.match(/Model\s+'([^']+)'\s+is not applicable/i) ||
+      errMessage.match(/not available for\s+(ARIMA\/SARIMA|[a-z_]+)\s+on multi-store data/i);
     if (modelMatch) {
       specificModel = modelMatch[1].trim();
+    } else if (context && typeof context === 'object' && context.model) {
+      specificModel = String(context.model).trim();
     }
   }
 
@@ -163,10 +170,18 @@ export function parseApplicabilityDetails(errMessage, context = null) {
 
   // Build user-friendly criterion string
   const lowerErr = errMessage.toLowerCase();
+  const isInterleavedPanel =
+    lowerErr.includes('interleaved_panel') ||
+    lowerErr.includes('interleaved multi-entity panel') ||
+    lowerErr.includes('multi-store data') ||
+    (context && typeof context === 'object' && String(context.reason_code || '').toUpperCase() === 'INTERLEAVED_PANEL');
   let criterion = '';
   let exactCriterion = '';
   if (lowerErr.includes('no_hourly_lag_structure')) {
     criterion = 'Requires canonical hourly lag features (lag_24, lag_168) and continuous hourly resolution (such as the Electricity Load domain).';
+    exactCriterion = criterion;
+  } else if (isInterleavedPanel && !isAutoSelect) {
+    criterion = 'Intervals are not available for ARIMA/SARIMA on multi-store data. Filter to a single store/series or switch to Random Forest, XGBoost, or Hybrid.';
     exactCriterion = criterion;
   } else if (splitMatch) {
     criterion = `Available data has only ${splitMatch[1]} unique timestamp(s); minimum ${splitMatch[2]} required for chronological splitting.`;
@@ -177,7 +192,7 @@ export function parseApplicabilityDetails(errMessage, context = null) {
       exactCriterion = minRequired !== null
         ? `${trainObs} usable training observations available; minimum ${minRequired} required.`
         : criterion;
-    } else if (lowerErr.includes('interleaved_panel')) {
+    } else if (isInterleavedPanel) {
       criterion = 'Dataset contains an interleaved multi-entity panel; select a single location/geography or switch to a multi-series tabular/hybrid model.';
       exactCriterion = criterion;
     } else {
@@ -192,8 +207,8 @@ export function parseApplicabilityDetails(errMessage, context = null) {
     } else if (trainObs !== null) {
       exactCriterion = `${trainObs} usable training observations available; minimum model requirements are not met.`;
       criterion = exactCriterion;
-    } else if (lowerErr.includes('interleaved_panel')) {
-      criterion = 'Dataset contains an interleaved multi-entity panel; select a single location/geography or switch to a multi-series tabular/hybrid model.';
+    } else if (isInterleavedPanel) {
+      criterion = 'Intervals are not available for ARIMA/SARIMA on multi-store data; select a single location or switch to a multi-series tabular/hybrid model.';
       exactCriterion = criterion;
     } else {
       criterion = 'Available training history does not satisfy the minimum requirements of the applicable models.';

@@ -10,6 +10,11 @@ from typing import Any
 import pandas as pd
 import numpy as np
 
+from ml_engine.evaluation.conformal import (
+    build_prediction_interval_bounds,
+    calibrate_split_conformal,
+    evaluate_conformal_on_test,
+)
 from ml_engine.evaluation.metrics import evaluate_forecast
 from ml_engine.models.artifact_store import (
     ArtifactError,
@@ -29,6 +34,8 @@ def format_chart_predictions(
     test_pred: pd.Series,
     target_column: str,
     prediction_limit: int = 100,
+    lower_series: pd.Series | np.ndarray | Sequence[float] | None = None,
+    upper_series: pd.Series | np.ndarray | Sequence[float] | None = None,
 ) -> tuple[list[dict[str, Any]], int, int]:
     """Format test predictions as chart-ready JSON structures with deterministic sampling if needed."""
     if test_pred is None or len(test_pred) == 0:
@@ -39,6 +46,8 @@ def format_chart_predictions(
     actuals = aligned_test_df[target_column]
 
     n_total = len(test_pred)
+    lo_arr = np.asarray(lower_series, dtype=float) if lower_series is not None and len(lower_series) == n_total else None
+    hi_arr = np.asarray(upper_series, dtype=float) if upper_series is not None and len(upper_series) == n_total else None
 
     if prediction_limit <= 0 or n_total <= prediction_limit:
         sample_positions = list(range(n_total))
@@ -57,13 +66,47 @@ def format_chart_predictions(
         actual_val = float(actuals.iloc[pos])
         pred_val = float(test_pred.iloc[pos])
 
-        predictions.append({
+        item: dict[str, Any] = {
             "timestamp": ts_str,
             "actual": actual_val,
             "predicted": pred_val,
-        })
+        }
+        if lo_arr is not None and hi_arr is not None:
+            lo_val = float(lo_arr[pos])
+            hi_val = float(hi_arr[pos])
+            if np.isfinite(lo_val) and np.isfinite(hi_val):
+                item["lower_bound"] = round(lo_val, 4)
+                item["upper_bound"] = round(hi_val, 4)
+
+        predictions.append(item)
 
     return predictions, len(predictions), n_total
+
+
+def _compute_conformal_outputs(
+    *,
+    val_targets: pd.Series,
+    val_pred: pd.Series,
+    test_targets: pd.Series,
+    test_pred: pd.Series,
+    include_intervals: bool = True,
+    interval_level: float = 0.90,
+) -> tuple[dict[str, Any], np.ndarray | None, np.ndarray | None]:
+    """Calibrate split conformal intervals on validation residuals and measure on test."""
+    if not include_intervals:
+        return {
+            "available": False,
+            "method": "split_conformal_abs_residual",
+            "calibration_split": "validation",
+            "evaluation_split": "test",
+            "reason": "intervals_disabled",
+            "levels": {},
+        }, None, None
+
+    cal = calibrate_split_conformal(val_targets, val_pred, active_level=interval_level)
+    evaluated = evaluate_conformal_on_test(cal, test_targets, test_pred)
+    lo, hi = build_prediction_interval_bounds(test_pred, evaluated, level=interval_level)
+    return evaluated, lo, hi
 
 from .arima import ARIMAForecaster
 from .baseline import NaiveForecaster
@@ -408,6 +451,8 @@ def run_training_pipeline(
     components: list[str] | None = None,
     hybrid_weighting: str = "inverse_rmse",
     prediction_limit: int = 100,
+    include_intervals: bool = True,
+    interval_level: float = 0.90,
     save_artifact: bool = False,
     force_retrain: bool = False,
     artifacts_root: Path | str = Path("ml_engine/artifacts/models"),
@@ -523,6 +568,8 @@ def run_training_pipeline(
                     configuration=expected_config,
                     prediction_limit=prediction_limit,
                     feature_names=loaded["metadata"].get("feature_names"),
+                    include_intervals=include_intervals,
+                    interval_level=interval_level,
                 )
                 res["artifact_path"] = loaded["artifact_dir"]
                 res["artifact_key"] = loaded["relative_key"]
@@ -718,17 +765,30 @@ def run_training_pipeline(
 
         selected_model = decision["selected_model"]
         if selected_model == "hybrid":
-            selected_test_pred = test_hybrid_pred
             selected_test_metrics = test_metrics
         else:
-            selected_test_pred = test_predictions[selected_model]
             selected_test_metrics = component_test_metrics[selected_model]
+
+        # Hybrid model predictions & conformal intervals ALWAYS use Hybrid's own
+        # validation-weighted blend residuals (never silently falling back to RF/XGBoost).
+        val_targets_aligned = val_df.loc[val_hybrid_pred.index, target_column]
+        test_targets_aligned = test_df.loc[test_hybrid_pred.index, target_column]
+        interval_summary, lo_bounds, hi_bounds = _compute_conformal_outputs(
+            val_targets=val_targets_aligned,
+            val_pred=val_hybrid_pred,
+            test_targets=test_targets_aligned,
+            test_pred=test_hybrid_pred,
+            include_intervals=include_intervals,
+            interval_level=interval_level,
+        )
 
         predictions_list, pred_count, total_test_preds = format_chart_predictions(
             test_df=test_df,
-            test_pred=selected_test_pred,
+            test_pred=test_hybrid_pred,
             target_column=target_column,
             prediction_limit=prediction_limit,
+            lower_series=lo_bounds,
+            upper_series=hi_bounds,
         )
 
         effective_config = dict(expected_config)
@@ -753,6 +813,7 @@ def run_training_pipeline(
             "selected_test_metrics": selected_test_metrics,
             "adaptive_selection": clean_decision,
             "hybrid_candidate_evaluations": decision["evaluated_candidates"],
+            "prediction_intervals": interval_summary,
             "predictions": predictions_list,
             "prediction_count": pred_count,
             "total_test_predictions": total_test_preds,
@@ -858,11 +919,22 @@ def run_training_pipeline(
     else:
         forecast_quality = "Moderate"
 
+    interval_summary, lo_bounds, hi_bounds = _compute_conformal_outputs(
+        val_targets=val_targets,
+        val_pred=val_pred,
+        test_targets=test_targets,
+        test_pred=test_pred,
+        include_intervals=include_intervals,
+        interval_level=interval_level,
+    )
+
     predictions_list, pred_count, total_test_preds = format_chart_predictions(
         test_df=test_df,
         test_pred=test_pred,
         target_column=target_column,
         prediction_limit=prediction_limit,
+        lower_series=lo_bounds,
+        upper_series=hi_bounds,
     )
 
     result = {
@@ -881,6 +953,7 @@ def run_training_pipeline(
         "improvement_pct": improvement_pct,
         "beats_baseline": beats_baseline,
         "forecast_quality": forecast_quality,
+        "prediction_intervals": interval_summary,
         "predictions": predictions_list,
         "prediction_count": pred_count,
         "total_test_predictions": total_test_preds,
@@ -939,6 +1012,8 @@ def evaluate_fitted_model_on_splits(
     configuration: dict[str, Any] | None = None,
     prediction_limit: int = 100,
     feature_names: list[str] | None = None,
+    include_intervals: bool = True,
+    interval_level: float = 0.90,
 ) -> dict[str, Any]:
     """Evaluate an already-fitted model on feature splits and return API-shaped results."""
     domain = domain.lower().strip()
@@ -1006,17 +1081,32 @@ def evaluate_fitted_model_on_splits(
         )
         selected_model = adaptive_selection["selected_model"]
         if selected_model == "hybrid":
+            selected_val_pred = val_pred
             selected_test_pred = test_pred
             selected_test_metrics = test_metrics
         else:
+            selected_val_pred = val_predictions[selected_model]
             selected_test_pred = test_predictions[selected_model]
             selected_test_metrics = component_test_metrics[selected_model]
+
+        val_targets_sel = val_df.loc[selected_val_pred.index, target_column]
+        test_targets_sel = test_df.loc[selected_test_pred.index, target_column]
+        interval_summary, lo_bounds, hi_bounds = _compute_conformal_outputs(
+            val_targets=val_targets_sel,
+            val_pred=selected_val_pred,
+            test_targets=test_targets_sel,
+            test_pred=selected_test_pred,
+            include_intervals=include_intervals,
+            interval_level=interval_level,
+        )
 
         predictions_list, pred_count, total_test_preds = format_chart_predictions(
             test_df=test_df,
             test_pred=selected_test_pred,
             target_column=target_column,
             prediction_limit=prediction_limit,
+            lower_series=lo_bounds,
+            upper_series=hi_bounds,
         )
 
         return {
@@ -1035,6 +1125,7 @@ def evaluate_fitted_model_on_splits(
             "selected_model": selected_model,
             "selected_test_metrics": selected_test_metrics,
             "adaptive_selection": adaptive_selection,
+            "prediction_intervals": interval_summary,
             "predictions": predictions_list,
             "prediction_count": pred_count,
             "total_test_predictions": total_test_preds,
@@ -1077,11 +1168,22 @@ def evaluate_fitted_model_on_splits(
     else:
         forecast_quality = "Moderate"
 
+    interval_summary, lo_bounds, hi_bounds = _compute_conformal_outputs(
+        val_targets=val_targets,
+        val_pred=val_pred,
+        test_targets=test_targets,
+        test_pred=test_pred,
+        include_intervals=include_intervals,
+        interval_level=interval_level,
+    )
+
     predictions_list, pred_count, total_test_preds = format_chart_predictions(
         test_df=test_df,
         test_pred=test_pred,
         target_column=target_column,
         prediction_limit=prediction_limit,
+        lower_series=lo_bounds,
+        upper_series=hi_bounds,
     )
 
     result: dict[str, Any] = {
@@ -1100,6 +1202,7 @@ def evaluate_fitted_model_on_splits(
         "improvement_pct": improvement_pct,
         "beats_baseline": beats_baseline,
         "forecast_quality": forecast_quality,
+        "prediction_intervals": interval_summary,
         "predictions": predictions_list,
         "prediction_count": pred_count,
         "total_test_predictions": total_test_preds,

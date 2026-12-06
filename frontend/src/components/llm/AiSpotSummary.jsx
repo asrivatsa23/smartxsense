@@ -14,6 +14,7 @@ export default function AiSpotSummary({
   signature = '',
   autoLoad = true,
   triggerLabel = null,
+  disabled = false,
 }) {
   const cacheKey = `${spot}:${signature}`;
   const [result, setResult] = useState(() => CLIENT_SPOT_CACHE.get(cacheKey) || null);
@@ -136,7 +137,7 @@ export default function AiSpotSummary({
               type="button"
               className="sx-btn sx-btn-primary sx-btn-sm"
               onClick={() => loadSpot({ forceRegenerate: false })}
-              disabled={loading}
+              disabled={loading || disabled}
             >
               {loading ? <RunningLabel label="Summarizing..." /> : triggerLabel}
             </button>
@@ -146,7 +147,7 @@ export default function AiSpotSummary({
               className="sx-btn sx-btn-sm"
               aria-label={`Regenerate ${title}`}
               onClick={() => loadSpot({ forceRegenerate: true })}
-              disabled={loading}
+              disabled={loading || disabled}
             >
               {loading ? <RunningLabel label="Generating..." /> : '↻ Regenerate'}
             </button>

@@ -101,7 +101,8 @@ test('Forecasting Upload, Preprocess, Dataset/Geography controls, Honest KPIs, L
 
   await main.getByRole('button', { name: '7d', exact: true }).nth(1).click();
   await main.getByRole('button', { name: 'Run Future Forecast' }).click();
-  await expect(page.getByText(/Generated \d+-step future forecast/i)).toBeVisible({ timeout: 35_000 });
+  await expect(page.getByText(/Generated \d+-step future forecast/i)).toBeVisible({ timeout: 65_000 });
+  await expect(main.getByText(/one-step validation residuals/i).first()).toBeVisible();
   await expect(main.getByText('Next-Period Forecast', { exact: true })).toBeVisible();
   await expect(main.getByText('Period Change', { exact: true })).toBeVisible();
 

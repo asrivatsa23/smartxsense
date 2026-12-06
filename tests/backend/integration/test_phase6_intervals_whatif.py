@@ -264,3 +264,53 @@ def test_phase6_llm_spots_intervals_and_whatif_mocked(tmp_path, feature_dir, mon
         ).get_json()["data"]
         assert off_wf["ai_written"] is False
         assert off_wf["provider"] == "deterministic"
+
+        # Restore online mock and verify causal wording is banned by claim check
+        monkeypatch.setattr(requests, "get", fake_get)
+        for bad_text in (
+            f"Setting promo to 1 caused predicted sales to rise from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f}.",
+            f"Promo increased predicted sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f} because promo rose.",
+            f"Based on tree split weights, promo moved sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f}.",
+        ):
+            monkeypatch.setattr(
+                requests,
+                "post",
+                lambda *a, __txt=bad_text, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": __txt}}),
+            )
+            causal_resp = client.post(
+                "/api/v1/llm/spot",
+                json={
+                    "spot": "whatif_summary",
+                    "params": {"domain": "retail", "model": "random_forest", "features_dir": str(feature_dir), "changes": {"promo": {"mode": "set", "value": 1}}},
+                    "force_regenerate": True,
+                },
+            ).get_json()["data"]
+            assert causal_resp["ai_written"] is False
+            assert "wrong_causal_claim_whatif" in causal_resp["claim_check"]["violations"]
+
+
+def test_agra_hides_intervals_and_interleaved_panel_returns_plain_message(tmp_path):
+    for client in _make_client(tmp_path, LLM_PROVIDER="none"):
+        # 1. Agra scope has 4 validation rows (< 20 minimum) -> hides band, reports not enough calibration data
+        agra_res = client.post(
+            "/api/v1/forecasting/forecast",
+            json={"domain": "retail", "model": "random_forest", "dataset_id": "demo_retail", "location": "Agra", "n_estimators": 20},
+        )
+        assert agra_res.status_code == 200
+        agra_data = agra_res.get_json()["data"]
+        pi = agra_data["prediction_intervals"]
+        assert pi["available"] is False
+        assert pi["reason"] == "insufficient_calibration_data"
+        assert "not enough calibration data" in pi["message"].lower()
+        assert "lower_bound" not in agra_data["predictions"][0]
+        assert "upper_bound" not in agra_data["predictions"][0]
+
+        # 2. Multi-store retail with ARIMA returns plain English message without [INTERLEAVED_PANEL] token
+        arima_res = client.post(
+            "/api/v1/forecasting/forecast",
+            json={"domain": "retail", "model": "arima", "dataset_id": "demo_retail"},
+        )
+        assert arima_res.status_code == 400
+        err_body = arima_res.get_json()
+        assert "[INTERLEAVED_PANEL]" not in (err_body.get("message") or "")
+        assert "intervals are not available for arima/sarima on multi-store data" in (err_body.get("message") or "").lower()

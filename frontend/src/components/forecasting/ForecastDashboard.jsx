@@ -814,7 +814,6 @@ export default function ForecastDashboard({
 
 
   const handleUseDemoDataset = () => {
-    setCustomFeaturesDir(null);
     setUploadedDatasetId(null);
     setUploadInfo(null);
     setUploadValidation(null);
@@ -822,9 +821,8 @@ export default function ForecastDashboard({
     setUploadError(null);
     setUploadFile(null);
     const demoId = domain === 'retail' ? 'demo_retail' : 'demo_electricity';
-    setSelectedDatasetId(demoId);
     showToast({ type: 'info', message: `Switched back to built-in ${domain} demo dataset.` });
-    handleRunForecast(model, domain, demoId);
+    handleDatasetChange(demoId, domain);
   };
 
   const handleUploadStep = async () => {

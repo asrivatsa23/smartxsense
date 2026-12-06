@@ -44,14 +44,15 @@ def _make_feature_splits(tmp_path, *, shift_test_noise: float = 0.0):
 
 
 def test_split_conformal_calibrates_on_validation_only_never_test():
-    val_y = pd.Series([100.0, 110.0, 95.0, 105.0, 102.0, 98.0, 108.0, 92.0, 101.0, 99.0])
+    val_y = pd.Series([100.0 + (i % 7) - 3.0 for i in range(24)])
     val_hat = pd.Series([100.0] * len(val_y))
     test_hat = pd.Series([100.0, 100.0, 100.0, 100.0])
 
     cal = calibrate_split_conformal(val_y, val_hat, active_level=0.90)
     assert cal["available"] is True
     assert cal["calibration_split"] == "validation"
-    assert cal["calibration_samples"] == 10
+    assert cal["calibration_samples"] == 24
+    assert cal["required_calibration_samples"] == 20
 
     # Evaluating against vastly different test actuals must NEVER mutate validation half-widths
     ev_tight = evaluate_conformal_on_test(cal, pd.Series([100.0, 101.0, 99.0, 100.0]), test_hat)
@@ -69,10 +70,50 @@ def test_split_conformal_calibrates_on_validation_only_never_test():
 
 
 def test_split_conformal_unavailable_when_residuals_insufficient():
-    cal = calibrate_split_conformal(pd.Series([10.0]), pd.Series([11.0]))
-    assert cal["available"] is False
-    lo, hi = build_prediction_interval_bounds(pd.Series([11.0, 12.0]), cal)
+    cal_one = calibrate_split_conformal(pd.Series([10.0]), pd.Series([11.0]))
+    assert cal_one["available"] is False
+    assert "not enough calibration data" in cal_one["message"].lower()
+    lo, hi = build_prediction_interval_bounds(pd.Series([11.0, 12.0]), cal_one)
     assert lo is None and hi is None
+
+    # Enforce default minimum of 20 validation residuals (e.g., 4 residuals like Agra)
+    cal_four = calibrate_split_conformal(pd.Series([10.0, 12.0, 9.0, 11.0]), pd.Series([10.5, 11.5, 9.5, 10.5]))
+    assert cal_four["available"] is False
+    assert cal_four["reason"] == "insufficient_calibration_data"
+    assert cal_four["calibration_samples"] == 4
+    assert cal_four["required_calibration_samples"] == 20
+    assert "not enough calibration data" in cal_four["message"].lower()
+
+
+def test_hybrid_intervals_use_own_validation_residuals_not_rf(tmp_path):
+    fdir = _make_feature_splits(tmp_path)
+    rf_res = run_training_pipeline(
+        domain="retail",
+        features_dir=fdir,
+        model_name="random_forest",
+        n_estimators=20,
+        save_artifact=False,
+        include_intervals=True,
+        interval_level=0.90,
+    )
+    hy_res = run_training_pipeline(
+        domain="retail",
+        features_dir=fdir,
+        model_name="hybrid",
+        n_estimators=20,
+        save_artifact=False,
+        include_intervals=True,
+        interval_level=0.90,
+    )
+    rf_pi = rf_res["prediction_intervals"]
+    hy_pi = hy_res["prediction_intervals"]
+    assert rf_pi["available"] is True and hy_pi["available"] is True
+    # Even if adaptive selection prefers a component, Hybrid intervals MUST reflect blended predictions/residuals
+    assert (
+        hy_pi["active_half_width"] != rf_pi["active_half_width"]
+        or hy_pi["mean_width"] != rf_pi["mean_width"]
+        or hy_res["predictions"][0]["predicted"] != rf_res["predictions"][0]["predicted"]
+    )
 
 
 def test_trainer_attaches_intervals_and_reports_shortfall_without_test_tuning(tmp_path):

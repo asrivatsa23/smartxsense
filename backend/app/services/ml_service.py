@@ -848,6 +848,20 @@ def _parse_interval_options(payload: dict[str, Any], *, default_include: bool) -
     return raw_include, round(level, 2)
 
 
+def _format_inapplicable_model_message(model_name: str, app: dict[str, Any]) -> str:
+    """Format a plain human-readable applicability error without internal bracketed tokens."""
+    reason_code = str(app.get("reason_code") or "").upper()
+    reason_text = str(app.get("reason") or "Model is not applicable to this dataset.").strip()
+    if reason_code == "INTERLEAVED_PANEL" and model_name in ("arima", "sarima"):
+        return (
+            f"Intervals are not available for ARIMA/SARIMA on multi-store data. "
+            f"Filter to a single store/series or switch to Random Forest, XGBoost, or Hybrid ({reason_text})."
+        )
+    if reason_code == "INTERLEAVED_PANEL":
+        return f"Forecasts and intervals are not available for {model_name} on multi-store data: {reason_text}"
+    return f"Model '{model_name}' is not applicable to this dataset: {reason_text}"
+
+
 def forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
     """Execute forecast via compatible artifact reuse or fresh training."""
     if not isinstance(payload, dict):
@@ -914,7 +928,7 @@ def forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
             "test_observations": int(test_obs),
         }
         raise MLError(
-            f"Model '{model_name}' is not applicable to this dataset: [{app['reason_code']}] {app['reason']}",
+            _format_inapplicable_model_message(model_name, app),
             code=400,
             data=single_model_na_data,
         )
@@ -1428,8 +1442,9 @@ def future_forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
         app = applicability_report["models"].get(model_name)
         if app and not app["eligible"]:
             raise MLError(
-                f"Model '{model_name}' is not applicable to this dataset: [{app['reason_code']}] {app['reason']}",
+                _format_inapplicable_model_message(model_name, app),
                 code=400,
+                data={"reason_code": app.get("reason_code"), "model": model_name},
             )
         selection_reason = f"Evaluated specified model '{model_name.replace('_', ' ').title()}'"
 
@@ -1506,7 +1521,15 @@ def future_forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
             )
         except Exception as cal_err:
             logger.debug("Future conformal interval calibration skipped: %s", cal_err)
-            conformal_cal = {"available": False, "method": "split_conformal_abs_residual", "calibration_split": "validation", "levels": {}}
+            conformal_cal = {
+                "available": False,
+                "method": "split_conformal_abs_residual",
+                "calibration_split": "validation",
+                "interval_basis": "one_step_validation_residual",
+                "horizon_calibrated": False,
+                "message": "Future intervals are unavailable for this model or calibration scope.",
+                "levels": {},
+            }
 
         result["prediction_intervals"] = conformal_cal
         if include_intervals and conformal_cal.get("available"):
@@ -1613,8 +1636,9 @@ def whatif_service(payload: dict[str, Any]) -> dict[str, Any]:
     app = applicability_report["models"].get(model_name)
     if app and not app["eligible"]:
         raise MLError(
-            f"Model '{model_name}' is not applicable to this dataset: [{app['reason_code']}] {app['reason']}",
+            _format_inapplicable_model_message(model_name, app),
             code=400,
+            data={"reason_code": app.get("reason_code"), "model": model_name},
         )
 
     changes = payload.get("changes") or {}
@@ -1751,9 +1775,11 @@ def compare_service(payload: dict[str, Any]) -> dict[str, Any]:
             for m in raw_candidates:
                 app = applicability_report["models"].get(m, {})
                 if not app.get("eligible", False):
-                    code = app.get("reason_code", "INELIGIBLE")
                     msg = app.get("reason", "Model ineligible")
-                    ineligible_reasons.append(f"{m} [{code}]: {msg}")
+                    if app.get("reason_code") == "INTERLEAVED_PANEL":
+                        ineligible_reasons.append(f"{m}: Not available on multi-store data")
+                    else:
+                        ineligible_reasons.append(f"{m}: {msg}")
             reasons_summary = "; ".join(ineligible_reasons[:2])
             raise MLError(
                 f"N/A — No applicable forecasting model for the selected location. "
@@ -1781,8 +1807,9 @@ def compare_service(payload: dict[str, Any]) -> dict[str, Any]:
             app = applicability_report["models"].get(name)
             if app and not app["eligible"]:
                 raise MLError(
-                    f"Model '{name}' is not applicable to this dataset: [{app['reason_code']}] {app['reason']}",
+                    _format_inapplicable_model_message(name, app),
                     code=400,
+                    data={"reason_code": app.get("reason_code"), "model": name},
                 )
             candidate_models.append(name)
 

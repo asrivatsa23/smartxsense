@@ -17,6 +17,16 @@ import pandas as pd
 
 
 DEFAULT_INTERVAL_LEVELS: tuple[float, ...] = (0.80, 0.90)
+DEFAULT_MIN_CALIBRATION_SAMPLES: int = 20
+
+
+def required_calibration_samples_for_levels(
+    levels: Sequence[float] = DEFAULT_INTERVAL_LEVELS,
+    min_calibration_samples: int = DEFAULT_MIN_CALIBRATION_SAMPLES,
+) -> int:
+    """Minimum validation residuals required: max(default_min, ceil(1/alpha) - 1)."""
+    alpha_reqs = [max(2, math.ceil(1.0 / max(1e-6, 1.0 - float(lv))) - 1) for lv in levels]
+    return max(int(min_calibration_samples), *(alpha_reqs or [2]))
 
 
 def _finite_sample_quantile(residuals: np.ndarray, target_coverage: float) -> tuple[float, float]:
@@ -67,16 +77,28 @@ def calibrate_split_conformal(
     levels: tuple[float, ...] = DEFAULT_INTERVAL_LEVELS,
     active_level: float = 0.90,
     non_negative_target: bool | None = None,
+    min_calibration_samples: int = DEFAULT_MIN_CALIBRATION_SAMPLES,
 ) -> dict[str, Any]:
     """Fit symmetric split conformal intervals strictly on validation residuals."""
+    all_levels: list[float] = sorted({round(float(lv), 2) for lv in (*levels, float(active_level))})
+    required_n = required_calibration_samples_for_levels(
+        all_levels,
+        min_calibration_samples=min_calibration_samples,
+    )
+    lv_pct = int(round(float(active_level) * 100))
+
     if val_actual is None or val_predicted is None:
         return {
             "available": False,
             "method": "split_conformal_abs_residual",
             "calibration_split": "validation",
             "evaluation_split": "test",
+            "interval_basis": "one_step_validation_residual",
+            "horizon_calibrated": False,
             "reason": "missing_validation_predictions",
             "calibration_samples": 0,
+            "required_calibration_samples": required_n,
+            "message": f"Not enough calibration data (0 validation residuals; minimum {required_n} required for {lv_pct}% intervals). Prediction band hidden.",
             "active_level": round(float(active_level), 2),
             "non_negative": bool(non_negative_target) if non_negative_target is not None else False,
             "levels": {},
@@ -84,23 +106,29 @@ def calibrate_split_conformal(
 
     y_val, yhat_val = _to_aligned_arrays(val_actual, val_predicted)
     n_cal = int(len(y_val))
-    if n_cal < 2:
+    inferred_non_neg = bool(np.min(y_val) >= 0.0) if (n_cal > 0 and non_negative_target is None) else bool(non_negative_target or False)
+    if n_cal < required_n:
         return {
             "available": False,
             "method": "split_conformal_abs_residual",
             "calibration_split": "validation",
             "evaluation_split": "test",
-            "reason": "insufficient_validation_residuals",
+            "interval_basis": "one_step_validation_residual",
+            "horizon_calibrated": False,
+            "reason": "insufficient_calibration_data",
             "calibration_samples": n_cal,
+            "required_calibration_samples": required_n,
+            "message": (
+                f"Not enough calibration data ({n_cal} validation residuals; "
+                f"minimum {required_n} required for {lv_pct}% intervals). Prediction band hidden."
+            ),
             "active_level": round(float(active_level), 2),
-            "non_negative": bool(non_negative_target) if non_negative_target is not None else False,
+            "non_negative": inferred_non_neg,
             "levels": {},
         }
 
     residuals = np.abs(y_val - yhat_val)
-    inferred_non_neg = bool(np.min(y_val) >= 0.0) if non_negative_target is None else bool(non_negative_target)
 
-    all_levels: list[float] = sorted({round(float(lv), 2) for lv in (*levels, float(active_level))})
     level_map: dict[str, dict[str, Any]] = {}
     for lv in all_levels:
         q, q_rank = _finite_sample_quantile(residuals, lv)
@@ -123,7 +151,14 @@ def calibrate_split_conformal(
         "method": "split_conformal_abs_residual",
         "calibration_split": "validation",
         "evaluation_split": "test",
+        "interval_basis": "one_step_validation_residual",
+        "horizon_calibrated": False,
+        "horizon_caveat": (
+            "Intervals use one-step validation residuals (constant half-width across horizon steps) "
+            "rather than horizon-specific rolling-origin calibration."
+        ),
         "calibration_samples": n_cal,
+        "required_calibration_samples": required_n,
         "active_level": round(float(active_level), 2),
         "active_half_width": level_map[active_key]["half_width"],
         "non_negative": inferred_non_neg,
@@ -169,7 +204,8 @@ def evaluate_conformal_on_test(
         else:
             note = (
                 f"Test coverage {emp_cov * 100:.1f}% fell short of {target_cov * 100:.0f}% target by "
-                f"{abs(gap) * 100:.1f} pp (mean width {mean_w:.2f}); calibrated strictly on validation without test retuning."
+                f"{abs(gap) * 100:.1f} pp (mean width {mean_w:.2f}); calibrated strictly on validation without test retuning "
+                f"(possible temporal shift between validation and test)."
             )
 
         evaluated_levels[key] = {

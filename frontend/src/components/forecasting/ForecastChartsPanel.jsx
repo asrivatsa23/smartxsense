@@ -291,6 +291,24 @@ export default function ForecastChartsPanel({
                 />
               </div>
             )}
+
+            {intervalMeta && !intervalMeta.available && intervalMeta.reason !== 'intervals_disabled' && (
+              <div
+                aria-label="Conformal prediction intervals notice"
+                style={{
+                  marginTop: 14,
+                  padding: '12px 14px',
+                  borderRadius: 10,
+                  background: alpha(COLORS.warning, '12'),
+                  border: `1px solid ${alpha(COLORS.warning, '44')}`,
+                  fontSize: 12.5,
+                  color: COLORS.text.primary,
+                }}
+              >
+                <strong style={{ color: COLORS.warning }}>Prediction Intervals Hidden:</strong>{' '}
+                {intervalMeta.message || 'Not enough calibration data for the selected scope and target confidence level.'}
+              </div>
+            )}
           </div>
         ) : (
           <EmptyState
@@ -452,6 +470,13 @@ export default function ForecastChartsPanel({
                 {' · '}Artifact: <strong style={{ color: COLORS.primary }}>{futureData.artifact.source}</strong>
               </>
             )}
+            <div style={{ marginTop: 4, fontSize: 11.5, color: COLORS.text.muted }}>
+              {futureData.prediction_intervals?.available
+                ? (futureData.prediction_intervals.horizon_caveat ||
+                  'Intervals use one-step validation residuals (constant width across horizon steps) rather than horizon-specific calibration.')
+                : (futureData.prediction_intervals?.message ||
+                  'Future interval bounds use one-step validation residuals when sufficient validation samples are available.')}
+            </div>
           </div>
         )}
 

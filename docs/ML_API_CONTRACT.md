@@ -116,9 +116,9 @@ Train/predict with a single model or hybrid ensemble and receive evaluation metr
 ```
 
 #### Split Conformal Interval Calibration Guarantee (Phase 6)
-- Residual quantiles $q_{1-\alpha}$ are calibrated **strictly on validation residuals** (`|y_val - yhat_val|`), never tuned or fitted on test rows.
+- Residual quantiles $q_{1-\alpha}$ are calibrated **strictly on validation residuals** (`|y_val - yhat_val|`), never tuned or fitted on test rows, requiring at least `max(20, ceil(1 / alpha) - 1)` validation residuals (`available: false`, `"Not enough calibration data"` when below minimum).
 - Both `0.80` (`80%`) and `0.90` (`90%`) target levels are evaluated on held-out test rows (`empirical_test_coverage`, `mean_width`, `test_coverage_gap`, `meets_target`, `shortfall_note`).
-- `POST /api/v1/forecasting/future` also supports `include_intervals: true` & `interval_level` to populate validation-calibrated `lower_bound` / `upper_bound` on out-of-sample future horizons.
+- `POST /api/v1/forecasting/future` also supports `include_intervals: true` & `interval_level` to populate `lower_bound` / `upper_bound` on out-of-sample future horizons. **Horizon Caveat**: future intervals use **one-step validation residuals** (`interval_basis: "one_step_validation_residual"`, `horizon_calibrated: false`) — giving constant width across horizon steps unless horizon-specific calibration exists; multi-step uncertainty may widen with horizon.
 
 ---
 
@@ -128,6 +128,7 @@ Recompute forecasts using the **real fitted model** under user feature overrides
 
 - **HTTP Method**: `POST`
 - **URL**: `/api/v1/forecasting/whatif` (`@auth_required()`, `@rate_limit("ml")`, `require_json_object()`)
+- **Semantics**: Retrospective sensitivity check on the held-out test period showing how the fitted model responds to feature overrides (non-causal).
 - **Request**: `{ "domain": "retail", "model": "random_forest", "dataset_id": "demo_retail", "location": "Agra", "changes": { "promo": { "mode": "set", "value": 1 }, "temperature": { "mode": "add", "value": -3 } } }`
 - **Supported change modes**: `"set"` (exact numeric value), `"pct_delta"` (percentage change, e.g. `-15` for `-15%`), `"add"` (additive offset).
 - **Supported models**: `random_forest`, `xgboost`, `trend_xgboost`, `hybrid`, `lstm`, `cnn_lstm`. Pure univariate models (`naive`, `seasonal_naive`, `arima`, `sarima`) return `400` explaining that they ignore exogenous/feature overrides.

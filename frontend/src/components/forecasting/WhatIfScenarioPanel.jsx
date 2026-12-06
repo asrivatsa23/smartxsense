@@ -153,7 +153,10 @@ export default function WhatIfScenarioPanel({
             </span>
           </h3>
           <p style={{ fontSize: 12, color: COLORS.text.secondary, margin: '3px 0 0' }}>
-            Modify a feature value or percentage and compare baseline vs scenario predictions recomputed by {activeModelKey.replace(/_/g, ' ')}.
+            A retrospective sensitivity check on the held-out test period; it shows how the model responds, not a causal prediction.
+          </p>
+          <p data-testid="whatif-scope-caption" style={{ fontSize: 11.5, color: COLORS.text.muted, margin: '4px 0 0', fontFamily: 'var(--font-mono)' }}>
+            Scope: {whatIfData?.dataset_context?.dataset_id || datasetId || `demo_${domain}`} · {whatIfData?.dataset_context?.geography_label || selectedLocation || 'all stores/series'} · {whatIfData?.split || 'test'} split · {summary?.point_count ?? '—'} rows evaluated{appliedChanges.length > 0 ? ` · ${appliedChanges.length} override applied across ${summary?.point_count ?? 0} rows` : ''}
           </p>
         </div>
       </div>

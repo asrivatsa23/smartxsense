@@ -384,7 +384,8 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   await histSpot.getByRole('button', { name: 'Regenerate Run Comparison Summary' }).click();
   await expect(histSpot).toContainText('(Regenerated)');
 
-  // 5. Phase 6: Prediction Intervals (80% / 90% + Explain Intervals) & What-If Scenario (Explain What-If + Regenerate)
+  // 5. Phase 6: 80% PI + Explain Intervals, What-If retrospective check (on uploaded retail_demo_synthetic val=109 >= 20),
+  // then switch to Demo Dataset -> Agra (<20 val residuals -> Not enough calibration data) & ARIMA plain multi-store message.
   await main.getByRole('group', { name: 'Prediction interval level' }).getByRole('button', { name: '80% PI' }).click();
   await expect(main.getByText(/80% Target · Validation-Calibrated/i)).toBeVisible({ timeout: 45_000 });
   const piSpot = main.locator('[data-llm-spot="intervals_summary"]');
@@ -398,10 +399,11 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   const whatIfCard = main.getByLabel('What-If scenario analysis');
   await expect(whatIfCard).toBeVisible();
   await expect(whatIfCard.getByText('Recomputed by Fitted Model')).toBeVisible();
+  await expect(whatIfCard.getByText(/retrospective sensitivity check on the held-out test period/i)).toBeVisible();
+  await expect(whatIfCard.getByTestId('whatif-scope-caption')).toContainText(/Scope:/i);
   const wfRunBtn = whatIfCard.getByRole('button', { name: '▶ Run What-If Scenario' });
   await expect(wfRunBtn).toBeEnabled({ timeout: 45_000 });
   await wfRunBtn.click();
-  // Reset is disabled until the non-empty scenario recomputation completes
   await expect(whatIfCard.getByRole('button', { name: 'Reset' })).toBeEnabled({ timeout: 45_000 });
   await expect(wfRunBtn).toBeEnabled({ timeout: 15_000 });
   await expect(whatIfCard.getByText('Mean Difference')).toBeVisible();
@@ -412,6 +414,24 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   await expect(wfSpot.getByTestId('spot-scope-caption')).toContainText('Scope: demo_retail');
   await wfSpot.getByRole('button', { name: 'Regenerate What-If Scenario Explanation' }).click();
   await expect(wfSpot).toContainText('(Regenerated)');
+
+  // Switch back to Demo Dataset -> Agra (<20 calibration samples) must hide bands & say "Not enough calibration data"
+  await main.getByRole('button', { name: 'Use Demo Dataset' }).click();
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
+  const geoSelect = main.locator('select[aria-label="Specific geographic location"]');
+  await expect(geoSelect).toBeVisible({ timeout: 25_000 });
+  if ((await geoSelect.inputValue()) !== 'Agra') {
+    await geoSelect.selectOption('Agra');
+    await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
+  }
+  await expect(main.getByLabel('Conformal prediction intervals notice')).toContainText(/Not enough calibration data/i, { timeout: 45_000 });
+
+  // Reset geography to All Geographies and test ARIMA pill -> plain English message without [INTERLEAVED_PANEL]
+  await main.getByRole('button', { name: /Reset to All Geographies/i }).click();
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
+  await main.locator('button[data-model-pill="arima"]').click();
+  await expect(main.getByText(/multi-store data|interleaved multi-entity panel/i).first()).toBeVisible({ timeout: 30_000 });
+  await expect(main).not.toContainText('[INTERLEAVED_PANEL]');
 
   const regenCalls = spotCalls.filter((c) => c.force_regenerate === true);
   expect(regenCalls.map((c) => c.spot).sort()).toEqual([

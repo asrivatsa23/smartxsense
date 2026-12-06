@@ -309,6 +309,7 @@ def test_15_existing_ahmedabad_audit_regression_passes(test_client):
     assert resp.status_code == 400
     data = resp.get_json()
     err_msg = data.get("error") or data.get("message") or ""
-    assert "INSUFFICIENT_HISTORY" in err_msg
+    assert (data.get("data") or {}).get("reason_code") == "INSUFFICIENT_HISTORY"
+    assert "[INSUFFICIENT_HISTORY]" not in err_msg
     assert "14 usable training observations available" in err_msg
     assert "minimum 15 required for Random Forest" in err_msg

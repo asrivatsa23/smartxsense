@@ -1798,6 +1798,15 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
         changed = [str(f).lower().strip() for f in (facts.get("changed_features") or []) if f]
         if changed and not any((c in text_lower or c.replace("_", " ") in text_lower) for c in changed):
             violations.append("missing_changed_feature")
+        # Reject causal claims (allowing explicit disclaimers such as 'non-causal' or 'not causal')
+        no_non_causal = re.sub(r"\b(?:non-causal|non\s+causal|not\s+(?:a\s+)?causal)\b", " ", text_lower)
+        if re.search(r"\b(?:because|caused?|causes|causing|tree\s+split\s+weights?|causal)\b", no_non_causal):
+            violations.append("wrong_causal_claim_whatif")
+        if not facts.get("has_driver_numbers") and re.search(
+            r"\b(?:contributed?|contribution|importance\s+(?:weight|score)|driver\s+(?:weight|score))\b",
+            pos_text,
+        ):
+            violations.append("ungrounded_driver_claim")
         mean_delta = facts.get("mean_delta")
         if isinstance(mean_delta, (int, float)):
             if mean_delta < -1e-6 and re.search(r"\b(?:forecast|demand|sales)\b[^.\n]{0,35}\b(?:increased|rose|higher|went up)\b", pos_text):
@@ -2257,10 +2266,10 @@ def _build_spot_intervals_summary(params: dict[str, Any]) -> tuple[dict[str, Any
     scope_label = f"{ds_scope} · {geo_scope} · validation-calibrated, test-measured split"
 
     if not summary.get("available"):
-        det_text = f"Prediction intervals are unavailable for {model_name.replace('_', ' ')} ({summary.get('reason', 'insufficient validation samples')})."
+        det_text = str(summary.get("message") or f"Not enough calibration data for {model_name.replace('_', ' ')} intervals.")
         return (
             {"available": False, "scope_label": scope_label},
-            f"PREDICTION INTERVALS:\n- Scope: {scope_label}\n- Status: unavailable ({summary.get('reason')})",
+            f"PREDICTION INTERVALS:\n- Scope: {scope_label}\n- Status: unavailable ({det_text})",
             det_text,
             "",
         )
@@ -2274,7 +2283,8 @@ def _build_spot_intervals_summary(params: dict[str, Any]) -> tuple[dict[str, Any
     model_pretty = model_name.replace("_", " ")
 
     cov_phrase = (
-        f"Test coverage reached {emp_pct:.1f}% ({'meeting' if meets else 'short of'} the {lv_pct}% target)."
+        f"Test coverage reached {emp_pct:.1f}% ({'meeting' if meets else 'short of'} the {lv_pct}% target; "
+        f"{'within target bounds' if meets else 'possible temporal shift between validation and test'})."
         if emp_pct is not None
         else f"Calibrated from {summary.get('calibration_samples')} validation residuals."
     )
@@ -2338,32 +2348,48 @@ def _build_spot_whatif_summary(params: dict[str, Any]) -> tuple[dict[str, Any], 
         return facts, context_text, det_text, "State in 1 sentence that no overrides are active and predictions match the baseline."
 
     override_desc = ", ".join(
-        f"{c['feature']} changed from baseline mean {_fmt_num(c['base_mean'])} to scenario value {_fmt_num(c['scenario_mean'])} (mode={c['mode']} {c['value']})"
+        f"{c['feature']} adjusted from baseline mean {_fmt_num(c['base_mean'])} to scenario value {_fmt_num(c['scenario_mean'])} (mode={c['mode']} {c['value']})"
         for c in applied
     )
     direction_word = "increased" if mean_d > 1e-6 else ("decreased" if mean_d < -1e-6 else "remained unchanged at")
     det_text = (
-        f"Under {override_desc}, the real {model_pretty} model shifted predicted {wf.get('target', 'demand')} "
-        f"from {_fmt_num(base_m)} to {_fmt_num(scen_m)} (mean delta {'+' if mean_d >= 0 else ''}{_fmt_num(mean_d)}, "
-        f"{'+' if mean_pct >= 0 else ''}{mean_pct:.2f}%), so forecasts {direction_word}."
+        f"In this retrospective sensitivity check across {summary.get('point_count')} rows of the test split, "
+        f"when {override_desc}, the {model_pretty} output shifted from {_fmt_num(base_m)} to {_fmt_num(scen_m)} "
+        f"(mean delta {'+' if mean_d >= 0 else ''}{_fmt_num(mean_d)}, {'+' if mean_pct >= 0 else ''}{mean_pct:.2f}%; "
+        f"forecasts {direction_word}; non-causal sensitivity view)."
     )
 
-    facts = {"changed_features": changed_names, "mean_delta": mean_d, "scope_label": scope_label}
-    top_feats = ", ".join(f"{t['feature']}={_fmt_num(t['importance'], 3)}" for t in (wf.get("top_model_features") or [])[:4]) or "n/a"
+    changed_set = {str(n).lower() for n in changed_names}
+    matching_drivers = [
+        t for t in (wf.get("top_model_features") or [])
+        if str(t.get("feature") or "").lower() in changed_set
+    ]
+    has_driver_numbers = len(matching_drivers) > 0
+    facts = {
+        "changed_features": changed_names,
+        "mean_delta": mean_d,
+        "scope_label": scope_label,
+        "has_driver_numbers": has_driver_numbers,
+    }
+    driver_line = ""
+    if has_driver_numbers:
+        top_feats = ", ".join(f"{t['feature']}={_fmt_num(t['importance'], 3)}" for t in matching_drivers[:3])
+        driver_line = f"\n- Feature importance rank score in context (non-causal): {top_feats}"
+
     context_text = (
-        f"WHAT-IF SCENARIO (REAL MODEL RECOMPUTATION):\n"
+        f"WHAT-IF RETROSPECTIVE SENSITIVITY CHECK (NON-CAUSAL, TEST SPLIT):\n"
         f"- Scope: {scope_label}\n"
-        f"- Model: {wf.get('model')} | Recomputed on {summary.get('point_count')} rows\n"
-        f"- Applied overrides: {override_desc}\n"
+        f"- Model: {wf.get('model')} | Rows evaluated and modified: {summary.get('point_count')}\n"
+        f"- Feature overrides: {override_desc}\n"
         f"- Base mean prediction: {_fmt_num(base_m)} | Scenario mean prediction: {_fmt_num(scen_m)} | "
-        f"Mean delta: {'+' if mean_d >= 0 else ''}{_fmt_num(mean_d)} ({'+' if mean_pct >= 0 else ''}{mean_pct:.2f}%)\n"
-        f"- Model importance weights (tree split weight, not linear coefficient): {top_feats}"
+        f"Mean delta: {'+' if mean_d >= 0 else ''}{_fmt_num(mean_d)} ({'+' if mean_pct >= 0 else ''}{mean_pct:.2f}%)"
+        f"{driver_line}"
     )
     return (
         facts,
         context_text,
         det_text,
-        "In 2 short sentences using ONLY these numbers, state which feature changed from baseline mean to scenario value and how much the model's prediction shifted.",
+        "In 2 short descriptive sentences using ONLY these numbers, summarize how this retrospective sensitivity check adjusted the feature from baseline mean to scenario value and how the model output shifted from base mean to scenario mean. Write strictly in observational non-causal phrasing (e.g. 'When <feature> is set..., the model output shifts from...').",
     )
 
 
@@ -2395,8 +2421,10 @@ def generate_spot_summary(
     scope_label = str(facts.get("scope_label") or "")
     context_hash = hashlib.sha256(context_text.encode("utf-8")).hexdigest()[:16]
 
-    # Empty dashboard state does not call LLM (no runs exist to interpret)
-    if spot_key == "dashboard_insight" and int(facts.get("total_runs") or 0) == 0:
+    # Empty dashboard state or unavailable intervals does not call LLM
+    if (spot_key == "dashboard_insight" and int(facts.get("total_runs") or 0) == 0) or (
+        spot_key == "intervals_summary" and not facts.get("available")
+    ):
         return {
             "spot": spot_key,
             "scope": scope_label,
@@ -2405,7 +2433,7 @@ def generate_spot_summary(
             "provider": "deterministic",
             "model": None,
             "fallback_used": True,
-            "fallback_reason": "no_forecast_runs",
+            "fallback_reason": "no_forecast_runs" if spot_key == "dashboard_insight" else "insufficient_calibration_data",
             "cached": False,
             "response_time_ms": 0.0,
             "grounding_check": {"passed": True, "flagged": False, "checked_count": 0, "ungrounded_numbers": []},

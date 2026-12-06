@@ -765,28 +765,26 @@ def run_training_pipeline(
 
         selected_model = decision["selected_model"]
         if selected_model == "hybrid":
-            selected_val_pred = val_hybrid_pred
-            selected_test_pred = test_hybrid_pred
             selected_test_metrics = test_metrics
         else:
-            selected_val_pred = val_predictions[selected_model]
-            selected_test_pred = test_predictions[selected_model]
             selected_test_metrics = component_test_metrics[selected_model]
 
-        val_targets_aligned = val_df.loc[selected_val_pred.index, target_column]
-        test_targets_aligned = test_df.loc[selected_test_pred.index, target_column]
+        # Hybrid model predictions & conformal intervals ALWAYS use Hybrid's own
+        # validation-weighted blend residuals (never silently falling back to RF/XGBoost).
+        val_targets_aligned = val_df.loc[val_hybrid_pred.index, target_column]
+        test_targets_aligned = test_df.loc[test_hybrid_pred.index, target_column]
         interval_summary, lo_bounds, hi_bounds = _compute_conformal_outputs(
             val_targets=val_targets_aligned,
-            val_pred=selected_val_pred,
+            val_pred=val_hybrid_pred,
             test_targets=test_targets_aligned,
-            test_pred=selected_test_pred,
+            test_pred=test_hybrid_pred,
             include_intervals=include_intervals,
             interval_level=interval_level,
         )
 
         predictions_list, pred_count, total_test_preds = format_chart_predictions(
             test_df=test_df,
-            test_pred=selected_test_pred,
+            test_pred=test_hybrid_pred,
             target_column=target_column,
             prediction_limit=prediction_limit,
             lower_series=lo_bounds,

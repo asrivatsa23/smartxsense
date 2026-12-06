@@ -344,11 +344,33 @@ Provider selection obeys `LLM_PROVIDER = ollama | groq | none` (when unset or `a
 | `GET` | `/api/v1/llm/suggestions` | Returns grounded suggested questions from real server-side history & datasets |
 | `POST` | `/api/v1/llm/test` | Performs a live minimal generation handshake (`{ model? }`), switching active runtime Ollama model when valid |
 | `POST` | `/api/v1/llm/chat` | Grounded assistant `{ message, history[], context_ref? }` (`@rate_limit("llm")`) |
-| `POST` | `/api/v1/llm/spot` | Cached, number- and claim-checked insight spots (`{ spot, params?, force_regenerate? }`, `@rate_limit("llm")`) returning `{ spot, scope, text, ai_written, provider, model, fallback_used, fallback_reason, cached, response_time_ms, grounding_check, claim_check }` for `preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight`, `intervals_summary`, `whatif_summary` |
+| `POST` | `/api/v1/llm/spot` | Cached, number- and claim-checked insight spots (`{ spot, params?, force_regenerate? }`, `@rate_limit("llm")`) returning `{ spot, scope, text, ai_written, provider, model, fallback_used, fallback_reason, cached, response_time_ms, grounding_check, claim_check }` for `preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight`, `intervals_summary`, `whatif_summary`, `drift_summary` |
 
 - **Request validation (`POST /api/v1/llm/chat`)**: Rejects non-JSON bodies, empty `message`, messages over `2000` characters, or non-list `history` / non-object `context_ref` with HTTP `400`.
 - **Grounding post-check**: Every numeric literal in LLM replies is verified against the server-built context. Chat responses attach `grounding_check: { passed, flagged, checked_count, ungrounded_numbers }`; XAI explanations (`/api/v1/explainability/llm-explanation` `why_forecast` / `explanation`) and report executive summaries automatically fall back to deterministic templates when ungrounded numbers appear or when the provider fails.
 - **Clear non-500 failure responses**: Ollama unreachable (`503`, `ollama serve`), model not pulled (`404`, exact `ollama pull <model>` in `suggested_command` and `message`), and inference timeout (`504`).
+
+---
+
+## 11. Drift & Error Monitoring (`GET /api/v1/monitoring/drift`)
+
+Computes rolling-window error drift (`RMSE`, `WAPE`, `MAE`, `R²` trends across recorded runs sorted oldest -> newest), residual spike / z-score anomaly detection, and retrain recommendations **strictly from real saved forecast history runs** (or an honest `insufficient_history` state when fewer than two comparable runs exist).
+
+- **Query params:** `domain?` (`retail` | `electricity`), `dataset?` (dataset ID), `window?` (rolling window size, `2..20`, default `3`), `limit?` (`5..200`, default `50`).
+- **Response `data` fields:**
+  - `available` (`bool`), `status` (`"insufficient_history" | "stable" | "watch" | "drift_detected"`), `reason_code`, `message`
+  - `scope`: `{ domain, dataset, window, total_runs_scanned, comparable_runs }`
+  - `summary`: `{ latest_run_id, latest_model, latest_rmse, baseline_rmse, rmse_change_pct, latest_wape_pct, baseline_wape_pct, wape_change_pct, wape_delta_pct, anomaly_count, trend, retrain_recommended, retrain_reason }`
+  - `thresholds`: `{ warn_relative_increase_pct, alert_relative_increase_pct, anomaly_z_threshold, min_runs_required }`
+  - `points`: chronological list of runs with `{ run_id, timestamp, model, dataset, domain, split, rmse, wape_pct, mae, r2, rolling_rmse, rolling_wape_pct, rolling_residual_mean, rolling_residual_std, rmse_z_score, is_anomaly, drift_ratio }`
+  - `anomalies`: subset of `points` where `is_anomaly` is `true`
+
+---
+
+## 12. OpenAPI 3.0 Spec & Interactive API Explorer
+
+- `GET /api/openapi.json` and `GET /api/v1/openapi.json` return the OpenAPI `3.0.3` JSON specification (`servers`, `components.schemas`, and live path contracts).
+- `GET /api/docs` serves a self-contained interactive HTML API Explorer built cleanly from the OpenAPI JSON endpoint (`Try it out` request runner for GET/POST routes).
 
 Success envelope: `{ "status": "success", "code": 200, "data": {...} }`
 Error envelope: `{ "status": "error", "code": <int>, "message": "..." }`

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'url';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 export const ROOT_DIR = path.resolve(__dirname, '..', '..');
-export const SCREENSHOT_DIR = path.join(ROOT_DIR, 'docs', 'screenshots', 'phase-6');
+export const SCREENSHOT_DIR = path.join(ROOT_DIR, 'docs', 'screenshots', 'phase-7');
 export const SAMPLE_RETAIL_CSV = path.join(ROOT_DIR, 'sample_data', 'retail_demo_synthetic.csv');
 
 fs.mkdirSync(SCREENSHOT_DIR, { recursive: true });

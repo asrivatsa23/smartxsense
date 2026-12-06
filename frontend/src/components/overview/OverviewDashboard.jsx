@@ -6,6 +6,7 @@ import { KpiGridSkeleton, CardSkeleton } from '../common/Skeleton';
 import { RunningLabel } from '../common/Spinner';
 import EmptyState from '../common/EmptyState';
 import AiSpotSummary from '../llm/AiSpotSummary';
+import DriftMonitoringPanel from './DriftMonitoringPanel';
 
 const formatMape = (val) => {
   if (val === undefined || val === null || Number.isNaN(Number(val))) return '—';
@@ -39,6 +40,7 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onRunHisto
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
   const [data, setData] = useState(null);
+  const [refreshTick, setRefreshTick] = useState(0);
 
   const load = async ({ announce = false } = {}) => {
     setLoading(true);
@@ -46,6 +48,7 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onRunHisto
     try {
       const res = await fetchDashboardSummary({ recentLimit: 10 });
       setData(res);
+      setRefreshTick((t) => t + 1);
       if (announce) {
         showToast({ type: 'success', message: 'Dashboard summary refreshed from live history.' });
         if (typeof onRunHistoryUpdated === 'function') onRunHistoryUpdated();
@@ -152,6 +155,8 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onRunHisto
             }}
             signature={`${data.total_forecast_runs ?? 0}:${latest?.run_id || 'empty'}`}
           />
+
+          <DriftMonitoringPanel onNavigate={onNavigate} refreshSignal={refreshTick} />
 
           <div className="sx-grid-2-1">
             <div className="sx-card" style={{ padding: 18 }}>

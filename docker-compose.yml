@@ -1,0 +1,70 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: smartxsense-backend
+    ports:
+      - "5000:5000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "5000"
+      AUTH_REQUIRED: "${AUTH_REQUIRED:-false}"
+      ALLOW_PUBLIC_OPEN_MODE: "${ALLOW_PUBLIC_OPEN_MODE:-true}"
+      SECRET_KEY: "${SECRET_KEY:-smartxsense-compose-dev-secret-replace-in-prod}"
+      JWT_SECRET_KEY: "${JWT_SECRET_KEY:-smartxsense-compose-jwt-secret-replace-in-prod-32chars}"
+      DATABASE_URL: "${DATABASE_URL:-sqlite:////app/storage/smartxsense.db}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}"
+      LLM_PROVIDER: "${LLM_PROVIDER:-}"
+      GROQ_API_KEY: "${GROQ_API_KEY:-}"
+      GROQ_MODEL: "${GROQ_MODEL:-llama-3.3-70b-versatile}"
+      # Reach Ollama running natively on the Docker host (Windows/macOS/Linux):
+      OLLAMA_BASE_URL: "${DOCKER_OLLAMA_BASE_URL:-http://host.docker.internal:11434}"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-qwen3.5:4b}"
+      OLLAMA_TIMEOUT_SECONDS: "${OLLAMA_TIMEOUT_SECONDS:-120}"
+      ALLOWED_ROOT_PATHS: "/app"
+    volumes:
+      - ./ml_engine/artifacts:/app/ml_engine/artifacts
+      - ./storage:/app/storage
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/api/v1/health', timeout=5)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: smartxsense-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+  # Optional PostgreSQL database: launch via `docker compose --profile postgres up --build`
+  # and set DATABASE_URL=postgresql+psycopg2://smartxsense:smartxsense@postgres:5432/smartxsense
+  postgres:
+    image: postgres:16-alpine
+    container_name: smartxsense-postgres
+    profiles: ["postgres"]
+    environment:
+      POSTGRES_DB: "${POSTGRES_DB:-smartxsense}"
+      POSTGRES_USER: "${POSTGRES_USER:-smartxsense}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-smartxsense}"
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-smartxsense} -d ${POSTGRES_DB:-smartxsense}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

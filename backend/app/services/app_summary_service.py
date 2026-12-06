@@ -200,10 +200,12 @@ def get_system_info() -> dict[str, Any]:
             "datasets": True,
             "history": True,
             "dashboard": True,
+            "monitoring": True,
             "reports": True,
             "settings": True,
             "health": True,
             "llm": True,
+            "openapi_docs": True,
         },
         "capabilities": {
             "model_persistence": True,

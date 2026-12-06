@@ -206,17 +206,37 @@ Client-side CSV/JSON from the current dashboard result (Blob download). No serve
 
 ---
 
-## 16. Testing
+## 16. Monitoring, OpenAPI & Deployment
+
+- **Drift & Error Monitoring (`GET /api/v1/monitoring/drift`):** Tracks rolling-window RMSE/WAPE trends, z-score anomaly points, and retrain recommendations from real saved forecast history runs (`DriftMonitoringPanel` on Overview Dashboard + grounded `drift_summary` AI spot).
+- **Interactive API Docs:** Open **http://127.0.0.1:5000/api/docs** (backed by OpenAPI 3.0 JSON at `/api/openapi.json` and `/api/v1/openapi.json`).
+- **Production Container Stack (`docker-compose.yml`):**
+  - `backend/Dockerfile`: runs `gunicorn --chdir /app/backend --bind 0.0.0.0:5000 --workers 2 --threads 4 --timeout 180 wsgi:app` (`backend/wsgi.py`).
+  - `frontend/Dockerfile` + `frontend/nginx.conf`: builds the Vite SPA and serves it via Nginx on port `80` (mapped to `http://localhost:5173`), proxying `/api/*` to `backend:5000`.
+  - Optional PostgreSQL profile: `docker compose --profile postgres up --build` (sets `DATABASE_URL` when opted in; default uses SQLite volume `smartxsense_backend_instance`).
+  - Host Ollama integration inside containers uses `http://host.docker.internal:11434`.
+
+### Visual Showcase
+
+| Dashboard Overview | Explainable AI (XAI) |
+| --- | --- |
+| ![SmartXSense Overview Dashboard](docs/screenshots/showcase/dashboard-desktop-dark.png) | ![SmartXSense Explainable AI](docs/screenshots/showcase/xai-desktop-dark.png) |
+
+---
+
+## 17. Testing
 
 ```bash
 python -m pytest tests/ml_engine -q -p no:cacheprovider
 python -m pytest tests/backend -q -p no:cacheprovider
-cd frontend && npm run test:export && npm run build
+python -m pytest tests/integration -q -p no:cacheprovider
+cd frontend && npm test && npm run build
+cd frontend && npm run test:e2e
 ```
 
 ---
 
-## 17. Known limitations
+## 18. Known limitations
 
 - Home tips/notifications are **static guides**, not a live event system
 - Future forecasting unsupported for LSTM/CNN-LSTM/Hybrid
@@ -224,12 +244,14 @@ cd frontend && npm run test:export && npm run build
 - RF/XGBoost support future forecasting; electricity ARIMA also supports future; SHAP/LIME for RF/XGBoost only (see capability matrix)
 - SQLAlchemy auth/dataset tables are active; forecast/report tables (`TrainedModel`, `ForecastJob`, `ForecastResult`, `ModelEvaluation`, `ExplainabilityReport`, `GeneratedReport`, `SystemSetting`, `ActivityLog`) are **schema-only / unused** — ML uses file artifacts + history JSON ([docs/DATABASE_STATUS.md](docs/DATABASE_STATUS.md))
 - Deep models are expensive; demos focus on RF/XGB
-- Settings are read-only system facts
+- Settings are read-only system facts (with active LLM spot inventory & live Ollama model diagnostics)
 
 ---
 
 ## Documentation
 
+- [CONTRIBUTING.md](CONTRIBUTING.md)
+- [RUN_ME.md](RUN_ME.md)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - [docs/ML_API_CONTRACT.md](docs/ML_API_CONTRACT.md)
 - [docs/DATABASE_STATUS.md](docs/DATABASE_STATUS.md)

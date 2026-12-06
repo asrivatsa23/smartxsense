@@ -76,14 +76,16 @@ def create_app(config_class=Config):
     from .api.auth import auth_bp
     from .api.dashboard import dashboard_bp
     from .api.datasets import datasets_bp
+    from .api.docs import docs_bp
     from .api.explainability import explainability_bp
     from .api.forecasting import forecasting_bp
     from .api.health import health_bp
     from .api.llm import llm_bp
+    from .api.monitoring import monitoring_bp
     from .api.reports import reports_bp
     from .api.settings import settings_bp
 
-    for blueprint in (auth_bp, datasets_bp, forecasting_bp, explainability_bp, dashboard_bp, reports_bp, settings_bp, health_bp, llm_bp):
+    for blueprint in (auth_bp, datasets_bp, forecasting_bp, explainability_bp, dashboard_bp, reports_bp, settings_bp, health_bp, llm_bp, monitoring_bp, docs_bp):
         app.register_blueprint(blueprint)
 
     # Ensure the content_hash column exists in the live database.

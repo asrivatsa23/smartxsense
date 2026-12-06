@@ -329,6 +329,19 @@ export async function fetchDashboardSummary({ recentLimit = 10 } = {}) {
   return parseJsonResponse(response);
 }
 
+export async function fetchDriftMonitoring({ domain, model, dataset, scope, groupKey, window = 3, limit = 50 } = {}) {
+  const params = new URLSearchParams();
+  if (domain && domain !== 'all') params.set('domain', domain);
+  if (model && model !== 'all') params.set('model', model);
+  if (dataset) params.set('dataset', dataset);
+  if (scope) params.set('scope', scope);
+  if (groupKey) params.set('group_key', groupKey);
+  if (window != null) params.set('window', String(window));
+  if (limit != null) params.set('limit', String(limit));
+  const response = await fetch(`${API_BASE_URL}/api/v1/monitoring/drift?${params.toString()}`);
+  return parseJsonResponse(response);
+}
+
 export async function fetchModelsCatalog() {
   const response = await fetch(`${API_BASE_URL}/api/v1/dashboard/models`);
   return parseJsonResponse(response);

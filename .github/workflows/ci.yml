@@ -135,3 +135,79 @@ jobs:
             docs/screenshots/
             frontend/playwright-report/
           retention-days: 7
+
+  docker-smoke:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: .
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker images (backend + frontend)
+        run: docker compose build
+
+      - name: Start containerized stack
+        env:
+          SECRET_KEY: ci-docker-smoke-secret-key-only
+          JWT_SECRET_KEY: ci-docker-smoke-jwt-secret-key-32-bytes
+          ALLOW_PUBLIC_OPEN_MODE: "true"
+        run: docker compose up -d
+
+      - name: Wait for /api/v1/health and frontend SPA
+        run: |
+          python3 - <<'PY'
+          import time, urllib.request
+          for url in ("http://127.0.0.1:5000/api/v1/health", "http://127.0.0.1:5173/"):
+              deadline = time.time() + 90
+              while True:
+                  try:
+                      with urllib.request.urlopen(url, timeout=5) as resp:
+                          body = resp.read().decode("utf-8", errors="ignore")
+                          assert resp.status == 200, f"{url} -> {resp.status}"
+                          if url.endswith("/api/v1/health"):
+                              assert '"ok"' in body or '"success"' in body
+                          else:
+                              assert "SmartXSense" in body or "<div" in body
+                          print(f"READY {url} ({resp.status})")
+                          break
+                  except Exception as exc:
+                      if time.time() > deadline:
+                          raise SystemExit(f"Timed out waiting for {url}: {exc}")
+                      time.sleep(2)
+          PY
+
+      - name: Run one live forecast through containerized API via Nginx proxy
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request
+          req = urllib.request.Request(
+              "http://127.0.0.1:5173/api/v1/forecasting/forecast",
+              data=json.dumps({
+                  "domain": "retail",
+                  "model": "random_forest",
+                  "dataset_id": "demo_retail",
+                  "n_estimators": 20,
+              }).encode("utf-8"),
+              headers={"Content-Type": "application/json"},
+              method="POST",
+          )
+          with urllib.request.urlopen(req, timeout=120) as resp:
+              payload = json.loads(resp.read().decode("utf-8"))
+              assert resp.status == 200
+              assert payload["status"] == "success"
+              data = payload["data"]
+              assert len(data["predictions"]) > 0
+              assert data["test_metrics"]["rmse"] > 0
+              print("DOCKER_FORECAST_OK", data["model"], "rmse=", data["test_metrics"]["rmse"], "points=", len(data["predictions"]))
+          PY
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker compose logs --no-color
+
+      - name: Tear down containers and volumes
+        if: always()
+        run: docker compose down -v --remove-orphans

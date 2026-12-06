@@ -136,6 +136,7 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
               { id: 'report_executive_summary', name: 'Report Executive Summary', page: 'Reports -> Detail & PDF Export', endpoint: 'POST /api/v1/reports/generate', cache: 'Saved inside report artifact', fallback: 'Deterministic metrics executive summary' },
               { id: 'intervals_summary', name: 'Prediction Intervals Explanation', page: 'Forecasting -> Confidence Band', endpoint: '/api/v1/llm/spot', cache: 'Cached per model, scope & confidence level', fallback: 'Deterministic interval width & test-coverage shortfall summary' },
               { id: 'whatif_summary', name: 'What-If Scenario Explanation', page: 'Forecasting -> What-If Analysis', endpoint: '/api/v1/llm/spot', cache: 'Cached per model, scope & feature overrides', fallback: 'Deterministic scenario delta & driver explanation' },
+              { id: 'drift_summary', name: 'Drift Monitoring & Retrain Advice', page: 'Overview Dashboard -> Drift Monitoring', endpoint: '/api/v1/llm/spot', cache: 'Cached per domain, model & drift signature', fallback: 'Deterministic rolling drift, anomaly count & retrain threshold summary' },
               { id: 'chat_assistant', name: 'Ask SmartXSense Chat Drawer', page: 'Global Floating Drawer', endpoint: 'POST /api/v1/llm/chat', cache: 'Per session conversation', fallback: 'Grounded read-only notice when offline' },
             ],
             message: 'Connected to local Ollama (qwen3.5:4b).',
@@ -238,10 +239,11 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
   await expect(main.getByLabel('LLM provider settings')).toBeVisible();
   await expect(main.getByLabel('LLM provider settings')).toContainText('qwen3.5:4b');
   await expect(main.getByLabel('Ollama model')).toContainText('qwen3.5:4b');
-  await expect(main.getByTestId('settings-llm-spots')).toContainText('Connected LLM Spots (10)');
+  await expect(main.getByTestId('settings-llm-spots')).toContainText('Connected LLM Spots (11)');
   await expect(main.getByTestId('settings-llm-spots')).toContainText('Preprocessing Summary');
   await expect(main.getByTestId('settings-llm-spots')).toContainText('Prediction Intervals Explanation');
   await expect(main.getByTestId('settings-llm-spots')).toContainText('What-If Scenario Explanation');
+  await expect(main.getByTestId('settings-llm-spots')).toContainText('Drift Monitoring & Retrain Advice');
   await main.getByRole('button', { name: 'Test connection' }).click();
   await expect(main.getByLabel('LLM provider settings').getByRole('status')).toContainText(/Successfully verified ollama \(qwen3\.5:4b\)/i);
 
@@ -288,7 +290,8 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
       compare_winner: 'Random Forest won strictly on validation RMSE (34.12 vs runner-up 37.80), leaving test split untouched.',
       history_diff: 'Comparing Random Forest vs XGBoost: XGBoost changed validation selection and shifted RMSE cleanly.',
       intervals_summary: 'The 90% conformal interval spans width 42.10 (+/-21.05), indicating expected demand uncertainty on Agra.',
-      whatif_summary: 'Setting promo to 1 increased predicted demand from 420.00 to 448.50 (+6.79%) via the fitted Random Forest model.',
+      whatif_summary: 'When promo is adjusted to 1, the model test output shifts from 420.00 to 448.50 (+6.79%) across evaluated rows.',
+      drift_summary: 'Error metrics remain stable across evaluated runs (rolling drift +1.8% vs baseline with 0 anomalies; no retrain needed).',
     };
     const scopes = {
       dashboard_insight: 'demo_retail · all stores/series · test_evaluation split',
@@ -297,6 +300,7 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
       history_diff: 'retail (demo_retail, test_evaluation) vs retail (demo_retail, test_evaluation)',
       intervals_summary: 'demo_retail · Agra · validation-calibrated, test-measured split',
       whatif_summary: 'demo_retail · Agra · test scenario split',
+      drift_summary: 'all domains · all models · rolling history',
     };
     const regenTag = reqBody.force_regenerate ? ' (Regenerated)' : '';
     await route.fulfill({
@@ -426,17 +430,35 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   }
   await expect(main.getByLabel('Conformal prediction intervals notice')).toContainText(/Not enough calibration data/i, { timeout: 45_000 });
 
-  // Reset geography to All Geographies and test ARIMA pill -> plain English message without [INTERLEAVED_PANEL]
+  // Reset geography to All Geographies and run RF (twice quickly to guarantee >= 3 comparable RF All-Geographies runs in clean CI history),
+  // then test ARIMA pill -> plain English message without [INTERLEAVED_PANEL]
   await main.getByRole('button', { name: /Reset to All Geographies/i }).click();
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
+  await main.locator('button[data-model-pill="random_forest"]').click();
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
+  await main.getByRole('button', { name: '⚡ Run Forecast' }).first().click();
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
   await main.locator('button[data-model-pill="arima"]').click();
   await expect(main.getByText(/multi-store data|interleaved multi-entity panel/i).first()).toBeVisible({ timeout: 30_000 });
   await expect(main).not.toContainText('[INTERLEAVED_PANEL]');
 
+  // Navigate back to Dashboard after evaluated runs exist to verify Phase 7 Drift Monitoring & drift_summary spot
+  await navigateSidebar(page, 'dashboard');
+  const driftCard = main.getByLabel('Drift monitoring panel');
+  await expect(driftCard).toBeVisible();
+  await expect(driftCard.getByTestId('drift-group-caption')).toContainText('demo_retail');
+  const driftSpot = driftCard.locator('[data-llm-spot="drift_summary"]');
+  await expect(driftSpot).toBeVisible({ timeout: 25_000 });
+  await expect(driftSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
+  await expect(driftSpot.getByTestId('spot-scope-caption')).toContainText('Scope:');
+  await driftSpot.getByRole('button', { name: 'Regenerate Drift & Retrain Advisory' }).click();
+  await expect(driftSpot).toContainText('(Regenerated)');
+
   const regenCalls = spotCalls.filter((c) => c.force_regenerate === true);
   expect(regenCalls.map((c) => c.spot).sort()).toEqual([
     'compare_winner',
     'dashboard_insight',
+    'drift_summary',
     'history_diff',
     'intervals_summary',
     'preprocessing_summary',

@@ -53,6 +53,7 @@ export default defineConfig({
       env: {
         ...process.env,
         RATE_LIMIT_ML_PER_MINUTE: '150',
+        RATE_LIMIT_LLM_PER_MINUTE: '150',
       },
     },
     {

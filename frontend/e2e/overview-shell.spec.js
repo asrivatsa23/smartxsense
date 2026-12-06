@@ -103,3 +103,32 @@ test('Reports & Settings pages: filtering, PDF/CSV/JSON downloads, and System Se
 
   assertCleanGuards(guards);
 });
+
+test('Phase 7: Drift Monitoring panel & OpenAPI /api/docs explorer', async ({ page, request }) => {
+  const guards = attachErrorGuards(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+
+  const main = page.getByRole('main');
+  await expect(main.getByRole('heading', { name: /Error Drift Monitoring & Retrain Advisory|Run-to-run error trend/i })).toBeVisible();
+  await main.getByRole('button', { name: 'Retail', exact: true }).click();
+  await main.getByRole('button', { name: 'All Domains', exact: true }).click();
+  await main.getByLabel('Drift rolling window').selectOption('5');
+  await main.getByRole('button', { name: /Check Drift/i }).click();
+
+  const specRes = await request.get('http://127.0.0.1:5000/api/openapi.json');
+  expect(specRes.ok()).toBeTruthy();
+  const specJson = await specRes.json();
+  expect(specJson.openapi).toBe('3.0.3');
+  expect(specJson.paths['/api/v1/monitoring/drift']).toBeTruthy();
+
+  await page.goto('http://127.0.0.1:5000/api/docs');
+  await expect(page.getByRole('heading', { name: /SmartXSense/i })).toBeVisible();
+  const driftEntry = page.getByText('/api/v1/monitoring/drift', { exact: true });
+  await expect(driftEntry).toBeVisible();
+  await driftEntry.click();
+  await page.getByRole('button', { name: 'Try GET /api/v1/monitoring/drift' }).click();
+  await expect(page.getByText(/200 OK/i).first()).toBeVisible();
+
+  assertCleanGuards(guards);
+});

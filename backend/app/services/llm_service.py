@@ -143,6 +143,14 @@ LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
         "fallback": "Deterministic scenario delta & driver explanation",
     },
     {
+        "id": "drift_summary",
+        "name": "Drift Monitoring & Retrain Advice",
+        "page": "Overview Dashboard -> Drift Monitoring",
+        "endpoint": "/api/v1/llm/spot",
+        "cache": "Cached per domain, model & evaluated run drift signature (Regenerate supported)",
+        "fallback": "Deterministic rolling drift, anomaly count & retrain threshold summary",
+    },
+    {
         "id": "chat_assistant",
         "name": "Ask SmartXSense Chat",
         "page": "Every page (floating drawer)",
@@ -158,6 +166,7 @@ VALID_SPOT_NAMES = frozenset({
     "dashboard_insight",
     "intervals_summary",
     "whatif_summary",
+    "drift_summary",
 })
 
 
@@ -1803,7 +1812,7 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
         if re.search(r"\b(?:because|caused?|causes|causing|tree\s+split\s+weights?|causal)\b", no_non_causal):
             violations.append("wrong_causal_claim_whatif")
         if not facts.get("has_driver_numbers") and re.search(
-            r"\b(?:contributed?|contribution|importance\s+(?:weight|score)|driver\s+(?:weight|score))\b",
+            r"\b(?:rank\s+score|feature\s+importance\s+rank|contributed?|contribution|importance\s+(?:rank|weight|score)|driver\s+(?:weight|score))\b",
             pos_text,
         ):
             violations.append("ungrounded_driver_claim")
@@ -1813,6 +1822,47 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
                 violations.append("wrong_scenario_direction")
             elif mean_delta > 1e-6 and re.search(r"\b(?:forecast|demand|sales)\b[^.\n]{0,35}\b(?:decreased|dropped|fell|lower|went down)\b", pos_text):
                 violations.append("wrong_scenario_direction")
+
+    elif spot == "drift_summary":
+        if int(facts.get("evaluated_runs") or 0) == 0 and re.search(r"\b(?:rmse|mae|drift)\b", pos_text):
+            violations.append("claimed_drift_when_empty")
+        if not facts.get("is_comparable_drift") and re.search(
+            r"\b(?:drift\s+detected|retrain(?:ing)?\s+(?:is\s+)?(?:recommended|required|needed|urgent)|anomal(?:y|ies)\s+(?:were|was|are|is)?\s*(?:detected|flagged))\b",
+            pos_text,
+        ):
+            violations.append("claimed_drift_on_non_comparable_group")
+        if str(facts.get("urgency") or "none").lower() == "none" and re.search(
+            r"\b(?:retrain(?:ing)?\s+(?:is\s+)?(?:recommended|required|needed|urgent)|should\s+retrain|recommend\w*\s+retrain)\b",
+            pos_text,
+        ):
+            violations.append("recommended_retrain_when_none")
+        expected_anoms = int(facts.get("anomaly_count") or 0)
+        if expected_anoms == 0 and re.search(
+            r"\b(?:anomal(?:y|ies)\s+(?:were|was|are|is)?\s*(?:detected|flagged|found|observed)|flagged\s+\d*\s*anomal)\b",
+            pos_text,
+        ):
+            violations.append("claimed_anomalies_when_zero")
+        word_to_int = {
+            "zero": 0, "no": 0, "none": 0, "one": 1, "two": 2, "three": 3, "four": 4,
+            "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
+        }
+        mentioned_counts: list[int] = []
+        for tok in re.findall(
+            r"\b(\d+|zero|no|none|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(?:[a-z-]+\s+){0,2}?anomal(?:y|ies)\b",
+            pos_text,
+        ):
+            val = int(tok) if tok.isdigit() else word_to_int.get(tok)
+            if val is not None:
+                mentioned_counts.append(val)
+        for tok in re.findall(
+            r"\banomal(?:y|ies)\s*(?:count|detected|flagged)?\s*(?:is|of|:|=)\s*(\d+|zero|no|none|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b",
+            pos_text,
+        ):
+            val = int(tok) if tok.isdigit() else word_to_int.get(tok)
+            if val is not None:
+                mentioned_counts.append(val)
+        if any(c != expected_anoms for c in mentioned_counts):
+            violations.append("mismatched_anomaly_count")
 
     return {
         "passed": len(violations) == 0,
@@ -2359,22 +2409,12 @@ def _build_spot_whatif_summary(params: dict[str, Any]) -> tuple[dict[str, Any], 
         f"forecasts {direction_word}; non-causal sensitivity view)."
     )
 
-    changed_set = {str(n).lower() for n in changed_names}
-    matching_drivers = [
-        t for t in (wf.get("top_model_features") or [])
-        if str(t.get("feature") or "").lower() in changed_set
-    ]
-    has_driver_numbers = len(matching_drivers) > 0
     facts = {
         "changed_features": changed_names,
         "mean_delta": mean_d,
         "scope_label": scope_label,
-        "has_driver_numbers": has_driver_numbers,
+        "has_driver_numbers": False,
     }
-    driver_line = ""
-    if has_driver_numbers:
-        top_feats = ", ".join(f"{t['feature']}={_fmt_num(t['importance'], 3)}" for t in matching_drivers[:3])
-        driver_line = f"\n- Feature importance rank score in context (non-causal): {top_feats}"
 
     context_text = (
         f"WHAT-IF RETROSPECTIVE SENSITIVITY CHECK (NON-CAUSAL, TEST SPLIT):\n"
@@ -2383,13 +2423,102 @@ def _build_spot_whatif_summary(params: dict[str, Any]) -> tuple[dict[str, Any], 
         f"- Feature overrides: {override_desc}\n"
         f"- Base mean prediction: {_fmt_num(base_m)} | Scenario mean prediction: {_fmt_num(scen_m)} | "
         f"Mean delta: {'+' if mean_d >= 0 else ''}{_fmt_num(mean_d)} ({'+' if mean_pct >= 0 else ''}{mean_pct:.2f}%)"
-        f"{driver_line}"
     )
     return (
         facts,
         context_text,
         det_text,
-        "In 2 short descriptive sentences using ONLY these numbers, summarize how this retrospective sensitivity check adjusted the feature from baseline mean to scenario value and how the model output shifted from base mean to scenario mean. Write strictly in observational non-causal phrasing (e.g. 'When <feature> is set..., the model output shifts from...').",
+        "In 2 short descriptive sentences using ONLY these numbers and terms present in the context, summarize how this retrospective sensitivity check adjusted the feature from baseline mean to scenario value and how the model output shifted from base mean to scenario mean. Do NOT invent feature importance scores, rank scores, or causal claims; write strictly in observational non-causal phrasing (e.g. 'When <feature> is set..., the model output shifts from...').",
+    )
+
+
+def _build_spot_drift_summary(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
+    """Build real server-side context for grouped rolling drift monitoring & retrain advice."""
+    from .monitoring_service import MonitoringError, get_drift_monitoring_summary
+
+    domain = params.get("domain")
+    model = params.get("model")
+    dataset = params.get("dataset")
+    scope = params.get("scope")
+    group_key = params.get("group_key")
+    window = int(params.get("window", 3) or 3)
+    try:
+        drift = get_drift_monitoring_summary(
+            domain=domain,
+            model=model,
+            dataset=dataset,
+            scope=scope,
+            group_key=group_key,
+            window=window,
+        )
+    except MonitoringError as err:
+        raise LLMServiceError(err.message, code=err.code, error_code="drift_unavailable") from err
+
+    active_group = drift.get("active_group") or {}
+    dom_label = active_group.get("domain") or drift.get("domain") or "all domains"
+    mod_label = active_group.get("model") or drift.get("model") or "all models"
+    n_eval = int(drift.get("evaluated_runs") or 0)
+    if active_group.get("group_label"):
+        scope_label = f"{active_group['group_label']} · {n_eval} comparable test runs"
+    else:
+        scope_label = f"{dom_label} · {mod_label} · {n_eval} evaluated test runs (non-comparable settings)"
+
+    if not drift.get("is_comparable_drift"):
+        det_text = str(drift.get("message") or "Insufficient comparable forecast runs with identical settings to analyze drift.")
+        facts = {
+            "is_comparable_drift": False,
+            "has_sufficient_data": False,
+            "evaluated_runs": n_eval,
+            "anomaly_count": 0,
+            "urgency": "none",
+            "should_retrain": False,
+            "scope_label": scope_label,
+        }
+        return (
+            facts,
+            f"DRIFT MONITORING:\n- Scope: {scope_label}\n- Status: {drift.get('status')} ({det_text})",
+            det_text,
+            "",
+        )
+
+    summary = drift.get("summary") or {}
+    rec = drift.get("retrain_recommendation") or {}
+    anomalies = drift.get("anomalies") or []
+    base_rmse = float(summary.get("baseline_rmse") or 0.0)
+    roll_rmse = float(summary.get("latest_rolling_rmse") or 0.0)
+    drift_pct = float(summary.get("rolling_drift_pct") or 0.0)
+    anom_cnt = int(summary.get("anomaly_count") or 0)
+    urgency = str(rec.get("urgency") or "none").lower()
+    should_retrain = bool(rec.get("should_retrain"))
+
+    det_text = str(rec.get("reason") or drift.get("message") or "")
+    top_anom_note = ""
+    if anomalies:
+        first = anomalies[0]
+        reasons = "; ".join(first.get("reasons") or [])
+        top_anom_note = f"\n- Most recent flagged run among {anom_cnt} total anomalies ({first.get('model')}, RMSE {_fmt_num(first.get('rmse'))}): {reasons}"
+
+    facts = {
+        "is_comparable_drift": True,
+        "has_sufficient_data": True,
+        "evaluated_runs": n_eval,
+        "anomaly_count": anom_cnt,
+        "urgency": urgency,
+        "should_retrain": should_retrain,
+        "scope_label": scope_label,
+    }
+    context_text = (
+        f"GROUPED ROLLING DRIFT MONITORING:\n"
+        f"- Comparable Group Scope: {scope_label}\n"
+        f"- Group Baseline RMSE: {_fmt_num(base_rmse)} | Latest rolling RMSE (window={drift.get('effective_window')}): {_fmt_num(roll_rmse)} | Rolling drift: {drift_pct:+.2f}%\n"
+        f"- Total anomalies count: {anom_cnt} | Retrain urgency: {urgency} (should_retrain={should_retrain})"
+        f"{top_anom_note}"
+    )
+    return (
+        facts,
+        context_text,
+        det_text,
+        f"In 2 short sentences using ONLY these numbers, summarize the baseline vs latest rolling RMSE drift percentage for this comparable group, state total anomalies count ({anom_cnt}) accurately without stating any different count, and state whether retraining is recommended or not needed.",
     )
 
 
@@ -2416,15 +2545,23 @@ def generate_spot_summary(
         "dashboard_insight": _build_spot_dashboard_insight,
         "intervals_summary": _build_spot_intervals_summary,
         "whatif_summary": _build_spot_whatif_summary,
+        "drift_summary": _build_spot_drift_summary,
     }
     facts, context_text, deterministic_text, task_instruction = builders[spot_key](req_params)
     scope_label = str(facts.get("scope_label") or "")
     context_hash = hashlib.sha256(context_text.encode("utf-8")).hexdigest()[:16]
 
-    # Empty dashboard state or unavailable intervals does not call LLM
-    if (spot_key == "dashboard_insight" and int(facts.get("total_runs") or 0) == 0) or (
-        spot_key == "intervals_summary" and not facts.get("available")
+    # Empty dashboard state, unavailable intervals, or insufficient drift history does not call LLM
+    if (
+        (spot_key == "dashboard_insight" and int(facts.get("total_runs") or 0) == 0)
+        or (spot_key == "intervals_summary" and not facts.get("available"))
+        or (spot_key == "drift_summary" and not facts.get("has_sufficient_data"))
     ):
+        reason = (
+            "no_forecast_runs"
+            if spot_key == "dashboard_insight"
+            else ("insufficient_calibration_data" if spot_key == "intervals_summary" else "insufficient_drift_history")
+        )
         return {
             "spot": spot_key,
             "scope": scope_label,
@@ -2433,7 +2570,7 @@ def generate_spot_summary(
             "provider": "deterministic",
             "model": None,
             "fallback_used": True,
-            "fallback_reason": "no_forecast_runs" if spot_key == "dashboard_insight" else "insufficient_calibration_data",
+            "fallback_reason": reason,
             "cached": False,
             "response_time_ms": 0.0,
             "grounding_check": {"passed": True, "flagged": False, "checked_count": 0, "ungrounded_numbers": []},

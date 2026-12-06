@@ -344,11 +344,37 @@ Provider selection obeys `LLM_PROVIDER = ollama | groq | none` (when unset or `a
 | `GET` | `/api/v1/llm/suggestions` | Returns grounded suggested questions from real server-side history & datasets |
 | `POST` | `/api/v1/llm/test` | Performs a live minimal generation handshake (`{ model? }`), switching active runtime Ollama model when valid |
 | `POST` | `/api/v1/llm/chat` | Grounded assistant `{ message, history[], context_ref? }` (`@rate_limit("llm")`) |
-| `POST` | `/api/v1/llm/spot` | Cached, number- and claim-checked insight spots (`{ spot, params?, force_regenerate? }`, `@rate_limit("llm")`) returning `{ spot, scope, text, ai_written, provider, model, fallback_used, fallback_reason, cached, response_time_ms, grounding_check, claim_check }` for `preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight`, `intervals_summary`, `whatif_summary` |
+| `POST` | `/api/v1/llm/spot` | Cached, number- and claim-checked insight spots (`{ spot, params?, force_regenerate? }`, `@rate_limit("llm")`) returning `{ spot, scope, text, ai_written, provider, model, fallback_used, fallback_reason, cached, response_time_ms, grounding_check, claim_check }` for `preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight`, `intervals_summary`, `whatif_summary`, `drift_summary` |
 
 - **Request validation (`POST /api/v1/llm/chat`)**: Rejects non-JSON bodies, empty `message`, messages over `2000` characters, or non-list `history` / non-object `context_ref` with HTTP `400`.
 - **Grounding post-check**: Every numeric literal in LLM replies is verified against the server-built context. Chat responses attach `grounding_check: { passed, flagged, checked_count, ungrounded_numbers }`; XAI explanations (`/api/v1/explainability/llm-explanation` `why_forecast` / `explanation`) and report executive summaries automatically fall back to deterministic templates when ungrounded numbers appear or when the provider fails.
 - **Clear non-500 failure responses**: Ollama unreachable (`503`, `ollama serve`), model not pulled (`404`, exact `ollama pull <model>` in `suggested_command` and `message`), and inference timeout (`504`).
+
+---
+
+## 11. Drift & Error Monitoring (`GET /api/v1/monitoring/drift`)
+
+Computes chronological rolling-window error drift (`RMSE`, `MAE` across evaluated runs sorted oldest → newest, excluding future forecast runs) **strictly within identical `(domain, dataset, model, scope)` groups having `>= 3` evaluated runs**. Mixed models, datasets, domains, or scopes without a comparable `>= 3`-run group return `status: "non_comparable_trend"`, `panel_title: "Run-to-run error trend (different settings, not drift)"`, zero anomalies, and no retrain recommendation.
+
+- **Query params:** `domain?` (`retail` | `electricity`), `model?` (model slug), `dataset?` (dataset ID), `scope?` (geography scope), `group_key?` (`domain::dataset::model::scope`), `window?` (rolling window size `2..20`, default `3`), `limit?` (`1..100`, default `50`).
+- **Response `data` fields:**
+  - `domain`, `model`, `dataset`, `scope`, `rolling_window`, `effective_window`, `total_history_runs`, `total_evaluated_runs`, `evaluated_runs`, `excluded_future_runs`, `excluded_other_group_runs`, `min_comparable_runs` (`3`)
+  - `status` (`"empty" | "insufficient_history" | "non_comparable_trend" | "ok"`), `mode`, `is_comparable_drift` (`bool`), `has_sufficient_data` (`bool`), `panel_title`, `message`
+  - `active_group`: `{ group_key, group_label, domain, dataset, model, scope, run_count, drift_eligible }` (or `null`)
+  - `available_groups`: ranked list of `(domain, dataset, model, scope)` groups with run counts
+  - `summary`: `{ baseline_rmse, latest_rmse, latest_rolling_rmse, rolling_drift_pct, latest_mae, latest_r2, latest_val_test_ratio, anomaly_count }`
+  - `series`: chronological run list with `{ index, run_id, timestamp, domain, dataset_id, model, scope, group_label, rmse, rolling_rmse, mae, r2, val_rmse, is_anomaly, anomaly_reasons }`
+  - `anomalies`: reverse-chronological flagged anomaly entries (only populated when `is_comparable_drift` is `true`)
+  - `retrain_recommendation`: `{ should_retrain, urgency ("none" | "watch" | "recommended"), reason, triggers[] }`
+
+> **Future work (scoring newly arrived actuals):** Matching uploaded post-forecast actuals against saved `future` forecast runs currently requires storing per-point entity/store identifiers alongside timestamps in [ml_engine/history/forecast_history.py](../ml_engine/history/forecast_history.py) so multi-store rows reconcile accurately without double-counting.
+
+---
+
+## 12. OpenAPI 3.0 Spec & Interactive API Explorer
+
+- `GET /api/openapi.json` and `GET /api/v1/openapi.json` return the OpenAPI `3.0.3` JSON specification (`servers`, `components.schemas`, and live path contracts).
+- `GET /api/docs` serves a self-contained interactive HTML API Explorer built cleanly from the OpenAPI JSON endpoint (`Try GET <path>` live request tester for parameterless `GET` endpoints).
 
 Success envelope: `{ "status": "success", "code": 200, "data": {...} }`
 Error envelope: `{ "status": "error", "code": <int>, "message": "..." }`

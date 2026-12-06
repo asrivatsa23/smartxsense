@@ -7,8 +7,10 @@ Does not invent metrics or expose arbitrary filesystem paths.
 from __future__ import annotations
 
 import logging
+import math
 from typing import Any
 
+from ml_engine.evaluation.metrics import compute_forecast_confidence
 from ml_engine.history.forecast_history import (
     ForecastHistoryError,
     get_forecast_run,
@@ -61,15 +63,113 @@ def _model_distribution(runs: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
-def _best_validation_candidate(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
+def _is_finite_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(float(value))
+
+
+def _extract_run_validation_details(full: dict[str, Any], model_name: str) -> tuple[dict[str, Any] | None, float | None]:
+    """Return (validation_metrics_dict, validation_rmse) for this run's model."""
+    val_metrics: dict[str, Any] | None = None
+    val_rmse: float | None = None
+
+    val_bench = full.get("validation_benchmark")
+    if isinstance(val_bench, dict):
+        for row in (val_bench.get("ranking") or []):
+            if not isinstance(row, dict):
+                continue
+            if str(row.get("model") or "").lower().strip() == model_name:
+                metrics_block = row.get("validation_metrics") or row.get("metrics")
+                if isinstance(metrics_block, dict):
+                    val_metrics = metrics_block
+                    if _is_finite_number(metrics_block.get("rmse")):
+                        val_rmse = float(metrics_block["rmse"])
+                break
+
+    if val_metrics is None and isinstance(full.get("validation_metrics"), dict):
+        val_metrics = full["validation_metrics"]
+        if val_rmse is None and _is_finite_number(val_metrics.get("rmse")):
+            val_rmse = float(val_metrics["rmse"])
+
+    if val_rmse is None:
+        exp_val = (full.get("explainability") or {}).get("validation_rmse")
+        if _is_finite_number(exp_val):
+            val_rmse = float(exp_val)
+
+    return val_metrics, round(val_rmse, 4) if val_rmse is not None else None
+
+
+def _load_full_run_cached(run_id: str, cache: dict[str, dict[str, Any] | None]) -> dict[str, Any] | None:
+    if run_id in cache:
+        return cache[run_id]
+    try:
+        rec = get_forecast_run(run_id)
+    except (ForecastHistoryError, OSError, ValueError):
+        rec = None
+    cache[run_id] = rec
+    return rec
+
+
+def _enrich_summary_run(
+    run: dict[str, Any],
+    *,
+    run_cache: dict[str, dict[str, Any] | None] | None = None,
+) -> dict[str, Any]:
+    """Attach real dataset/scope/validation/confidence fields from persisted run files."""
+    enriched = dict(run)
+    run_id = run.get("run_id")
+    model_name = str(run.get("model") or "").lower().strip()
+    full: dict[str, Any] | None = None
+    if run_id:
+        rid = str(run_id)
+        if run_cache is not None:
+            full = _load_full_run_cached(rid, run_cache)
+        else:
+            try:
+                full = get_forecast_run(rid)
+            except (ForecastHistoryError, OSError, ValueError):
+                full = None
+
+    if isinstance(full, dict):
+        ds_info = full.get("dataset_info") or {}
+        ds_intel = full.get("dataset_intelligence") or {}
+        dataset_id = ds_info.get("dataset_id") or ds_intel.get("dataset_id") or enriched.get("features_id")
+        dataset_name = ds_info.get("dataset_name") or ds_intel.get("dataset_name") or dataset_id
+        scope = ds_info.get("geographic_scope") or "All Geographies"
+        val_metrics, val_rmse = _extract_run_validation_details(full, model_name)
+        confidence = compute_forecast_confidence(val_metrics)
+    else:
+        dataset_id = enriched.get("features_id")
+        dataset_name = dataset_id
+        scope = "All Geographies"
+        val_rmse = None
+        confidence = compute_forecast_confidence(None)
+
+    enriched["dataset_id"] = dataset_id
+    enriched["dataset_name"] = dataset_name
+    enriched["geographic_scope"] = scope
+    enriched["validation_rmse"] = val_rmse
+    enriched["confidence"] = confidence
+    return enriched
+
+
+def _best_validation_candidate(
+    runs: list[dict[str, Any]],
+    *,
+    run_cache: dict[str, dict[str, Any] | None] | None = None,
+) -> dict[str, Any] | None:
     """Find best recorded validation RMSE strictly from stored run metadata."""
     best: dict[str, Any] | None = None
     for run in runs[:25]:
         if run.get("forecast_type") != "test_evaluation" or not run.get("run_id"):
             continue
-        try:
-            full = get_forecast_run(str(run["run_id"]))
-        except (ForecastHistoryError, OSError, ValueError):
+        rid = str(run["run_id"])
+        full = _load_full_run_cached(rid, run_cache) if run_cache is not None else None
+        if full is None and run_cache is None:
+            try:
+                full = get_forecast_run(rid)
+            except (ForecastHistoryError, OSError, ValueError):
+                full = None
+        if not isinstance(full, dict):
             continue
 
         val_bench = full.get("validation_benchmark")
@@ -130,7 +230,33 @@ def get_dashboard_summary(*, recent_limit: int = 10) -> dict[str, Any]:
             if latest_test["metrics"].get(key) is not None
         }
 
-    best_val = _best_validation_candidate(runs)
+    run_cache: dict[str, dict[str, Any] | None] = {}
+    best_val = _best_validation_candidate(runs, run_cache=run_cache)
+    best_test: dict[str, Any] | None = None
+    mape_values_pct: list[float] = []
+    for run in test_runs:
+        metrics_dict = run.get("metrics")
+        if not isinstance(metrics_dict, dict):
+            continue
+        t_rmse = metrics_dict.get("rmse")
+        if _is_finite_number(t_rmse):
+            rmse_val = float(t_rmse)
+            if best_test is None or rmse_val < best_test["rmse"]:
+                best_test = {
+                    "rmse": round(rmse_val, 4),
+                    "model": run.get("model"),
+                    "domain": run.get("domain"),
+                    "features_id": run.get("features_id"),
+                    "run_id": run.get("run_id"),
+                }
+        t_mape = metrics_dict.get("mape")
+        if _is_finite_number(t_mape) and float(t_mape) >= 0.0:
+            raw_m = float(t_mape)
+            mape_values_pct.append(raw_m * 100.0 if raw_m <= 2.0 else raw_m)
+
+    avg_mape_pct = round(sum(mape_values_pct) / len(mape_values_pct), 2) if mape_values_pct else None
+    enriched_recent = [_enrich_summary_run(run, run_cache=run_cache) for run in runs[:recent_limit]]
+
     catalog = get_models_catalog_payload()
     return {
         "total_forecast_runs": total_runs,
@@ -140,7 +266,7 @@ def get_dashboard_summary(*, recent_limit: int = 10) -> dict[str, Any]:
         "available_models": [item["key"] for item in catalog["models"]],
         "domain_distribution": _domain_distribution(runs),
         "model_distribution": _model_distribution(runs),
-        "latest_forecast": latest,
+        "latest_forecast": enriched_recent[0] if enriched_recent else latest,
         "latest_domain": latest.get("domain") if latest else None,
         "latest_model": latest.get("model") if latest else None,
         "latest_metrics": latest_metrics,
@@ -150,7 +276,13 @@ def get_dashboard_summary(*, recent_limit: int = 10) -> dict[str, Any]:
         "best_val_rmse": best_val["val_rmse"] if best_val else None,
         "best_model_domain": best_val["domain"] if best_val else None,
         "best_model_dataset": best_val["features_id"] if best_val else None,
-        "recent_runs": runs[:recent_limit],
+        "best_test_rmse": best_test["rmse"] if best_test else None,
+        "best_test_model": best_test["model"] if best_test else None,
+        "best_test_domain": best_test["domain"] if best_test else None,
+        "best_test_dataset": best_test["features_id"] if best_test else None,
+        "average_mape_pct": avg_mape_pct,
+        "mape_sample_count": len(mape_values_pct),
+        "recent_runs": enriched_recent,
         "default_compare_models": DEFAULT_COMPARE_MODELS,
     }
 

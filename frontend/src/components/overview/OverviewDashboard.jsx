@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  downloadReportPdf,
+  exportReportData,
   fetchDashboardSummary,
   fetchDatasets,
   fetchHealthStatus,
@@ -14,15 +16,14 @@ import { buildWorkflowSteps } from '../../utils/overviewDashboardHelpers';
 import DashboardHero from './DashboardHero';
 import WorkflowStepperGuide from './WorkflowStepperGuide';
 import DashboardKpiRow from './DashboardKpiRow';
-import LatestForecastAndQualitySection from './LatestForecastAndQualitySection';
-import RecentRunsTable from './RecentRunsTable';
-import DriftMonitoringPanel from './DriftMonitoringPanel';
+import MostRecentRunsSection from './MostRecentRunsSection';
+import DashboardRightRail from './DashboardRightRail';
 import DashboardFooterStrip from './DashboardFooterStrip';
 
 /**
- * Modern analytics Overview Dashboard backed strictly by live SmartXSense APIs.
+ * Modern recent-runs-first Overview Dashboard backed strictly by live SmartXSense APIs.
  */
-export default function OverviewDashboard({ onNavigate, onOpenReport, onRunHistoryUpdated } = {}) {
+export default function OverviewDashboard({ onNavigate, onOpenReport, onExplainRun, onRunHistoryUpdated } = {}) {
   const { showToast } = useToast();
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -34,29 +35,26 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onRunHisto
   const [healthStatus, setHealthStatus] = useState(null);
   const [llmStatus, setLlmStatus] = useState(null);
   const [driftSnapshot, setDriftSnapshot] = useState(null);
+  const [exportEvents, setExportEvents] = useState([]);
   const [refreshTick, setRefreshTick] = useState(0);
 
   const load = async ({ announce = false } = {}) => {
     setLoading(true);
     setLoadFailed(false);
     try {
-      const [dashRes, dsRes, healthRes, llmRes] = await Promise.allSettled([
-        fetchDashboardSummary({ recentLimit: 25 }),
-        fetchDatasets({ limit: 100 }),
-        fetchHealthStatus(),
-        fetchLlmStatus(),
-      ]);
+      fetchDatasets({ limit: 100 })
+        .then((dsRes) => setDatasets(dsRes?.datasets || []))
+        .catch(() => {});
+      fetchHealthStatus()
+        .then((healthRes) => setHealthStatus(healthRes))
+        .catch(() => {});
+      fetchLlmStatus()
+        .then((llmRes) => setLlmStatus(llmRes))
+        .catch(() => {});
 
-      if (dashRes.status !== 'fulfilled') {
-        throw dashRes.reason || new Error('Unable to load dashboard summary.');
-      }
-
-      const dashData = dashRes.value;
+      const dashData = await fetchDashboardSummary({ recentLimit: 50 });
       setDashboard(dashData);
       setLoading(false);
-      if (dsRes.status === 'fulfilled') setDatasets(dsRes.value?.datasets || []);
-      if (healthRes.status === 'fulfilled') setHealthStatus(healthRes.value);
-      if (llmRes.status === 'fulfilled') setLlmStatus(llmRes.value);
 
       const latestRunId = dashData?.latest_forecast?.run_id;
       if (latestRunId) {
@@ -98,7 +96,7 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onRunHisto
       showToast({
         type: 'error',
         title: 'Dashboard Load Failed',
-        message: err?.message || 'Unable to load dashboard summary.',
+        message: err?.raw?.message || err?.message || 'Unable to load dashboard summary.',
       });
     } finally {
       setLoading(false);
@@ -121,85 +119,132 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onRunHisto
     [dashboard, datasets, latestReport, driftSnapshot],
   );
 
-  const handleStartForecast = () => {
-    if (typeof onNavigate === 'function') onNavigate('retail');
+  const handleCompareRuns = async (runIdA, runIdB) => {
+    try {
+      const [repA, repB] = await Promise.all([fetchReport(runIdA), fetchReport(runIdB)]);
+      return [repA, repB];
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Comparison Failed',
+        message: err?.raw?.message || err?.message || 'Unable to load both run reports.',
+      });
+      return null;
+    }
   };
 
-  const handleTryDemo = () => {
-    showToast({ type: 'info', message: 'Opening Retail Forecasting with demo_retail preloaded.' });
-    if (typeof onNavigate === 'function') onNavigate('retail');
+  const handleExportReport = async (run, format) => {
+    if (!run?.run_id) return;
+    try {
+      const fmtLower = String(format || 'pdf').toLowerCase();
+      if (fmtLower === 'pdf') {
+        await downloadReportPdf(run.run_id);
+      } else {
+        await exportReportData(run.run_id, fmtLower);
+      }
+      const nowIso = new Date().toISOString();
+      setExportEvents((prev) => [
+        {
+          id: `exp-${run.run_id}-${fmtLower}-${nowIso}`,
+          format: fmtLower,
+          runId: run.run_id,
+          title: `Exported ${fmtLower.toUpperCase()} report`,
+          detail: `${String(run.model || 'run').replace(/_/g, ' ')} · ${run.domain}`,
+          timestamp: nowIso,
+        },
+        ...prev,
+      ]);
+      showToast({
+        type: 'success',
+        message: `Downloaded ${fmtLower.toUpperCase()} report for run ${run.run_id.slice(0, 8)}.`,
+      });
+    } catch (err) {
+      showToast({
+        type: 'error',
+        title: 'Export Failed',
+        message: err?.raw?.message || err?.message || `Unable to export ${format} report.`,
+      });
+    }
   };
+
+  const handleExplainRun = (run) => {
+    if (typeof onExplainRun === 'function') {
+      onExplainRun(run);
+    } else if (typeof onNavigate === 'function') {
+      onNavigate('xai');
+    }
+  };
+
+  const runs = dashboard?.recent_runs || [];
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
       <DashboardHero
         loading={loading}
         onRefresh={() => load({ announce: true })}
-        onStartForecast={handleStartForecast}
-        onTryDemo={handleTryDemo}
+        onStartForecast={() => onNavigate?.('retail')}
+        onTryDemo={() => onNavigate?.('retail')}
       />
 
-      {loading && !dashboard && (
-        <>
-          <KpiGridSkeleton count={4} />
-          <div className="sx-grid-2-1">
-            <CardSkeleton height={270} />
-            <CardSkeleton height={270} />
-          </div>
-          <CardSkeleton height={220} />
-        </>
-      )}
+      <WorkflowStepperGuide steps={workflowSteps} onNavigate={onNavigate} />
 
-      {!loading && loadFailed && !dashboard && (
+      {loading ? (
+        <>
+          <KpiGridSkeleton count={5} />
+          <div className="sx-dash-main-grid">
+            <CardSkeleton lines={6} />
+            <CardSkeleton lines={6} />
+          </div>
+        </>
+      ) : loadFailed || !dashboard ? (
         <EmptyState
           icon="!"
-          title="Unable to reach backend dashboard endpoint"
-          description="Verify that the SmartXSense API is running, then try refreshing."
-          action={
-            <button type="button" className="sx-btn sx-btn-primary" onClick={() => load({ announce: true })}>
-              Retry Dashboard Load
-            </button>
-          }
+          title="Could not load dashboard summary"
+          description="Verify that the backend service is running on port 5000 and click Retry."
+          actionLabel="Retry Dashboard Load"
+          onAction={() => load({ announce: true })}
         />
-      )}
-
-      {dashboard && (
+      ) : (
         <>
-          <WorkflowStepperGuide steps={workflowSteps} onNavigate={onNavigate} />
-
           <DashboardKpiRow
             dashboard={dashboard}
             datasets={datasets}
-            onStartForecast={handleStartForecast}
+            drift={driftSnapshot}
           />
 
-          <LatestForecastAndQualitySection
-            dashboard={dashboard}
-            latestReport={latestReport}
-            fallbackProfile={fallbackProfile}
-            reportLoading={reportLoading}
-            onNavigate={onNavigate}
-          />
+          <div className="sx-dash-main-grid">
+            <MostRecentRunsSection
+              runs={runs}
+              onInspect={(runId) => onOpenReport?.(runId)}
+              onExplain={handleExplainRun}
+              onExportReport={handleExportReport}
+              onCompareRuns={handleCompareRuns}
+              onStartForecast={() => onNavigate?.('retail')}
+              onViewReports={() => onNavigate?.('reports')}
+            />
 
-          <RecentRunsTable
-            runs={(dashboard.recent_runs || []).slice(0, 10)}
-            onOpenReport={onOpenReport}
-            onNavigate={onNavigate}
-          />
-
-          <DriftMonitoringPanel
-            onNavigate={onNavigate}
-            refreshSignal={refreshTick}
-            onDriftChange={setDriftSnapshot}
-          />
-
-          <DashboardFooterStrip
-            healthStatus={healthStatus}
-            llmStatus={llmStatus}
-            onNavigate={onNavigate}
-          />
+            <DashboardRightRail
+              latestForecast={dashboard.latest_forecast}
+              latestReport={latestReport}
+              fallbackProfile={fallbackProfile}
+              reportLoading={reportLoading}
+              runs={runs}
+              datasets={datasets}
+              exportEvents={exportEvents}
+              refreshTick={refreshTick}
+              onNavigate={onNavigate}
+              onOpenReport={onOpenReport}
+              onDriftChange={setDriftSnapshot}
+            />
+          </div>
         </>
       )}
+
+      <DashboardFooterStrip
+        healthStatus={healthStatus}
+        llmStatus={llmStatus}
+        onNavigate={onNavigate}
+      />
     </div>
   );
 }

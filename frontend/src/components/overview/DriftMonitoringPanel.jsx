@@ -151,7 +151,9 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
                 color: COLORS.text.primary,
                 fontSize: 12,
                 fontWeight: 700,
-                maxWidth: 300,
+                width: '100%',
+                maxWidth: 280,
+                minWidth: 0,
               }}
             >
               {!activeGroup && <option value="">All Mixed Settings ({drift?.total_evaluated_runs || 0} runs)</option>}

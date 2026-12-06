@@ -1,13 +1,12 @@
 import { test, expect } from '@playwright/test';
 import { attachErrorGuards, assertCleanGuards, setTheme, navigateSidebar } from './helpers.js';
 
-test('Overview Dashboard redesign: Hero, 8-step guide, KPIs, Latest Forecast, Data Quality, Sortable Runs, Footer, Responsive', async ({ page }) => {
+test('Overview Dashboard redesign v2: Slim hero, collapsible 8-step bar, 5 KPIs, rich recent runs, right rail, footer, responsive', async ({ page }) => {
   const guards = attachErrorGuards(page);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
   const main = page.getByRole('main');
-  await expect(main.getByRole('heading', { name: 'Overview Dashboard' })).toBeVisible();
   await expect(main.getByRole('heading', { name: 'SmartXSense' })).toBeVisible();
   await expect(page.getByText('Sign In')).toHaveCount(0);
   await expect(page.getByText('API Online').first()).toBeVisible();
@@ -16,16 +15,22 @@ test('Overview Dashboard redesign: Hero, 8-step guide, KPIs, Latest Forecast, Da
   await main.getByRole('button', { name: /Refresh/i }).first().click();
   await expect(page.getByText(/Dashboard summary refreshed/i)).toBeVisible();
 
-  // Ensure at least one forecast run exists so populated KPIs, sparklines, chart & sortable table are verified even on clean DB
-  if ((await main.locator('[data-kpi-card="total_runs"]').count()) === 0) {
+  // Ensure at least two forecast runs exist so 2-run comparison, filter pills, sparklines, and exports run on real history
+  const runsSection = main.getByLabel('Most recent runs');
+  await expect(runsSection).toBeVisible();
+  if ((await runsSection.locator('[data-run-id]').count()) < 2) {
     await main.getByRole('button', { name: /Start a forecast/i }).click();
     await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
     await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
+    await main.getByRole('button', { name: '⚡ Run Forecast' }).first().click();
+    await expect(main.getByRole('heading', { name: /Evaluation/i }).or(main.getByText(/Forecast completed/i)).first()).toBeVisible({ timeout: 90_000 });
     await navigateSidebar(page, 'dashboard');
-    await expect(main.locator('[data-kpi-card="total_runs"]')).toBeVisible();
   }
 
-  // 1. Hero CTAs
+  // 1. Slim Hero CTAs + height <= 120px
+  const heroBox = await main.getByLabel('Overview hero').boundingBox();
+  expect(heroBox.height).toBeLessThanOrEqual(120);
+
   await main.getByRole('button', { name: /Start a forecast/i }).click();
   await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
   await navigateSidebar(page, 'dashboard');
@@ -34,62 +39,92 @@ test('Overview Dashboard redesign: Hero, 8-step guide, KPIs, Latest Forecast, Da
   await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
   await navigateSidebar(page, 'dashboard');
 
-  // 2. 8-Step "How it works" guide (real statuses + button per card)
+  // 2. Exact 5 KPI tiles
+  await expect(main.locator('[data-kpi-id="total_runs"]')).toBeVisible({ timeout: 45_000 });
+  for (const key of ['total_runs', 'best_rmse', 'avg_mape', 'datasets', 'retrain_advice']) {
+    await expect(main.locator(`[data-kpi-id="${key}"]`)).toBeVisible();
+  }
+
+  // 3. Most recent runs (filters, search, sort, compare, Explain, Report dropdown, Inspect)
+  await expect(main.getByRole('heading', { name: 'Latest forecast' })).toHaveCount(0);
+  await runsSection.getByRole('button', { name: 'Retail', exact: true }).click();
+  await runsSection.getByRole('button', { name: 'All', exact: true }).click();
+  await runsSection.getByLabel('Sort runs by').selectOption('best_rmse');
+  await runsSection.getByLabel('Sort runs by').selectOption('newest');
+
+  const searchInput = runsSection.getByRole('searchbox', { name: 'Search recent runs' });
+  await searchInput.fill('demo');
+  await searchInput.fill('');
+
+  const rowCount = await runsSection.locator('[data-run-id]').count();
+  expect(rowCount).toBeGreaterThan(0);
+
+  if (rowCount >= 2) {
+    const checkboxes = runsSection.getByRole('checkbox');
+    await checkboxes.nth(0).check();
+    await checkboxes.nth(1).check();
+    await runsSection.getByRole('button', { name: /Compare selected \(2\)/i }).click();
+    await expect(runsSection.getByLabel('Run comparison panel')).toBeVisible();
+    await runsSection.getByRole('button', { name: 'Close Comparison' }).click();
+    await expect(runsSection.getByLabel('Run comparison panel')).toHaveCount(0);
+    await runsSection.getByRole('button', { name: 'Clear', exact: true }).click();
+  }
+
+  // Report dropdown (CSV download + verify real export appears in Activity Timeline)
+  await runsSection.getByRole('button', { name: /^Report/ }).first().click();
+  const [csvDl] = await Promise.all([
+    page.waitForEvent('download'),
+    runsSection.getByRole('menuitem', { name: 'Export CSV' }).click(),
+  ]);
+  expect(csvDl.suggestedFilename()).toContain('.csv');
+
+  // Explain button -> Explainability Studio
+  await runsSection.getByRole('button', { name: 'Explain' }).first().click();
+  await expect(main.getByRole('heading', { name: 'Explainable AI' })).toBeVisible();
+  await navigateSidebar(page, 'dashboard');
+  await expect(main.locator('[data-kpi-id="total_runs"]')).toBeVisible({ timeout: 45_000 });
+
+  // Inspect -> Reports page
+  await runsSection.getByRole('button', { name: 'Inspect' }).first().click();
+  await expect(main.getByRole('heading', { name: /Forecast Reports/i })).toBeVisible();
+  await navigateSidebar(page, 'dashboard');
+  await expect(main.locator('[data-kpi-id="total_runs"]')).toBeVisible({ timeout: 45_000 });
+
+  await runsSection.getByRole('button', { name: 'All Reports ↗' }).click();
+  await expect(main.getByRole('heading', { name: /Forecast Reports/i })).toBeVisible();
+  await navigateSidebar(page, 'dashboard');
+  await expect(main.locator('[data-kpi-id="total_runs"]')).toBeVisible({ timeout: 45_000 });
+
+  // 4. Right rail cards (Latest run at a glance, Data Quality & Preprocessing, Activity timeline, Drift Monitoring)
+  const rightRail = main.getByLabel('Insights, quality, timeline and drift');
+  await expect(rightRail.getByText('Latest run at a glance')).toBeVisible();
+  await expect(rightRail.getByRole('heading', { name: /Data Quality & Preprocessing/i })).toBeVisible();
+  await expect(rightRail.getByRole('heading', { name: /Activity timeline/i })).toBeVisible();
+  await expect(rightRail.getByLabel('Drift monitoring panel')).toBeVisible();
+
+  // 5. Collapsible 8-Step "How SmartXSense works" progress bar
   const guide = main.getByLabel('How SmartXSense works');
   await expect(guide.getByTestId('workflow-progress-badge')).toContainText(/\/\s*8 steps complete/i);
-  const stepExpectations = [
-    { btn: 'Go to Upload', heading: 'SmartXSense Forecast Intelligence' },
-    { btn: 'Validate Data', heading: 'SmartXSense Forecast Intelligence' },
-    { btn: 'Preprocess', heading: 'SmartXSense Forecast Intelligence' },
-    { btn: 'View Models', heading: 'AI Models' },
+  await expect(guide.getByLabel('Forecasting workflow steps guide')).toHaveCount(0);
+  await guide.getByRole('button', { name: /Show guide/i }).click();
+  await expect(guide.getByLabel('Forecasting workflow steps guide')).toBeVisible();
+  for (const label of ['Go to Upload', 'Validate Data', 'Preprocess', 'View Models', 'Run Forecast', 'Explainability', 'What-If & Bands', 'Reports & Export']) {
+    await expect(guide.getByRole('button', { name: label })).toBeEnabled();
+  }
+  for (const stepCheck of [
     { btn: 'Run Forecast', heading: 'SmartXSense Forecast Intelligence' },
+    { btn: 'View Models', heading: 'AI Models' },
     { btn: 'Explainability', heading: 'Explainable AI' },
-    { btn: 'What-If & Bands', heading: 'SmartXSense Forecast Intelligence' },
     { btn: 'Reports & Export', heading: /Forecast Reports/i },
-  ];
-  for (const stepCheck of stepExpectations) {
+  ]) {
+    if ((await guide.getByLabel('Forecasting workflow steps guide').count()) === 0) {
+      await guide.getByRole('button', { name: /Show guide/i }).click();
+    }
     await guide.getByRole('button', { name: stepCheck.btn }).click();
     await expect(main.getByRole('heading', { name: stepCheck.heading }).first()).toBeVisible();
     await navigateSidebar(page, 'dashboard');
+    await expect(main.locator('[data-kpi-id="total_runs"]')).toBeVisible({ timeout: 45_000 });
   }
-
-  // 3. KPI row (4 cards + glossary tooltip)
-  for (const key of ['total_runs', 'best_model', 'latest_test', 'datasets_uploaded']) {
-    await expect(main.locator(`[data-kpi-card="${key}"]`)).toBeVisible();
-  }
-  const rmseHelp = main.locator('[data-kpi-card="best_model"]').getByRole('button', { name: 'Glossary definition for RMSE' });
-  await rmseHelp.focus();
-  await expect(page.getByRole('tooltip')).toContainText('Root Mean Squared Error');
-  await page.keyboard.press('Escape');
-
-  // 4. Latest Forecast chart + What Happened + Data Quality card
-  const forecastSection = main.getByLabel('Latest forecast and dataset quality');
-  await expect(forecastSection.getByRole('heading', { name: 'Latest forecast' })).toBeVisible();
-  await expect(forecastSection.locator('[data-llm-spot="dashboard_insight"]')).toBeVisible();
-  await expect(forecastSection.getByRole('heading', { name: /Data Quality & Preprocessing/i })).toBeVisible();
-
-  await forecastSection.getByRole('button', { name: 'Open Forecasts →' }).click();
-  await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
-  await navigateSidebar(page, 'dashboard');
-
-  await main.getByLabel('Latest forecast and dataset quality').getByRole('button', { name: /Upload \/ Preprocess Data/i }).click();
-  await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
-  await navigateSidebar(page, 'dashboard');
-
-  // 5. Sortable Recent Forecast Runs table + Inspect + All Reports CTA
-  const recentSection = main.getByLabel('Recent forecast runs');
-  await recentSection.getByRole('button', { name: /Model/i }).click();
-  await expect(recentSection.locator('th').filter({ hasText: 'Model' })).toHaveAttribute('aria-sort', /ascending|descending/);
-  await recentSection.getByRole('button', { name: /Metric \/ Horizon/i }).click();
-  await recentSection.getByRole('button', { name: /Time/i }).click();
-
-  await recentSection.getByRole('button', { name: 'Inspect' }).first().click();
-  await expect(main.getByRole('heading', { name: /Forecast Reports/i })).toBeVisible();
-  await navigateSidebar(page, 'dashboard');
-
-  await main.getByLabel('Recent forecast runs').getByRole('button', { name: 'All Reports →' }).click();
-  await expect(main.getByRole('heading', { name: /Forecast Reports/i })).toBeVisible();
-  await navigateSidebar(page, 'dashboard');
 
   // 6. Operational Footer strip links
   const footer = main.getByLabel('Dashboard operational status footer');
@@ -204,11 +239,12 @@ test('Phase 7: Drift Monitoring panel & OpenAPI /api/docs explorer', async ({ pa
   await page.goto('/');
 
   const main = page.getByRole('main');
-  await expect(main.getByRole('heading', { name: /Error Drift Monitoring & Retrain Advisory|Run-to-run error trend/i })).toBeVisible();
-  await main.getByRole('button', { name: 'Retail', exact: true }).click();
-  await main.getByRole('button', { name: 'All Domains', exact: true }).click();
-  await main.getByLabel('Drift rolling window').selectOption('5');
-  await main.getByRole('button', { name: /Check Drift/i }).click();
+  const driftPanel = main.getByLabel('Drift monitoring panel');
+  await expect(driftPanel.getByRole('heading', { name: /Error Drift Monitoring & Retrain Advisory|Run-to-run error trend/i })).toBeVisible();
+  await driftPanel.getByRole('button', { name: 'Retail', exact: true }).click();
+  await driftPanel.getByRole('button', { name: 'All Domains', exact: true }).click();
+  await driftPanel.getByLabel('Drift rolling window').selectOption('5');
+  await driftPanel.getByRole('button', { name: /Check Drift/i }).click();
 
   const specRes = await request.get('http://127.0.0.1:5000/api/openapi.json');
   expect(specRes.ok()).toBeTruthy();

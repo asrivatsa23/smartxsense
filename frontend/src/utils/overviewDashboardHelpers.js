@@ -257,3 +257,245 @@ export function buildDataQualitySummary({ latestReport, fallbackProfile } = {}) 
 
   return null;
 }
+
+export function normalizeMapePct(rawMape) {
+  if (rawMape === undefined || rawMape === null || Number.isNaN(Number(rawMape))) return null;
+  const num = Number(rawMape);
+  if (!Number.isFinite(num) || num < 0) return null;
+  return num <= 2.0 ? num * 100.0 : num;
+}
+
+export function runComparableGroupKey(run) {
+  if (!run) return '';
+  const domain = String(run.domain || '').toLowerCase().trim();
+  const dataset = String(run.dataset_id || run.features_id || 'default').toLowerCase().trim();
+  const model = String(run.model || '').toLowerCase().trim();
+  const scope = String(run.geographic_scope || 'All Geographies').toLowerCase().trim();
+  return `${domain}|${dataset}|${model}|${scope}`;
+}
+
+/**
+ * Compute per-group error history (chronological RMSE array) strictly for
+ * comparable groups `(domain, dataset, model, scope)` with >= 2 evaluated runs.
+ */
+export function buildComparableRunSparklines(runs = []) {
+  const list = Array.isArray(runs) ? runs : [];
+  const groups = new Map();
+
+  for (const run of list) {
+    if (!run || run.forecast_type !== 'test_evaluation') continue;
+    const rmse = run.metrics?.rmse;
+    if (rmse === undefined || rmse === null || !Number.isFinite(Number(rmse))) continue;
+    const key = runComparableGroupKey(run);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push({
+      runId: run.run_id,
+      ts: Date.parse(run.timestamp || '') || 0,
+      rmse: Number(rmse),
+    });
+  }
+
+  const byRunId = new Map();
+  const byGroupKey = new Map();
+  for (const [key, entries] of groups.entries()) {
+    if (entries.length < 2) continue;
+    const sorted = [...entries].sort((a, b) => a.ts - b.ts);
+    const series = sorted.map((e) => e.rmse);
+    byGroupKey.set(key, series);
+    for (const entry of sorted) {
+      if (entry.runId) byRunId.set(entry.runId, series);
+    }
+  }
+  return { byRunId, byGroupKey };
+}
+
+export function filterAndSortRuns(runs = [], { filterMode = 'all', sortBy = 'newest', searchQuery = '' } = {}) {
+  const list = Array.isArray(runs) ? runs : [];
+  const query = String(searchQuery || '').trim().toLowerCase();
+
+  const filtered = list.filter((run) => {
+    if (!run) return false;
+    if (filterMode === 'retail' && String(run.domain || '').toLowerCase() !== 'retail') return false;
+    if (filterMode === 'electricity' && String(run.domain || '').toLowerCase() !== 'electricity') return false;
+    if (filterMode === 'test_evaluation' && run.forecast_type !== 'test_evaluation') return false;
+    if (filterMode === 'future' && run.forecast_type !== 'future') return false;
+
+    if (query) {
+      const modelNorm = String(run.model || '').toLowerCase();
+      const haystack = [
+        modelNorm,
+        modelNorm.replace(/_/g, ' '),
+        String(run.domain || '').toLowerCase(),
+        String(run.dataset_name || '').toLowerCase(),
+        String(run.dataset_id || '').toLowerCase(),
+        String(run.features_id || '').toLowerCase(),
+        String(run.geographic_scope || '').toLowerCase(),
+        String(run.run_id || '').toLowerCase(),
+      ].join(' ');
+      if (!haystack.includes(query)) return false;
+    }
+    return true;
+  });
+
+  const sorted = [...filtered];
+  sorted.sort((a, b) => {
+    if (sortBy === 'best_rmse') {
+      const va = a?.metrics?.rmse !== undefined && a?.metrics?.rmse !== null && Number.isFinite(Number(a.metrics.rmse))
+        ? Number(a.metrics.rmse)
+        : null;
+      const vb = b?.metrics?.rmse !== undefined && b?.metrics?.rmse !== null && Number.isFinite(Number(b.metrics.rmse))
+        ? Number(b.metrics.rmse)
+        : null;
+      if (va === null && vb === null) return (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0);
+      if (va === null) return 1;
+      if (vb === null) return -1;
+      return va - vb;
+    }
+
+    if (sortBy === 'best_mape') {
+      const ma = normalizeMapePct(a?.metrics?.mape);
+      const mb = normalizeMapePct(b?.metrics?.mape);
+      if (ma === null && mb === null) return (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0);
+      if (ma === null) return 1;
+      if (mb === null) return -1;
+      return ma - mb;
+    }
+
+    return (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0);
+  });
+
+  return sorted;
+}
+
+export function buildDashboardKpis({ dashboard, datasets, drift } = {}) {
+  const totalRuns = Number(dashboard?.total_forecast_runs || 0);
+  const testRuns = Number(dashboard?.test_evaluation_runs || 0);
+  const futureRuns = Number(dashboard?.future_forecast_runs || 0);
+  const dsCounts = splitDatasetCounts(datasets);
+
+  const bestTestRmse = dashboard?.best_test_rmse;
+  const bestValRmse = dashboard?.best_val_rmse;
+  const hasTestRmse = bestTestRmse !== undefined && bestTestRmse !== null && Number.isFinite(Number(bestTestRmse));
+  const hasValRmse = bestValRmse !== undefined && bestValRmse !== null && Number.isFinite(Number(bestValRmse));
+  const bestRmseVal = hasTestRmse ? Number(bestTestRmse) : (hasValRmse ? Number(bestValRmse) : null);
+  const bestRmseModel = (hasTestRmse ? dashboard?.best_test_model : dashboard?.best_model) || null;
+  const bestRmseSubtext = bestRmseVal !== null
+    ? `${String(bestRmseModel || 'model').replace(/_/g, ' ')} · ${hasTestRmse ? 'test split' : 'validation split'}`
+    : 'Run a test evaluation to score RMSE';
+
+  const avgMapePct = dashboard?.average_mape_pct;
+  const mapeCount = Number(dashboard?.mape_sample_count || 0);
+  const hasAvgMape = avgMapePct !== undefined && avgMapePct !== null && Number.isFinite(Number(avgMapePct));
+
+  const isComparableDrift = Boolean(drift?.is_comparable_drift);
+  const urgency = isComparableDrift ? (drift?.retrain_recommendation?.urgency || 'none') : 'unavailable';
+  const retrainLabel = !isComparableDrift
+    ? 'No Drift Data'
+    : urgency === 'recommended'
+      ? 'Retrain Recommended'
+      : urgency === 'watch'
+        ? 'Watch Closely'
+        : 'Stable';
+  const activeGroupName = drift?.active_group?.label || null;
+  const retrainSubtext = !isComparableDrift
+    ? (totalRuns > 0 ? 'Needs >=3 comparable runs' : 'No evaluated series yet')
+    : (activeGroupName || drift?.retrain_recommendation?.reason || 'Comparable group monitored');
+
+  return [
+    {
+      id: 'total_runs',
+      label: 'Total runs',
+      value: String(totalRuns),
+      subtext: totalRuns > 0 ? `${testRuns} test eval · ${futureRuns} future` : 'No forecast runs yet',
+      isEmpty: totalRuns === 0,
+    },
+    {
+      id: 'best_rmse',
+      label: 'Best RMSE',
+      value: bestRmseVal !== null ? formatMetricNum(bestRmseVal, 2) : '—',
+      subtext: bestRmseSubtext,
+      isEmpty: bestRmseVal === null,
+    },
+    {
+      id: 'avg_mape',
+      label: 'Average MAPE',
+      value: hasAvgMape ? `${Number(avgMapePct).toFixed(2)}%` : '—',
+      subtext: hasAvgMape ? `Across ${mapeCount} test run${mapeCount === 1 ? '' : 's'}` : 'No evaluated test runs yet',
+      isEmpty: !hasAvgMape,
+    },
+    {
+      id: 'datasets',
+      label: 'Datasets',
+      value: String(dsCounts.totalCount),
+      subtext: `${dsCounts.uploadedCount} uploaded · ${dsCounts.demoCount} demo${dsCounts.demoCount === 1 ? '' : 's'}`,
+      isEmpty: dsCounts.totalCount === 0,
+    },
+    {
+      id: 'retrain_advice',
+      label: 'Retrain advice',
+      value: retrainLabel,
+      subtext: retrainSubtext,
+      urgency,
+      isEmpty: !isComparableDrift,
+    },
+  ];
+}
+
+/**
+ * Merge real persisted runs, uploaded datasets, and real user-triggered export actions
+ * in descending chronological order. Zero synthetic or mock timeline entries.
+ */
+export function buildRealActivityTimeline({ runs = [], datasets = [], exportEvents = [], limit = 12 } = {}) {
+  const items = [];
+
+  for (const run of (Array.isArray(runs) ? runs : [])) {
+    if (!run || !run.timestamp) continue;
+    const modelLabel = String(run.model || 'model').replace(/_/g, ' ');
+    const isFuture = run.forecast_type === 'future';
+    const metricPart = isFuture
+      ? (run.horizon ? `Horizon ${run.horizon} steps` : 'Future projection')
+      : (run.metrics?.rmse !== undefined && run.metrics?.rmse !== null ? `RMSE ${formatMetricNum(run.metrics.rmse, 2)}` : 'Test evaluation');
+    const dsLabel = run.dataset_name || run.dataset_id || run.features_id || run.domain;
+    items.push({
+      id: `run-${run.run_id}`,
+      kind: isFuture ? 'future' : 'forecast',
+      icon: isFuture ? '↗' : '◈',
+      title: `${modelLabel} · ${run.domain}`,
+      detail: `${dsLabel} · ${metricPart}`,
+      timestamp: run.timestamp,
+      tsMs: Date.parse(run.timestamp) || 0,
+      runId: run.run_id,
+    });
+  }
+
+  for (const ds of (Array.isArray(datasets) ? datasets : [])) {
+    if (!ds || isDemoDatasetItem(ds) || !ds.created_at) continue;
+    items.push({
+      id: `ds-${ds.dataset_id}`,
+      kind: 'dataset',
+      icon: '⇪',
+      title: `Uploaded ${ds.filename || ds.dataset_id}`,
+      detail: `${ds.domain || 'dataset'} · ${ds.status || 'uploaded'}`,
+      timestamp: ds.created_at,
+      tsMs: Date.parse(ds.created_at) || 0,
+      runId: null,
+    });
+  }
+
+  for (const ev of (Array.isArray(exportEvents) ? exportEvents : [])) {
+    if (!ev || !ev.timestamp) continue;
+    items.push({
+      id: ev.id || `exp-${ev.runId}-${ev.format}-${ev.timestamp}`,
+      kind: 'export',
+      icon: '⇣',
+      title: ev.title || `Exported ${String(ev.format || '').toUpperCase()} report`,
+      detail: ev.detail || ev.runId || '',
+      timestamp: ev.timestamp,
+      tsMs: Date.parse(ev.timestamp) || 0,
+      runId: ev.runId || null,
+    });
+  }
+
+  items.sort((a, b) => b.tsMs - a.tsMs);
+  return items.slice(0, limit);
+}

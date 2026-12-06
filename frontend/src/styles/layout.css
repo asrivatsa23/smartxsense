@@ -486,9 +486,135 @@
   padding: 14px 18px;
 }
 
+/* Revised Recent-Runs-First Overview Dashboard Layout */
+.sx-dash-hero-slim {
+  min-height: 78px;
+  padding: 14px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.sx-kpi-grid-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sx-kpi-grid-5 > * {
+  min-width: 0;
+}
+
+.sx-dash-main-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) minmax(320px, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.sx-dash-main-grid > * {
+  min-width: 0;
+}
+
+.sx-runs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sx-run-row {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px 12px 17px;
+  border-radius: 12px;
+  background: var(--bg-inner);
+  border: 1px solid var(--bg-border);
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
+}
+
+.sx-run-row:hover {
+  border-color: rgba(14, 165, 233, 0.45);
+}
+
+.sx-run-row.is-selected {
+  border-color: var(--primary);
+  background: rgba(14, 165, 233, 0.08);
+}
+
+.sx-run-accent {
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 4px;
+  border-radius: 0 4px 4px 0;
+}
+
+.sx-run-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sx-run-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sx-run-metrics {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sx-run-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sx-report-dropdown {
+  position: relative;
+  display: inline-block;
+}
+
+.sx-report-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 148px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--bg-border);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+@media (max-width: 1200px) {
+  .sx-kpi-grid-5 {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 1080px) {
   .sx-grid-2-1,
-  .sx-reports-grid {
+  .sx-reports-grid,
+  .sx-dash-main-grid {
     grid-template-columns: 1fr;
   }
 
@@ -551,8 +677,18 @@
   }
 
   .sx-stepper,
-  .sx-workflow-stepper {
+  .sx-workflow-stepper,
+  .sx-kpi-grid-5 {
     grid-template-columns: 1fr;
+  }
+
+  .sx-run-actions {
+    justify-content: flex-start;
+  }
+
+  .sx-report-menu {
+    right: auto;
+    left: 0;
   }
 
   .sx-reports-grid {

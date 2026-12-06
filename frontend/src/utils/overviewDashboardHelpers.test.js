@@ -6,6 +6,10 @@ import {
   sortRecentRuns,
   splitDatasetCounts,
   buildDataQualitySummary,
+  buildComparableRunSparklines,
+  filterAndSortRuns,
+  buildDashboardKpis,
+  buildRealActivityTimeline,
 } from './overviewDashboardHelpers.js';
 
 test('overviewDashboardHelpers: derives honest 8 workflow step statuses from real data only', () => {
@@ -87,4 +91,62 @@ test('overviewDashboardHelpers: extracts data quality summary from latest report
   assert.equal(fromProfile.rawRows, 1000);
   assert.equal(fromProfile.forecastFeatures, 15);
   assert.equal(fromProfile.suitabilityLabel, 'Suitable');
+});
+
+test('overviewDashboardHelpers: builds comparable run sparklines only for >= 2 comparable runs', () => {
+  const runs = [
+    { run_id: 'r4', timestamp: '2026-12-04T00:00:00Z', domain: 'retail', dataset_id: 'demo_retail', model: 'xgboost', geographic_scope: 'All Geographies', forecast_type: 'test_evaluation', metrics: { rmse: 12.5 } },
+    { run_id: 'r3', timestamp: '2026-12-03T00:00:00Z', domain: 'retail', dataset_id: 'demo_retail', model: 'xgboost', geographic_scope: 'All Geographies', forecast_type: 'test_evaluation', metrics: { rmse: 15.0 } },
+    { run_id: 'r2', timestamp: '2026-12-02T00:00:00Z', domain: 'retail', dataset_id: 'demo_retail', model: 'random_forest', geographic_scope: 'All Geographies', forecast_type: 'test_evaluation', metrics: { rmse: 18.0 } },
+    { run_id: 'r1', timestamp: '2026-12-01T00:00:00Z', domain: 'retail', dataset_id: 'demo_retail', model: 'xgboost', geographic_scope: 'All Geographies', forecast_type: 'future', horizon: 7 },
+  ];
+
+  const { byRunId } = buildComparableRunSparklines(runs);
+  assert.deepEqual(byRunId.get('r4'), [15.0, 12.5]);
+  assert.deepEqual(byRunId.get('r3'), [15.0, 12.5]);
+  assert.equal(byRunId.has('r2'), false);
+  assert.equal(byRunId.has('r1'), false);
+});
+
+test('overviewDashboardHelpers: filters, searches, and sorts recent runs', () => {
+  const runs = [
+    { run_id: 'r1', timestamp: '2026-12-01T00:00:00Z', domain: 'retail', dataset_name: 'Retail Store A', geographic_scope: 'Agra', model: 'arima', forecast_type: 'test_evaluation', metrics: { rmse: 22.0, mape: 0.08 } },
+    { run_id: 'r2', timestamp: '2026-12-03T00:00:00Z', domain: 'electricity', dataset_name: 'Grid', geographic_scope: 'All Geographies', model: 'xgboost', forecast_type: 'future', horizon: 12 },
+    { run_id: 'r3', timestamp: '2026-12-02T00:00:00Z', domain: 'retail', dataset_name: 'Retail Store A', geographic_scope: 'Delhi', model: 'random_forest', forecast_type: 'test_evaluation', metrics: { rmse: 13.0, mape: 0.04 } },
+  ];
+
+  assert.deepEqual(filterAndSortRuns(runs, { filterMode: 'electricity' }).map((r) => r.run_id), ['r2']);
+  assert.deepEqual(filterAndSortRuns(runs, { filterMode: 'future' }).map((r) => r.run_id), ['r2']);
+  assert.deepEqual(filterAndSortRuns(runs, { searchQuery: 'delhi' }).map((r) => r.run_id), ['r3']);
+  assert.deepEqual(filterAndSortRuns(runs, { sortBy: 'best_rmse' }).map((r) => r.run_id), ['r3', 'r1', 'r2']);
+  assert.deepEqual(filterAndSortRuns(runs, { sortBy: 'best_mape' }).map((r) => r.run_id), ['r3', 'r1', 'r2']);
+});
+
+test('overviewDashboardHelpers: builds exact 5 KPIs and real activity timeline without synthetic entries', () => {
+  const emptyKpis = buildDashboardKpis({ dashboard: { total_forecast_runs: 0 }, datasets: [], drift: null });
+  assert.equal(emptyKpis.length, 5);
+  assert.equal(emptyKpis[0].value, '0');
+  assert.equal(emptyKpis[1].value, '—');
+  assert.equal(emptyKpis[2].value, '—');
+  assert.equal(emptyKpis[4].value, 'No Drift Data');
+
+  const kpis = buildDashboardKpis({
+    dashboard: { total_forecast_runs: 4, test_evaluation_runs: 3, future_forecast_runs: 1, best_test_rmse: 11.4, best_test_model: 'xgboost', average_mape_pct: 6.25, mape_sample_count: 3 },
+    datasets: [{ dataset_id: 'demo_retail', is_demo: true }, { dataset_id: 'u1', is_demo: false, created_at: '2026-12-02T00:00:00Z' }],
+    drift: { is_comparable_drift: true, retrain_recommendation: { urgency: 'watch' }, active_group: { label: 'retail / xgboost' } },
+  });
+  assert.equal(kpis[1].value, '11.40');
+  assert.equal(kpis[2].value, '6.25%');
+  assert.equal(kpis[3].value, '2');
+  assert.equal(kpis[4].value, 'Watch Closely');
+
+  const timeline = buildRealActivityTimeline({
+    runs: [{ run_id: 'r1', timestamp: '2026-12-03T00:00:00Z', domain: 'retail', model: 'xgboost', forecast_type: 'test_evaluation', metrics: { rmse: 11.4 } }],
+    datasets: [
+      { dataset_id: 'demo_retail', is_demo: true, created_at: '2026-12-01T00:00:00Z' },
+      { dataset_id: 'u1', is_demo: false, filename: 'sales.csv', created_at: '2026-12-04T00:00:00Z' },
+    ],
+    exportEvents: [{ id: 'e1', format: 'pdf', runId: 'r1', timestamp: '2026-12-05T00:00:00Z' }],
+  });
+  assert.deepEqual(timeline.map((t) => t.kind), ['export', 'dataset', 'forecast']);
 });

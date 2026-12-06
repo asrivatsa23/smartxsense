@@ -61,6 +61,44 @@ def _model_distribution(runs: list[dict[str, Any]]) -> dict[str, int]:
     return counts
 
 
+def _best_validation_candidate(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """Find best recorded validation RMSE strictly from stored run metadata."""
+    best: dict[str, Any] | None = None
+    for run in runs[:25]:
+        if run.get("forecast_type") != "test_evaluation" or not run.get("run_id"):
+            continue
+        try:
+            full = get_forecast_run(str(run["run_id"]))
+        except (ForecastHistoryError, OSError, ValueError):
+            continue
+
+        val_bench = full.get("validation_benchmark")
+        candidates: list[tuple[str, float]] = []
+        if isinstance(val_bench, dict):
+            for row in (val_bench.get("ranking") or []):
+                if not isinstance(row, dict):
+                    continue
+                v_rmse = (row.get("validation_metrics") or {}).get("rmse")
+                if isinstance(v_rmse, (int, float)) and not isinstance(v_rmse, bool):
+                    candidates.append((str(row.get("model") or full.get("model") or ""), float(v_rmse)))
+        exp_val = (full.get("explainability") or {}).get("validation_rmse")
+        if not candidates and isinstance(exp_val, (int, float)) and not isinstance(exp_val, bool):
+            candidates.append((str(full.get("model") or ""), float(exp_val)))
+
+        for mod_name, val_rmse in candidates:
+            if not mod_name:
+                continue
+            if best is None or val_rmse < best["val_rmse"]:
+                best = {
+                    "model": mod_name,
+                    "val_rmse": round(val_rmse, 4),
+                    "domain": full.get("domain"),
+                    "features_id": full.get("features_id"),
+                    "run_id": full.get("run_id"),
+                }
+    return best
+
+
 def get_dashboard_summary(*, recent_limit: int = 10) -> dict[str, Any]:
     """Build a real dashboard summary from forecast history metadata."""
     if isinstance(recent_limit, bool) or not isinstance(recent_limit, int):
@@ -71,7 +109,8 @@ def get_dashboard_summary(*, recent_limit: int = 10) -> dict[str, Any]:
     runs = _safe_history_runs(limit=100)
     total_runs = len(runs)
     future_count = sum(1 for run in runs if run.get("forecast_type") == "future")
-    test_count = sum(1 for run in runs if run.get("forecast_type") == "test_evaluation")
+    test_runs = [run for run in runs if run.get("forecast_type") == "test_evaluation"]
+    test_count = len(test_runs)
 
     latest = runs[0] if runs else None
     latest_metrics = None
@@ -82,6 +121,16 @@ def get_dashboard_summary(*, recent_limit: int = 10) -> dict[str, Any]:
             if latest["metrics"].get(key) is not None
         }
 
+    latest_test = test_runs[0] if test_runs else None
+    latest_test_metrics = None
+    if latest_test and isinstance(latest_test.get("metrics"), dict):
+        latest_test_metrics = {
+            key: latest_test["metrics"].get(key)
+            for key in ("mae", "rmse", "mape", "r2")
+            if latest_test["metrics"].get(key) is not None
+        }
+
+    best_val = _best_validation_candidate(runs)
     catalog = get_models_catalog_payload()
     return {
         "total_forecast_runs": total_runs,
@@ -95,6 +144,12 @@ def get_dashboard_summary(*, recent_limit: int = 10) -> dict[str, Any]:
         "latest_domain": latest.get("domain") if latest else None,
         "latest_model": latest.get("model") if latest else None,
         "latest_metrics": latest_metrics,
+        "latest_test_run": latest_test,
+        "latest_test_metrics": latest_test_metrics,
+        "best_model": best_val["model"] if best_val else None,
+        "best_val_rmse": best_val["val_rmse"] if best_val else None,
+        "best_model_domain": best_val["domain"] if best_val else None,
+        "best_model_dataset": best_val["features_id"] if best_val else None,
         "recent_runs": runs[:recent_limit],
         "default_compare_models": DEFAULT_COMPARE_MODELS,
     }

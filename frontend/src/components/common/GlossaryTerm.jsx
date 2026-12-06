@@ -14,7 +14,7 @@ export const GLOSSARY = {
  * Keyboard-accessible glossary definition button + popover tooltip.
  * Supports hover, keyboard Tab focus, Enter/Space toggle, and Escape close.
  */
-export default function GlossaryTerm({ term, label }) {
+export default function GlossaryTerm({ term, label, iconOnly = false }) {
   const [open, setOpen] = useState(false);
   const tipId = useId();
   const definition = GLOSSARY[term];
@@ -28,7 +28,7 @@ export default function GlossaryTerm({ term, label }) {
       onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => setOpen(false)}
     >
-      <span>{label || term}</span>
+      {!iconOnly && <span>{label || term}</span>}
       <button
         type="button"
         aria-label={`Glossary definition for ${term}`}

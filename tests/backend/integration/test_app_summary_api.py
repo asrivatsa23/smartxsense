@@ -106,6 +106,10 @@ def test_dashboard_summary_after_forecast(tmp_path, mock_features_dir):
         assert len(data["recent_runs"]) >= 1
         assert data["latest_model"] is not None
         assert data["latest_domain"] == "electricity"
+        assert data["latest_test_run"]["forecast_type"] == "test_evaluation"
+        assert data["latest_test_metrics"]["rmse"] is not None
+        assert data["best_model"] == "random_forest"
+        assert data["best_val_rmse"] is not None and data["best_val_rmse"] > 0
         db.session.remove()
         db.drop_all()
 

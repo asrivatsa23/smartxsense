@@ -34,6 +34,12 @@ test('Responsive screenshots (desktop + phone, dark + light) with zero horizonta
       await setTheme(page, 'dark');
       await navigateSidebar(page, route.id);
       await expect(main.getByRole('heading', { name: route.heading }).first()).toBeVisible();
+      if (route.id === 'dashboard') {
+        await expect(main.getByLabel('How SmartXSense works')).toBeVisible();
+        await expect(main.getByLabel('Recent forecast runs')).toBeVisible();
+        await expect(main.getByLabel('Dashboard operational status footer')).toContainText(/API Online/i);
+        await expect(main.locator('.sx-skeleton')).toHaveCount(0);
+      }
       if (['retail', 'electricity', 'forecast'].includes(route.id)) {
         await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
         await expect(main.locator('svg.recharts-surface').first()).toBeVisible();

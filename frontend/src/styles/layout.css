@@ -450,10 +450,50 @@
 }
 
 /* Responsive Breakpoints */
+/* 8-step How-It-Works Dashboard Stepper */
+.sx-workflow-stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.sx-workflow-stepper > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+@keyframes sx-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sx-fade-up {
+  animation: sx-fade-up 0.24s ease-out both;
+}
+
+.sx-footer-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+}
+
 @media (max-width: 1080px) {
   .sx-grid-2-1,
   .sx-reports-grid {
     grid-template-columns: 1fr;
+  }
+
+  .sx-workflow-stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -510,7 +550,8 @@
     padding: 14px 12px 24px;
   }
 
-  .sx-stepper {
+  .sx-stepper,
+  .sx-workflow-stepper {
     grid-template-columns: 1fr;
   }
 
@@ -542,7 +583,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .sx-skeleton,
-  .sx-spinner {
+  .sx-spinner,
+  .sx-fade-up {
     animation: none;
   }
 }

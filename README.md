@@ -265,11 +265,7 @@ cd frontend && npm run test:e2e
 
 > Note: `docs/api/api_specification.md` is a **superseded legacy draft** and must not be treated as the live contract.
 
----
-
-## Credits
-
-This project is derived from <https://github.com/Chiranjivi-R/SmartXSense>. That upstream repository does not include its own `LICENSE` file. All subsequent work and enhancements through `v1.0.0` (`phase-0` through `phase-7`) are maintained here under the MIT [LICENSE](LICENSE).
+--- `v1.0.0` (`phase-0` through `phase-7`) are maintained here under the MIT [LICENSE](LICENSE).
 
 ---
 

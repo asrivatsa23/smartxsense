@@ -83,3 +83,45 @@ def test_rolling_prediction_error_windows_flags_residual_spike():
     assert res["point_count"] == 10
     assert res["anomaly_count"] == 1
     assert res["windows"][-1]["is_anomaly"] is True
+
+
+def test_drift_monitoring_mixed_models_datasets_scopes_never_false_retrain():
+    mixed_runs = [
+        {**_run("m1", "2026-12-01T00:00:00Z", 13.0), "domain": "retail", "features_id": "demo_retail", "model": "random_forest"},
+        {**_run("m2", "2026-12-02T00:00:00Z", 36.4), "domain": "retail", "features_id": "demo_retail", "model": "xgboost"},
+        {**_run("m3", "2026-12-03T00:00:00Z", 95.0), "domain": "retail", "features_id": "demo_retail", "model": "seasonal_naive"},
+        {**_run("m4", "2026-12-04T00:00:00Z", 220.0), "domain": "electricity", "features_id": "demo_electricity", "model": "sarima"},
+        {**_run("m5", "2026-12-05T00:00:00Z", 120.0), "domain": "retail", "features_id": "demo_retail", "model": "random_forest", "geographic_scope": "Agra"},
+    ]
+    res = compute_drift_monitoring(mixed_runs, window=3)
+    assert res["status"] == "non_comparable_trend"
+    assert res["is_comparable_drift"] is False
+    assert res["has_sufficient_data"] is False
+    assert res["panel_title"] == "Run-to-run error trend (different settings, not drift)"
+    assert res["summary"]["anomaly_count"] == 0
+    assert res["anomalies"] == []
+    assert res["retrain_recommendation"]["should_retrain"] is False
+    assert res["retrain_recommendation"]["urgency"] == "none"
+
+    # Two identical RF retail runs still cannot trigger drift (< 3 runs), even alongside high-RMSE other models
+    two_rf = mixed_runs + [{**_run("m6", "2026-12-06T00:00:00Z", 48.0), "domain": "retail", "features_id": "demo_retail", "model": "random_forest"}]
+    res_two = compute_drift_monitoring(two_rf, window=3)
+    assert res_two["is_comparable_drift"] is False
+    assert res_two["retrain_recommendation"]["should_retrain"] is False
+
+    # Adding a 3rd stable RF retail All-Geographies run compares strictly within that 3-run group and excludes noise
+    three_stable_rf = [
+        {**_run("g1", "2026-12-01T00:00:00Z", 13.0, val_rmse=12.5), "domain": "retail", "features_id": "demo_retail", "model": "random_forest"},
+        {**_run("g2", "2026-12-02T00:00:00Z", 13.2, val_rmse=12.6), "domain": "retail", "features_id": "demo_retail", "model": "random_forest"},
+        {**_run("g3", "2026-12-03T00:00:00Z", 13.1, val_rmse=12.6), "domain": "retail", "features_id": "demo_retail", "model": "random_forest"},
+        {**_run("noise_el", "2026-12-04T00:00:00Z", 450.0, val_rmse=40.0), "domain": "electricity", "features_id": "demo_electricity", "model": "naive"},
+        {**_run("noise_agra", "2026-12-05T00:00:00Z", 210.0, val_rmse=25.0), "domain": "retail", "features_id": "demo_retail", "model": "random_forest", "geographic_scope": "Agra"},
+    ]
+    grouped = compute_drift_monitoring(three_stable_rf, window=3)
+    assert grouped["status"] == "ok"
+    assert grouped["is_comparable_drift"] is True
+    assert grouped["active_group"]["group_key"] == "retail::demo_retail::random_forest::All Geographies"
+    assert grouped["evaluated_runs"] == 3
+    assert grouped["excluded_other_group_runs"] == 2
+    assert grouped["summary"]["anomaly_count"] == 0
+    assert grouped["retrain_recommendation"]["should_retrain"] is False

@@ -5,13 +5,15 @@ services:
       dockerfile: backend/Dockerfile
     container_name: smartxsense-backend
     ports:
-      - "5000:5000"
+      - "127.0.0.1:5000:5000"
     extra_hosts:
       - "host.docker.internal:host-gateway"
     environment:
       HOST: "0.0.0.0"
       PORT: "5000"
       AUTH_REQUIRED: "${AUTH_REQUIRED:-false}"
+      # Explicit opt-in required because gunicorn listens on 0.0.0.0 inside the bridge network
+      # so frontend nginx can reach backend:5000 while host ports stay bound to 127.0.0.1 only.
       ALLOW_PUBLIC_OPEN_MODE: "${ALLOW_PUBLIC_OPEN_MODE:-true}"
       SECRET_KEY: "${SECRET_KEY:-smartxsense-compose-dev-secret-replace-in-prod}"
       JWT_SECRET_KEY: "${JWT_SECRET_KEY:-smartxsense-compose-jwt-secret-replace-in-prod-32chars}"
@@ -41,7 +43,7 @@ services:
       dockerfile: frontend/Dockerfile
     container_name: smartxsense-frontend
     ports:
-      - "5173:80"
+      - "127.0.0.1:5173:80"
     depends_on:
       backend:
         condition: service_healthy
@@ -57,7 +59,7 @@ services:
       POSTGRES_USER: "${POSTGRES_USER:-smartxsense}"
       POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-smartxsense}"
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:

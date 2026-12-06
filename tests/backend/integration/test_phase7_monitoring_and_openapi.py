@@ -178,3 +178,108 @@ def test_drift_endpoint_and_llm_spot_lifecycle(tmp_path, monkeypatch):
         ).get_json()["data"]
         assert off_spot["ai_written"] is False
         assert off_spot["provider"] == "deterministic"
+
+
+def test_drift_summary_rejects_mismatched_anomaly_count_and_mixed_groups(tmp_path, monkeypatch):
+    _SPOT_CACHE.clear()
+
+    def fake_get(*a, **kw):
+        resp = MagicMock(status_code=200, content=b"{}")
+        resp.json.return_value = {"models": [{"name": "qwen3.5:4b"}]}
+        return resp
+
+    monkeypatch.setattr(requests, "get", fake_get)
+
+    # 1. Mixed models/datasets without >= 3 in one group -> never triggers drift or retrain advice
+    for client, hist_root in _make_client(tmp_path / "mixed", LLM_PROVIDER="ollama"):
+        mixed_specs = [
+            ("retail", "demo_retail", "random_forest", 13.0, "2026-12-01T00:00:00+00:00"),
+            ("retail", "demo_retail", "xgboost", 42.0, "2026-12-02T00:00:00+00:00"),
+            ("electricity", "demo_electricity", "sarima", 190.0, "2026-12-03T00:00:00+00:00"),
+        ]
+        for dom, ds, mod, rmse, ts in mixed_specs:
+            rec = build_history_record(
+                domain=dom,
+                model=mod,
+                target="sales" if dom == "retail" else "demand_mw",
+                forecast_type="test_evaluation",
+                features_id=ds,
+                prediction_count=40,
+                metrics={"rmse": rmse, "mae": rmse * 0.7, "mape": 0.05, "r2": 0.8},
+            )
+            rec["timestamp"] = ts
+            record_forecast_run(rec, history_root=hist_root)
+
+        mixed_res = client.get("/api/v1/monitoring/drift").get_json()["data"]
+        assert mixed_res["status"] == "non_comparable_trend"
+        assert mixed_res["is_comparable_drift"] is False
+        assert mixed_res["panel_title"] == "Run-to-run error trend (different settings, not drift)"
+        assert mixed_res["retrain_recommendation"]["should_retrain"] is False
+        assert mixed_res["anomalies"] == []
+
+    # 2. Comparable group with 2 actual anomalies -> reply saying "one flagged anomaly" and "two anomalies" must fail claim check
+    for client, hist_root in _make_client(tmp_path / "mismatched", LLM_PROVIDER="ollama"):
+        for idx, rmse in enumerate((18.2, 19.0, 23.4, 27.9), start=1):
+            rec = build_history_record(
+                domain="retail",
+                model="random_forest",
+                target="sales",
+                forecast_type="test_evaluation",
+                features_id="demo_retail",
+                prediction_count=50,
+                metrics={"rmse": rmse, "mae": rmse * 0.75, "mape": 0.06, "r2": 0.88 - 0.03 * idx},
+                validation_benchmark={"ranking": [{"model": "random_forest", "validation_metrics": {"rmse": 18.0}}]},
+            )
+            rec["timestamp"] = f"2026-12-0{idx}T00:00:00+00:00"
+            record_forecast_run(rec, history_root=hist_root)
+
+        drift = client.get("/api/v1/monitoring/drift?domain=retail&window=3").get_json()["data"]
+        assert drift["is_comparable_drift"] is True
+        assert drift["summary"]["anomaly_count"] == 2
+        roll = drift["summary"]["latest_rolling_rmse"]
+        base = drift["summary"]["baseline_rmse"]
+        pct = drift["summary"]["rolling_drift_pct"]
+
+        monkeypatch.setattr(
+            requests,
+            "post",
+            lambda *a, **kw: MagicMock(
+                status_code=200,
+                json=lambda: {
+                    "message": {
+                        "content": (
+                            f"Latest rolling RMSE is {roll:.2f} (+{pct:.2f}% from {base:.2f}), "
+                            f"while one flagged anomaly reached 27.90. With two anomalies detected, retraining is recommended."
+                        )
+                    }
+                },
+            ),
+        )
+        bad_cnt = client.post(
+            "/api/v1/llm/spot",
+            json={"spot": "drift_summary", "params": {"domain": "retail"}, "force_regenerate": True},
+        ).get_json()["data"]
+        assert bad_cnt["ai_written"] is False
+        assert "mismatched_anomaly_count" in bad_cnt["claim_check"]["violations"]
+
+        monkeypatch.setattr(
+            requests,
+            "post",
+            lambda *a, **kw: MagicMock(
+                status_code=200,
+                json=lambda: {
+                    "message": {
+                        "content": (
+                            f"Within the retail demo_retail random forest group, rolling RMSE rose from {base:.2f} to {roll:.2f} "
+                            f"({pct:+.2f}%) with 2 anomalies detected; retraining is recommended."
+                        )
+                    }
+                },
+            ),
+        )
+        ok_cnt = client.post(
+            "/api/v1/llm/spot",
+            json={"spot": "drift_summary", "params": {"domain": "retail"}, "force_regenerate": True},
+        ).get_json()["data"]
+        assert ok_cnt["ai_written"] is True
+        assert ok_cnt["claim_check"]["passed"] is True

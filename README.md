@@ -208,13 +208,14 @@ Client-side CSV/JSON from the current dashboard result (Blob download). No serve
 
 ## 16. Monitoring, OpenAPI & Deployment
 
-- **Drift & Error Monitoring (`GET /api/v1/monitoring/drift`):** Tracks rolling-window RMSE/WAPE trends, z-score anomaly points, and retrain recommendations from real saved forecast history runs (`DriftMonitoringPanel` on Overview Dashboard + grounded `drift_summary` AI spot).
+- **Drift & Error Monitoring (`GET /api/v1/monitoring/drift`):** Tracks rolling-window `RMSE` trends, anomaly points, and retrain advisories **strictly within identical `(domain, dataset, model, scope)` groups having `>= 3` comparable runs** (`DriftMonitoringPanel` on Overview Dashboard + grounded `drift_summary` AI spot). Runs across mixed models/datasets/scopes are shown honestly as *"Run-to-run error trend (different settings, not drift)"* without retrain advice.
 - **Interactive API Docs:** Open **http://127.0.0.1:5000/api/docs** (backed by OpenAPI 3.0 JSON at `/api/openapi.json` and `/api/v1/openapi.json`).
 - **Production Container Stack (`docker-compose.yml`):**
   - `backend/Dockerfile`: runs `gunicorn --chdir /app/backend --bind 0.0.0.0:5000 --workers 2 --threads 4 --timeout 180 wsgi:app` (`backend/wsgi.py`).
-  - `frontend/Dockerfile` + `frontend/nginx.conf`: builds the Vite SPA and serves it via Nginx on port `80` (mapped to `http://localhost:5173`), proxying `/api/*` to `backend:5000`.
-  - Optional PostgreSQL profile: `docker compose --profile postgres up --build` (sets `DATABASE_URL` when opted in; default uses SQLite volume `smartxsense_backend_instance`).
+  - `frontend/Dockerfile` + `frontend/nginx.conf`: builds the Vite SPA and serves it via Nginx (`127.0.0.1:5173:80`), proxying `/api/*` to `backend:5000`.
+  - Host ports in `docker-compose.yml` bind strictly to `127.0.0.1` (`127.0.0.1:5000:5000`, `127.0.0.1:5173:80`, and `127.0.0.1:5432:5432` when using `--profile postgres`), mounting `./ml_engine/artifacts`, `./storage`, and optional `postgres_data`.
   - Host Ollama integration inside containers uses `http://host.docker.internal:11434`.
+  - **Security Warning (`ALLOW_PUBLIC_OPEN_MODE`):** `docker-compose.yml` sets `ALLOW_PUBLIC_OPEN_MODE=true` alongside `AUTH_REQUIRED=false` so the backend container binds `0.0.0.0:5000` inside Docker's internal bridge network for Nginx proxying while remaining restricted to `127.0.0.1` on the host. Never publish container ports to `0.0.0.0` or deploy remotely with `AUTH_REQUIRED=false`; enable `AUTH_REQUIRED=true` and strong `SECRET_KEY` / `JWT_SECRET_KEY` values before exposing beyond localhost.
 
 ### Visual Showcase
 
@@ -245,11 +246,13 @@ cd frontend && npm run test:e2e
 - SQLAlchemy auth/dataset tables are active; forecast/report tables (`TrainedModel`, `ForecastJob`, `ForecastResult`, `ModelEvaluation`, `ExplainabilityReport`, `GeneratedReport`, `SystemSetting`, `ActivityLog`) are **schema-only / unused** — ML uses file artifacts + history JSON ([docs/DATABASE_STATUS.md](docs/DATABASE_STATUS.md))
 - Deep models are expensive; demos focus on RF/XGB
 - Settings are read-only system facts (with active LLM spot inventory & live Ollama model diagnostics)
+- **Conformal intervals & drift are heuristic approximations:** Split conformal intervals are calibrated on one-step validation residuals (non-exchangeable multi-horizon rollout assumptions are caveated); drift monitoring approximates degradation from held-out `test_evaluation` runs within identical groups and does not score newly uploaded post-forecast actuals against past `future` runs (**future work**, requiring per-entity key persistence in `forecast_history.py`).
 
 ---
 
-## Documentation
+## Documentation & License
 
+- [LICENSE](LICENSE) (MIT)
 - [CONTRIBUTING.md](CONTRIBUTING.md)
 - [RUN_ME.md](RUN_ME.md)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)

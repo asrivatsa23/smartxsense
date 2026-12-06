@@ -265,12 +265,25 @@ def test_phase6_llm_spots_intervals_and_whatif_mocked(tmp_path, feature_dir, mon
         assert off_wf["ai_written"] is False
         assert off_wf["provider"] == "deterministic"
 
-        # Restore online mock and verify causal wording is banned by claim check
+        # Restore online mock and verify causal wording and invented driver labels are banned by claim check
         monkeypatch.setattr(requests, "get", fake_get)
-        for bad_text in (
-            f"Setting promo to 1 caused predicted sales to rise from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f}.",
-            f"Promo increased predicted sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f} because promo rose.",
-            f"Based on tree split weights, promo moved sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f}.",
+        for bad_text, expected_violation in (
+            (
+                f"Setting promo to 1 caused predicted sales to rise from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f}.",
+                "wrong_causal_claim_whatif",
+            ),
+            (
+                f"Promo increased predicted sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f} because promo rose.",
+                "wrong_causal_claim_whatif",
+            ),
+            (
+                f"Based on tree split weights, promo moved sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f}.",
+                "wrong_causal_claim_whatif",
+            ),
+            (
+                f"Setting promo to 1 shifted sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f} with a feature importance rank score of 0.12.",
+                "ungrounded_driver_claim",
+            ),
         ):
             monkeypatch.setattr(
                 requests,
@@ -286,7 +299,7 @@ def test_phase6_llm_spots_intervals_and_whatif_mocked(tmp_path, feature_dir, mon
                 },
             ).get_json()["data"]
             assert causal_resp["ai_written"] is False
-            assert "wrong_causal_claim_whatif" in causal_resp["claim_check"]["violations"]
+            assert expected_violation in causal_resp["claim_check"]["violations"]
 
 
 def test_agra_hides_intervals_and_interleaved_panel_returns_plain_message(tmp_path):

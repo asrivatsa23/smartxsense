@@ -110,7 +110,7 @@ test('Phase 7: Drift Monitoring panel & OpenAPI /api/docs explorer', async ({ pa
   await page.goto('/');
 
   const main = page.getByRole('main');
-  await expect(main.getByRole('heading', { name: /Error Drift Monitoring & Retrain Advisory/i })).toBeVisible();
+  await expect(main.getByRole('heading', { name: /Error Drift Monitoring & Retrain Advisory|Run-to-run error trend/i })).toBeVisible();
   await main.getByRole('button', { name: 'Retail', exact: true }).click();
   await main.getByRole('button', { name: 'All Domains', exact: true }).click();
   await main.getByLabel('Drift rolling window').selectOption('5');

@@ -63,10 +63,11 @@ cp .env.example .env
 docker compose up --build
 ```
 
-- Frontend (Nginx): **http://localhost:5173**
-- Backend (Gunicorn `wsgi:app`): **http://localhost:5000/api/docs**
-- Optional Postgres database: `docker compose --profile postgres up --build` (and set `DATABASE_URL=postgresql+psycopg2://smartxsense:smartxsense@postgres:5432/smartxsense`)
+- Frontend (Nginx, bound to `127.0.0.1` only): **http://127.0.0.1:5173**
+- Backend (Gunicorn `wsgi:app`, bound to `127.0.0.1` only): **http://127.0.0.1:5000/api/docs**
+- Optional Postgres database: `docker compose --profile postgres up --build` (bound to `127.0.0.1:5432`; set `DATABASE_URL=postgresql+psycopg2://smartxsense:smartxsense@postgres:5432/smartxsense`)
 - Local host Ollama: the backend container reaches your host Ollama via `OLLAMA_BASE_URL=http://host.docker.internal:11434`.
+- **Security note:** `docker-compose.yml` sets `ALLOW_PUBLIC_OPEN_MODE=true` so Gunicorn can accept proxied traffic from the Nginx container over Docker's internal bridge network while host ports stay bound strictly to `127.0.0.1`. Set `AUTH_REQUIRED=true` and strong `SECRET_KEY` / `JWT_SECRET_KEY` before exposing on any non-local network.
 
 ## 3. Try it
 

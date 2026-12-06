@@ -34,6 +34,9 @@ def drift_monitoring():
         data = get_drift_monitoring_summary(
             domain=request.args.get("domain"),
             model=request.args.get("model"),
+            dataset=request.args.get("dataset"),
+            scope=request.args.get("scope"),
+            group_key=request.args.get("group_key"),
             window=window,
             limit=limit,
         )

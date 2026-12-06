@@ -31,10 +31,12 @@ const URGENCY_META = {
 };
 
 /**
- * Rolling-window drift monitoring panel computed from real evaluated history runs.
+ * Grouped rolling-window drift monitoring panel computed strictly within comparable
+ * `(domain, dataset, model, scope)` groups with >= 3 evaluated runs.
  */
 export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } = {}) {
   const [domainFilter, setDomainFilter] = useState('all');
+  const [selectedGroupKey, setSelectedGroupKey] = useState('');
   const [windowSize, setWindowSize] = useState(3);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState(null);
@@ -46,6 +48,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } =
     try {
       const res = await fetchDriftMonitoring({
         domain: domainFilter === 'all' ? undefined : domainFilter,
+        groupKey: selectedGroupKey || undefined,
         window: windowSize,
         limit: 50,
       });
@@ -61,25 +64,35 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } =
   useEffect(() => {
     loadDrift();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [domainFilter, windowSize, refreshSignal]);
+  }, [domainFilter, selectedGroupKey, windowSize, refreshSignal]);
 
   const summary = drift?.summary || {};
   const rec = drift?.retrain_recommendation || {};
-  const urgencyInfo = URGENCY_META[rec.urgency] || URGENCY_META.none;
-  const anomalies = drift?.anomalies || [];
+  const isComparableDrift = Boolean(drift?.is_comparable_drift);
+  const activeGroup = drift?.active_group || null;
+  const availableGroups = drift?.available_groups || [];
+  const urgencyInfo = isComparableDrift
+    ? (URGENCY_META[rec.urgency] || URGENCY_META.none)
+    : {
+        label: drift?.status === 'non_comparable_trend' ? 'Mixed Settings — Not Drift' : 'No Drift / Retrain Advice',
+        color: COLORS.text.secondary,
+      };
+  const anomalies = isComparableDrift ? (drift?.anomalies || []) : [];
   const chartData = (drift?.series || []).map((pt) => ({
     label: `${shortTime(pt.timestamp)} · ${String(pt.model || '').replace(/_/g, ' ')}`,
     rmse: pt.rmse,
-    rollingRmse: pt.rolling_rmse,
+    rollingRmse: isComparableDrift ? pt.rolling_rmse : null,
     isAnomaly: pt.is_anomaly,
   }));
+
+  const headingTitle = drift?.panel_title || 'Error Drift Monitoring & Retrain Advisory';
 
   return (
     <div className="sx-card" aria-label="Drift monitoring panel" style={{ padding: 20, display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
           <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800, color: COLORS.text.primary, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span>Error Drift Monitoring &amp; Retrain Advisory</span>
+            <span>{headingTitle}</span>
             {drift && (
               <span
                 style={{
@@ -97,7 +110,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } =
             )}
           </h3>
           <p style={{ margin: '4px 0 0', fontSize: 12, color: COLORS.text.secondary }}>
-            Rolling test error computed strictly from evaluated forecast runs with ground-truth actuals (future runs excluded).
+            Drift is computed strictly within identical (domain, dataset, model, scope) groups having at least 3 evaluated test runs (future forecasts excluded).
           </p>
         </div>
 
@@ -113,12 +126,40 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } =
                 type="button"
                 className={`sx-seg-btn ${domainFilter === opt.id ? 'is-active' : ''}`}
                 aria-pressed={domainFilter === opt.id}
-                onClick={() => setDomainFilter(opt.id)}
+                onClick={() => {
+                  setDomainFilter(opt.id);
+                  setSelectedGroupKey('');
+                }}
               >
                 {opt.label}
               </button>
             ))}
           </div>
+
+          {availableGroups.length > 0 && (
+            <select
+              aria-label="Drift comparison group"
+              value={selectedGroupKey || activeGroup?.group_key || ''}
+              onChange={(e) => setSelectedGroupKey(e.target.value)}
+              style={{
+                background: COLORS.bg.dark,
+                border: `1px solid ${COLORS.bg.border}`,
+                borderRadius: 8,
+                padding: '6px 10px',
+                color: COLORS.text.primary,
+                fontSize: 12,
+                fontWeight: 700,
+                maxWidth: 300,
+              }}
+            >
+              {!activeGroup && <option value="">All Mixed Settings ({drift?.total_evaluated_runs || 0} runs)</option>}
+              {availableGroups.map((grp) => (
+                <option key={grp.group_key} value={grp.group_key}>
+                  {grp.group_label} ({grp.run_count}{grp.drift_eligible ? ' · Drift OK' : ' · <3 runs'})
+                </option>
+              ))}
+            </select>
+          )}
 
           <select
             aria-label="Drift rolling window"
@@ -145,6 +186,31 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } =
         </div>
       </div>
 
+      {activeGroup && (
+        <div
+          data-testid="drift-group-caption"
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 8,
+            padding: '8px 12px',
+            borderRadius: 8,
+            background: COLORS.bg.dark,
+            border: `1px solid ${COLORS.bg.border}`,
+            fontSize: 12,
+            color: COLORS.text.secondary,
+          }}
+        >
+          <span style={{ fontWeight: 700, color: COLORS.text.primary }}>Comparison Group:</span>
+          <span style={{ color: COLORS.primary, fontWeight: 700 }}>{activeGroup.group_label}</span>
+          <span>· {activeGroup.run_count} comparable run(s)</span>
+          {(drift?.excluded_other_group_runs || 0) > 0 && (
+            <span>· {drift.excluded_other_group_runs} run(s) from different settings excluded</span>
+          )}
+        </div>
+      )}
+
       {loading && !drift && <CardSkeleton height={180} />}
 
       {!loading && errorMsg && (
@@ -169,19 +235,42 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } =
         />
       )}
 
-      {drift && drift.status === 'insufficient_history' && (
-        <div style={{ padding: 14, borderRadius: 10, background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, fontSize: 13, color: COLORS.text.secondary }}>
-          <strong style={{ color: COLORS.text.primary }}>Insufficient history for rolling drift:</strong> {drift.message}{' '}
-          Current single run RMSE: <strong style={{ color: COLORS.primary }}>{fmt(summary.latest_rmse)}</strong>.
-        </div>
+      {drift && (drift.status === 'insufficient_history' || drift.status === 'non_comparable_trend') && (
+        <>
+          <div style={{ padding: 14, borderRadius: 10, background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, fontSize: 13, color: COLORS.text.secondary }}>
+            <strong style={{ color: COLORS.text.primary }}>
+              {drift.status === 'non_comparable_trend'
+                ? 'Run-to-run error trend (different settings, not drift):'
+                : 'Insufficient comparable runs for drift:'}
+            </strong>{' '}
+            {drift.message}{' '}
+            Latest run RMSE: <strong style={{ color: COLORS.primary }}>{fmt(summary.latest_rmse)}</strong>.
+          </div>
+
+          {chartData.length > 0 && (
+            <ResponsiveContainer width="100%" height={210}>
+              <ComposedChart data={chartData} margin={{ top: 8, right: 16, left: 6, bottom: 10 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} opacity={0.6} />
+                <XAxis dataKey="label" tick={{ fill: COLORS.text.muted, fontSize: 10 }} interval="preserveStartEnd" minTickGap={24} />
+                <YAxis tick={{ fill: COLORS.text.muted, fontSize: 10.5 }} domain={['auto', 'auto']} />
+                <Tooltip
+                  contentStyle={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 8, fontSize: 12, color: COLORS.text.primary }}
+                  formatter={(val, name) => [fmt(val), name]}
+                />
+                <Legend wrapperStyle={{ fontSize: 12, color: COLORS.text.secondary }} />
+                <Line type="monotone" dataKey="rmse" name="Run RMSE (different settings)" stroke={COLORS.text.secondary} strokeWidth={1.8} dot={{ r: 3 }} />
+              </ComposedChart>
+            </ResponsiveContainer>
+          )}
+        </>
       )}
 
-      {drift && drift.has_sufficient_data && (
+      {drift && isComparableDrift && drift.has_sufficient_data && (
         <>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
             {[
-              { label: 'Evaluated Runs', value: String(drift.evaluated_runs), color: COLORS.primary },
-              { label: 'Baseline RMSE', value: fmt(summary.baseline_rmse), color: COLORS.text.primary },
+              { label: 'Comparable Runs', value: String(drift.evaluated_runs), color: COLORS.primary },
+              { label: 'Group Baseline RMSE', value: fmt(summary.baseline_rmse), color: COLORS.text.primary },
               { label: `Rolling RMSE (w=${drift.effective_window})`, value: fmt(summary.latest_rolling_rmse), color: COLORS.secondary },
               {
                 label: 'Rolling Drift',
@@ -235,7 +324,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } =
                     color: COLORS.text.primary,
                   }}
                 >
-                  <strong>{shortTime(anom.timestamp)} · {anom.domain} · {String(anom.model || '').replace(/_/g, ' ')}</strong>:{' '}
+                  <strong>{shortTime(anom.timestamp)} · {anom.domain} · {anom.dataset_id} · {String(anom.model || '').replace(/_/g, ' ')} ({anom.scope})</strong>:{' '}
                   {(anom.reasons || []).join('; ')}
                 </div>
               ))}
@@ -248,9 +337,10 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } =
             autoLoad={true}
             params={{
               domain: domainFilter === 'all' ? undefined : domainFilter,
+              group_key: activeGroup?.group_key || selectedGroupKey || undefined,
               window: windowSize,
             }}
-            signature={`${domainFilter}:${windowSize}:${drift.evaluated_runs}:${summary.latest_rolling_rmse}:${summary.anomaly_count}`}
+            signature={`${activeGroup?.group_key || domainFilter}:${windowSize}:${drift.evaluated_runs}:${summary.latest_rolling_rmse}:${summary.anomaly_count}`}
           />
         </>
       )}

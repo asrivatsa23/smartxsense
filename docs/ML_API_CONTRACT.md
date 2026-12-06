@@ -354,16 +354,20 @@ Provider selection obeys `LLM_PROVIDER = ollama | groq | none` (when unset or `a
 
 ## 11. Drift & Error Monitoring (`GET /api/v1/monitoring/drift`)
 
-Computes chronological rolling-window error drift (`RMSE`, `MAE`, `MAPE`, `R²` across evaluated runs sorted oldest -> newest, excluding future forecast runs), anomaly flags (`>= 25%` RMSE jump or z-score `>= 2.0` with `>= 15%` jump, test/validation RMSE ratio `>= 1.50x`, or negative held-out `R²`), and retrain advisories **strictly from real saved forecast history runs** (or an honest `empty` / `insufficient_history` state when fewer than two evaluated runs exist).
+Computes chronological rolling-window error drift (`RMSE`, `MAE` across evaluated runs sorted oldest → newest, excluding future forecast runs) **strictly within identical `(domain, dataset, model, scope)` groups having `>= 3` evaluated runs**. Mixed models, datasets, domains, or scopes without a comparable `>= 3`-run group return `status: "non_comparable_trend"`, `panel_title: "Run-to-run error trend (different settings, not drift)"`, zero anomalies, and no retrain recommendation.
 
-- **Query params:** `domain?` (`retail` | `electricity`), `model?` (model slug), `window?` (rolling window size `2..20`, default `3`), `limit?` (`1..100`, default `50`).
+- **Query params:** `domain?` (`retail` | `electricity`), `model?` (model slug), `dataset?` (dataset ID), `scope?` (geography scope), `group_key?` (`domain::dataset::model::scope`), `window?` (rolling window size `2..20`, default `3`), `limit?` (`1..100`, default `50`).
 - **Response `data` fields:**
-  - `domain`, `model`, `rolling_window`, `effective_window`, `total_history_runs`, `evaluated_runs`, `excluded_future_runs`
-  - `status` (`"empty" | "insufficient_history" | "ok"`), `has_sufficient_data` (`bool`), `message`
+  - `domain`, `model`, `dataset`, `scope`, `rolling_window`, `effective_window`, `total_history_runs`, `total_evaluated_runs`, `evaluated_runs`, `excluded_future_runs`, `excluded_other_group_runs`, `min_comparable_runs` (`3`)
+  - `status` (`"empty" | "insufficient_history" | "non_comparable_trend" | "ok"`), `mode`, `is_comparable_drift` (`bool`), `has_sufficient_data` (`bool`), `panel_title`, `message`
+  - `active_group`: `{ group_key, group_label, domain, dataset, model, scope, run_count, drift_eligible }` (or `null`)
+  - `available_groups`: ranked list of `(domain, dataset, model, scope)` groups with run counts
   - `summary`: `{ baseline_rmse, latest_rmse, latest_rolling_rmse, rolling_drift_pct, latest_mae, latest_r2, latest_val_test_ratio, anomaly_count }`
-  - `series`: chronological evaluated run list with `{ index, run_id, timestamp, domain, model, dataset_id, rmse, rolling_rmse, mae, rolling_mae, mape, r2, val_rmse, val_test_ratio, drift_vs_baseline_pct, is_anomaly, anomaly_reasons }`
-  - `anomalies`: reverse-chronological flagged anomaly entries `{ run_id, timestamp, domain, model, rmse, baseline_rmse, reasons }`
+  - `series`: chronological run list with `{ index, run_id, timestamp, domain, dataset_id, model, scope, group_label, rmse, rolling_rmse, mae, r2, val_rmse, is_anomaly, anomaly_reasons }`
+  - `anomalies`: reverse-chronological flagged anomaly entries (only populated when `is_comparable_drift` is `true`)
   - `retrain_recommendation`: `{ should_retrain, urgency ("none" | "watch" | "recommended"), reason, triggers[] }`
+
+> **Future work (scoring newly arrived actuals):** Matching uploaded post-forecast actuals against saved `future` forecast runs currently requires storing per-point entity/store identifiers alongside timestamps in [ml_engine/history/forecast_history.py](../ml_engine/history/forecast_history.py) so multi-store rows reconcile accurately without double-counting.
 
 ---
 

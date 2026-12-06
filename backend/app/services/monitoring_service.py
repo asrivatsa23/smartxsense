@@ -30,6 +30,9 @@ def get_drift_monitoring_summary(
     *,
     domain: str | None = None,
     model: str | None = None,
+    dataset: str | None = None,
+    scope: str | None = None,
+    group_key: str | None = None,
     window: int = 3,
     limit: int = 50,
 ) -> dict[str, Any]:
@@ -43,6 +46,10 @@ def get_drift_monitoring_summary(
     model_clean = None
     if model is not None and str(model).strip() and str(model).strip().lower() != "all":
         model_clean = str(model).strip().lower()
+
+    dataset_clean = str(dataset).strip() if (dataset is not None and str(dataset).strip()) else None
+    scope_clean = str(scope).strip() if (scope is not None and str(scope).strip()) else None
+    group_key_clean = str(group_key).strip() if (group_key is not None and str(group_key).strip()) else None
 
     if isinstance(window, bool) or not isinstance(window, int) or window < 2 or window > 20:
         raise MonitoringError("Parameter 'window' must be an integer between 2 and 20", code=400)
@@ -74,4 +81,7 @@ def get_drift_monitoring_summary(
         window=window,
         domain=domain_clean,
         model=model_clean,
+        dataset=dataset_clean,
+        scope=scope_clean,
+        group_key=group_key_clean,
     )

@@ -430,8 +430,13 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   }
   await expect(main.getByLabel('Conformal prediction intervals notice')).toContainText(/Not enough calibration data/i, { timeout: 45_000 });
 
-  // Reset geography to All Geographies and test ARIMA pill -> plain English message without [INTERLEAVED_PANEL]
+  // Reset geography to All Geographies and run RF (twice quickly to guarantee >= 3 comparable RF All-Geographies runs in clean CI history),
+  // then test ARIMA pill -> plain English message without [INTERLEAVED_PANEL]
   await main.getByRole('button', { name: /Reset to All Geographies/i }).click();
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
+  await main.locator('button[data-model-pill="random_forest"]').click();
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
+  await main.getByRole('button', { name: '⚡ Run Forecast' }).first().click();
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
   await main.locator('button[data-model-pill="arima"]').click();
   await expect(main.getByText(/multi-store data|interleaved multi-entity panel/i).first()).toBeVisible({ timeout: 30_000 });
@@ -441,10 +446,11 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   await navigateSidebar(page, 'dashboard');
   const driftCard = main.getByLabel('Drift monitoring panel');
   await expect(driftCard).toBeVisible();
+  await expect(driftCard.getByTestId('drift-group-caption')).toContainText('demo_retail');
   const driftSpot = driftCard.locator('[data-llm-spot="drift_summary"]');
   await expect(driftSpot).toBeVisible({ timeout: 25_000 });
   await expect(driftSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
-  await expect(driftSpot.getByTestId('spot-scope-caption')).toContainText('Scope: all domains');
+  await expect(driftSpot.getByTestId('spot-scope-caption')).toContainText('Scope:');
   await driftSpot.getByRole('button', { name: 'Regenerate Drift & Retrain Advisory' }).click();
   await expect(driftSpot).toContainText('(Regenerated)');
 

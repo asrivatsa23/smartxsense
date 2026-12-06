@@ -339,7 +339,7 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   await expect(dashSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
   await expect(dashSpot).toContainText('RMSE 38.89');
   await expect(dashSpot.getByTestId('spot-scope-caption')).toContainText('Scope: demo_retail');
-  await dashSpot.getByRole('button', { name: 'Regenerate What Happened' }).click();
+  await dashSpot.getByRole('button', { name: /Regenerate/i }).click();
   await expect(dashSpot).toContainText('(Regenerated)');
 
   await navigateSidebar(page, 'retail');

@@ -5,7 +5,10 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import time
 from pathlib import Path
+
+from sqlalchemy.exc import OperationalError
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -28,5 +31,37 @@ warning_msg = validate_open_mode_bind(
 if warning_msg:
     logger.warning(warning_msg)
 
-with app.app_context():
-    db.create_all()
+
+def _ensure_tables() -> None:
+    """Create missing database tables safely even when multiple WSGI workers boot concurrently."""
+    lock_file = None
+    try:
+        if os.name == "posix":
+            import fcntl  # type: ignore
+
+            lock_path = Path("/tmp/smartxsense_wsgi_init.lock")
+            lock_file = lock_path.open("w", encoding="utf-8")
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+
+        with app.app_context():
+            for attempt in range(3):
+                try:
+                    db.create_all()
+                    return
+                except OperationalError as exc:
+                    if "already exists" in str(exc).lower() and attempt < 2:
+                        time.sleep(0.2)
+                        continue
+                    raise
+    finally:
+        if lock_file is not None:
+            try:
+                import fcntl  # type: ignore
+
+                fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
+                lock_file.close()
+            except OSError:
+                pass
+
+
+_ensure_tables()

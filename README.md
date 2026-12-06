@@ -253,6 +253,8 @@ cd frontend && npm run test:e2e
 ## Documentation & License
 
 - [LICENSE](LICENSE) (MIT)
+- [RELEASE_NOTES_v1.0.0.md](RELEASE_NOTES_v1.0.0.md)
+- [docs/CHANGELOG.md](docs/CHANGELOG.md)
 - [CONTRIBUTING.md](CONTRIBUTING.md)
 - [RUN_ME.md](RUN_ME.md)
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
@@ -262,6 +264,12 @@ cd frontend && npm run test:e2e
 - [docs/DEMO_RUNBOOK.md](docs/DEMO_RUNBOOK.md)
 
 > Note: `docs/api/api_specification.md` is a **superseded legacy draft** and must not be treated as the live contract.
+
+---
+
+## Credits
+
+This project is derived from <https://github.com/Chiranjivi-R/SmartXSense>. That upstream repository does not include its own `LICENSE` file. All subsequent work and enhancements through `v1.0.0` (`phase-0` through `phase-7`) are maintained here under the MIT [LICENSE](LICENSE).
 
 ---
 

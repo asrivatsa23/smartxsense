@@ -39,22 +39,42 @@ test('Overview Dashboard redesign v2: Slim hero, collapsible 8-step bar, 5 KPIs,
   await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
   await navigateSidebar(page, 'dashboard');
 
-  // 2. Exact 5 KPI tiles
+  // 2. Exact 5 KPI tiles (Best RMSE shows per-domain split values, Avg MAPE states count + test split)
   await expect(main.locator('[data-kpi-id="total_runs"]')).toBeVisible({ timeout: 45_000 });
   for (const key of ['total_runs', 'best_rmse', 'avg_mape', 'datasets', 'retrain_advice']) {
     await expect(main.locator(`[data-kpi-id="${key}"]`)).toBeVisible();
   }
+  const bestRmseCard = main.locator('[data-kpi-id="best_rmse"]');
+  await expect(bestRmseCard).toContainText(/Retail/i);
+  await expect(bestRmseCard).toContainText(/Electricity/i);
+  await expect(main.locator('[data-kpi-id="avg_mape"]')).toContainText(/avg of \d+ test runs? · test split/i);
 
-  // 3. Most recent runs (filters, search, sort, compare, Explain, Report dropdown, Inspect)
+  // 3. Most recent runs (filters, search, cross-domain MAPE sort vs disabled Best RMSE on All, compare, Explain, Report dropdown, Inspect)
   await expect(main.getByRole('heading', { name: 'Latest forecast' })).toHaveCount(0);
-  await runsSection.getByRole('button', { name: 'Retail', exact: true }).click();
-  await runsSection.getByRole('button', { name: 'All', exact: true }).click();
-  await runsSection.getByLabel('Sort runs by').selectOption('best_rmse');
-  await runsSection.getByLabel('Sort runs by').selectOption('newest');
+  const sortGroup = runsSection.getByRole('group', { name: 'Sort runs by' });
+  const rmseSortBtn = sortGroup.getByRole('button', { name: 'Best RMSE' });
+  const mapeSortBtn = sortGroup.getByRole('button', { name: 'Best MAPE' });
+  const newestSortBtn = sortGroup.getByRole('button', { name: 'Newest' });
 
+  // On 'All' domains, Best RMSE sort is disabled with tooltip and MAPE works cross-domain
+  await expect(rmseSortBtn).toBeDisabled();
+  await expect(rmseSortBtn).toHaveAttribute('title', /different units|Best MAPE/i);
+  await mapeSortBtn.click();
+  await expect(mapeSortBtn).toHaveAttribute('aria-pressed', 'true');
+
+  // Filter to Retail + single dataset unlocks Best RMSE sort and scopes Best RMSE KPI to Retail
   const searchInput = runsSection.getByRole('searchbox', { name: 'Search recent runs' });
+  await runsSection.getByRole('button', { name: 'Retail', exact: true }).click();
+  await expect(bestRmseCard).toContainText(/Best RMSE \(Retail\)/i);
   await searchInput.fill('demo');
+  if (await rmseSortBtn.isEnabled()) {
+    await rmseSortBtn.click();
+    await expect(rmseSortBtn).toHaveAttribute('aria-pressed', 'true');
+  }
   await searchInput.fill('');
+  await runsSection.getByRole('button', { name: 'All', exact: true }).click();
+  await expect(rmseSortBtn).toBeDisabled();
+  await newestSortBtn.click();
 
   const rowCount = await runsSection.locator('[data-run-id]').count();
   expect(rowCount).toBeGreaterThan(0);

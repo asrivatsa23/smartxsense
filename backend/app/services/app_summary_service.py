@@ -152,6 +152,73 @@ def _enrich_summary_run(
     return enriched
 
 
+def _compute_best_rmse_by_domain(
+    runs: list[dict[str, Any]],
+    enriched_by_id: dict[str, dict[str, Any]],
+    *,
+    run_cache: dict[str, dict[str, Any] | None],
+) -> dict[str, dict[str, Any] | None]:
+    """Compute best RMSE strictly within each domain and its latest dataset (never cross-domain)."""
+    out: dict[str, dict[str, Any] | None] = {dom: None for dom in SUPPORTED_DOMAINS}
+    for dom in SUPPORTED_DOMAINS:
+        dom_test_runs = [
+            r for r in runs
+            if str(r.get("domain") or "").lower() == dom
+            and r.get("forecast_type") == "test_evaluation"
+            and isinstance(r.get("metrics"), dict)
+            and _is_finite_number(r["metrics"].get("rmse"))
+        ]
+        if dom_test_runs:
+            def _ds_key(run_item: dict[str, Any]) -> str:
+                enr = enriched_by_id.get(str(run_item.get("run_id") or "")) or {}
+                return str(enr.get("dataset_id") or run_item.get("features_id") or f"default_{dom}")
+
+            # Scope comparison to the most recent dataset within this domain so different datasets are never compared.
+            latest_ds_key = _ds_key(dom_test_runs[0])
+            distinct_datasets = {_ds_key(r) for r in dom_test_runs}
+            scoped_runs = [r for r in dom_test_runs if _ds_key(r) == latest_ds_key]
+            best_run = min(scoped_runs, key=lambda r: float(r["metrics"]["rmse"]))
+            enr_best = enriched_by_id.get(str(best_run.get("run_id") or "")) or {}
+            out[dom] = {
+                "domain": dom,
+                "rmse": round(float(best_run["metrics"]["rmse"]), 4),
+                "split": "test",
+                "model": best_run.get("model"),
+                "run_id": best_run.get("run_id"),
+                "dataset_id": enr_best.get("dataset_id") or best_run.get("features_id"),
+                "dataset_name": enr_best.get("dataset_name") or enr_best.get("dataset_id") or best_run.get("features_id") or dom,
+                "dataset_count": len(distinct_datasets),
+            }
+            continue
+
+        # Fallback: validation RMSE only within the same domain if no test evaluation run exists yet.
+        dom_all_runs = [r for r in runs if str(r.get("domain") or "").lower() == dom and r.get("run_id")]
+        best_val_entry: dict[str, Any] | None = None
+        for r in dom_all_runs[:25]:
+            rid = str(r["run_id"])
+            full = _load_full_run_cached(rid, run_cache)
+            if not isinstance(full, dict):
+                continue
+            ds_info = full.get("dataset_info") or {}
+            ds_id = ds_info.get("dataset_id") or r.get("features_id") or f"default_{dom}"
+            ds_name = ds_info.get("dataset_name") or ds_id
+            _, val_rmse = _extract_run_validation_details(full, str(r.get("model") or "").lower().strip())
+            if val_rmse is not None:
+                if best_val_entry is None or (ds_id == best_val_entry["dataset_id"] and val_rmse < best_val_entry["rmse"]):
+                    best_val_entry = {
+                        "domain": dom,
+                        "rmse": round(float(val_rmse), 4),
+                        "split": "validation",
+                        "model": r.get("model"),
+                        "run_id": rid,
+                        "dataset_id": ds_id,
+                        "dataset_name": ds_name,
+                        "dataset_count": 1,
+                    }
+        out[dom] = best_val_entry
+    return out
+
+
 def _best_validation_candidate(
     runs: list[dict[str, Any]],
     *,
@@ -255,7 +322,10 @@ def get_dashboard_summary(*, recent_limit: int = 10) -> dict[str, Any]:
             mape_values_pct.append(raw_m * 100.0 if raw_m <= 2.0 else raw_m)
 
     avg_mape_pct = round(sum(mape_values_pct) / len(mape_values_pct), 2) if mape_values_pct else None
-    enriched_recent = [_enrich_summary_run(run, run_cache=run_cache) for run in runs[:recent_limit]]
+    enriched_all_for_meta = [_enrich_summary_run(run, run_cache=run_cache) for run in runs]
+    enriched_by_id = {str(item.get("run_id") or ""): item for item in enriched_all_for_meta if item.get("run_id")}
+    enriched_recent = enriched_all_for_meta[:recent_limit]
+    best_rmse_by_domain = _compute_best_rmse_by_domain(runs, enriched_by_id, run_cache=run_cache)
 
     catalog = get_models_catalog_payload()
     return {
@@ -280,6 +350,7 @@ def get_dashboard_summary(*, recent_limit: int = 10) -> dict[str, Any]:
         "best_test_model": best_test["model"] if best_test else None,
         "best_test_domain": best_test["domain"] if best_test else None,
         "best_test_dataset": best_test["features_id"] if best_test else None,
+        "best_rmse_by_domain": best_rmse_by_domain,
         "average_mape_pct": avg_mape_pct,
         "mape_sample_count": len(mape_values_pct),
         "recent_runs": enriched_recent,

@@ -5,6 +5,7 @@ import EmptyState from '../common/EmptyState';
 import RunComparisonView from '../forecasting/RunComparisonView';
 import {
   buildComparableRunSparklines,
+  describeRmseSortability,
   filterAndSortRuns,
   formatMapePct,
   formatMetricNum,
@@ -69,6 +70,8 @@ function ComparableSparkline({ values, color }) {
  */
 export default function MostRecentRunsSection({
   runs = [],
+  filterMode: controlledFilterMode,
+  onFilterModeChange,
   onInspect,
   onExplain,
   onExportReport,
@@ -76,7 +79,12 @@ export default function MostRecentRunsSection({
   onStartForecast,
   onViewReports,
 }) {
-  const [filterMode, setFilterMode] = useState('all');
+  const [localFilterMode, setLocalFilterMode] = useState('all');
+  const filterMode = controlledFilterMode !== undefined ? controlledFilterMode : localFilterMode;
+  const setFilterMode = (nextMode) => {
+    if (typeof onFilterModeChange === 'function') onFilterModeChange(nextMode);
+    else setLocalFilterMode(nextMode);
+  };
   const [sortBy, setSortBy] = useState('newest');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(10);
@@ -97,9 +105,25 @@ export default function MostRecentRunsSection({
   }, []);
 
   const { byRunId: sparkByRunId } = useMemo(() => buildComparableRunSparklines(runs), [runs]);
+  const unSortedFiltered = useMemo(
+    () => filterAndSortRuns(runs, { filterMode, sortBy: 'newest', searchQuery }),
+    [runs, filterMode, searchQuery],
+  );
+  const rmseSortability = useMemo(
+    () => describeRmseSortability(unSortedFiltered, filterMode),
+    [unSortedFiltered, filterMode],
+  );
+
+  useEffect(() => {
+    if (!rmseSortability.allowed && sortBy === 'best_rmse') {
+      setSortBy('newest');
+    }
+  }, [rmseSortability.allowed, sortBy]);
+
+  const effectiveSortBy = !rmseSortability.allowed && sortBy === 'best_rmse' ? 'newest' : sortBy;
   const filteredRuns = useMemo(
-    () => filterAndSortRuns(runs, { filterMode, sortBy, searchQuery }),
-    [runs, filterMode, sortBy, searchQuery],
+    () => filterAndSortRuns(runs, { filterMode, sortBy: effectiveSortBy, searchQuery }),
+    [runs, filterMode, effectiveSortBy, searchQuery],
   );
 
   const visibleRuns = filteredRuns.slice(0, visibleLimit);
@@ -216,24 +240,38 @@ export default function MostRecentRunsSection({
             }}
           />
 
-          <select
-            aria-label="Sort runs by"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            style={{
-              background: COLORS.bg.dark,
-              border: `1px solid ${COLORS.bg.border}`,
-              borderRadius: 8,
-              padding: '6px 10px',
-              fontSize: 12,
-              fontWeight: 700,
-              color: COLORS.text.primary,
-            }}
-          >
-            <option value="newest">Sort: Newest</option>
-            <option value="best_rmse">Sort: Best RMSE</option>
-            <option value="best_mape">Sort: Best MAPE</option>
-          </select>
+          <div className="sx-segmented" role="group" aria-label="Sort runs by">
+            <button
+              type="button"
+              className={`sx-seg-btn ${effectiveSortBy === 'newest' ? 'is-active' : ''}`}
+              aria-pressed={effectiveSortBy === 'newest'}
+              onClick={() => setSortBy('newest')}
+            >
+              Newest
+            </button>
+            <button
+              type="button"
+              className={`sx-seg-btn ${effectiveSortBy === 'best_mape' ? 'is-active' : ''}`}
+              aria-pressed={effectiveSortBy === 'best_mape'}
+              title="Sort across all domains and datasets by MAPE (future runs listed last)"
+              onClick={() => setSortBy('best_mape')}
+            >
+              Best MAPE
+            </button>
+            <button
+              type="button"
+              className={`sx-seg-btn ${effectiveSortBy === 'best_rmse' ? 'is-active' : ''}`}
+              aria-pressed={effectiveSortBy === 'best_rmse'}
+              disabled={!rmseSortability.allowed}
+              title={rmseSortability.reason}
+              style={!rmseSortability.allowed ? { opacity: 0.48, cursor: 'not-allowed' } : undefined}
+              onClick={() => {
+                if (rmseSortability.allowed) setSortBy('best_rmse');
+              }}
+            >
+              Best RMSE
+            </button>
+          </div>
         </div>
       </div>
 

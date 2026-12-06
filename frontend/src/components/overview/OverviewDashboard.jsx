@@ -35,6 +35,7 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onExplainR
   const [healthStatus, setHealthStatus] = useState(null);
   const [llmStatus, setLlmStatus] = useState(null);
   const [driftSnapshot, setDriftSnapshot] = useState(null);
+  const [filterMode, setFilterMode] = useState('all');
   const [exportEvents, setExportEvents] = useState([]);
   const [refreshTick, setRefreshTick] = useState(0);
 
@@ -210,11 +211,14 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onExplainR
             dashboard={dashboard}
             datasets={datasets}
             drift={driftSnapshot}
+            filterMode={filterMode}
           />
 
           <div className="sx-dash-main-grid">
             <MostRecentRunsSection
               runs={runs}
+              filterMode={filterMode}
+              onFilterModeChange={setFilterMode}
               onInspect={(runId) => onOpenReport?.(runId)}
               onExplain={handleExplainRun}
               onExportReport={handleExportReport}

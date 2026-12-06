@@ -309,6 +309,51 @@ export function buildComparableRunSparklines(runs = []) {
   return { byRunId, byGroupKey };
 }
 
+export function runDomainDatasetKey(run) {
+  if (!run) return '';
+  const dom = String(run.domain || '').toLowerCase().trim();
+  const ds = String(run.dataset_id || run.features_id || run.dataset_name || `default_${dom}`).toLowerCase().trim();
+  return `${dom}::${ds}`;
+}
+
+export function describeRmseSortability(filteredRuns = [], filterMode = 'all') {
+  const list = Array.isArray(filteredRuns) ? filteredRuns : [];
+  const evaluated = list.filter(
+    (r) =>
+      r &&
+      r.forecast_type === 'test_evaluation' &&
+      r.metrics?.rmse !== undefined &&
+      r.metrics?.rmse !== null &&
+      Number.isFinite(Number(r.metrics.rmse)),
+  );
+  const singleDomainFilter = filterMode === 'retail' || filterMode === 'electricity';
+  const distinctDomains = new Set(evaluated.map((r) => String(r.domain || '').toLowerCase()).filter(Boolean));
+  const distinctGroups = new Set(evaluated.map((r) => runDomainDatasetKey(r)));
+
+  if (!singleDomainFilter) {
+    return {
+      allowed: false,
+      reason: 'Best RMSE sort is disabled on All/mixed filters because retail sales and electricity MW use different units. Filter to Retail or Electricity, or use Best MAPE.',
+    };
+  }
+  if (distinctDomains.size > 1) {
+    return {
+      allowed: false,
+      reason: 'Best RMSE sort is disabled across multiple domains. Select Retail or Electricity, or use Best MAPE.',
+    };
+  }
+  if (distinctGroups.size > 1) {
+    return {
+      allowed: false,
+      reason: 'Best RMSE sort is disabled because matching runs span multiple datasets with different scales. Filter to one dataset or use Best MAPE.',
+    };
+  }
+  return {
+    allowed: true,
+    reason: `Sort ${filterMode} runs by lowest test RMSE within one dataset.`,
+  };
+}
+
 export function filterAndSortRuns(runs = [], { filterMode = 'all', sortBy = 'newest', searchQuery = '' } = {}) {
   const list = Array.isArray(runs) ? runs : [];
   const query = String(searchQuery || '').trim().toLowerCase();
@@ -337,21 +382,38 @@ export function filterAndSortRuns(runs = [], { filterMode = 'all', sortBy = 'new
     return true;
   });
 
-  const sorted = [...filtered];
-  sorted.sort((a, b) => {
-    if (sortBy === 'best_rmse') {
-      const va = a?.metrics?.rmse !== undefined && a?.metrics?.rmse !== null && Number.isFinite(Number(a.metrics.rmse))
-        ? Number(a.metrics.rmse)
-        : null;
-      const vb = b?.metrics?.rmse !== undefined && b?.metrics?.rmse !== null && Number.isFinite(Number(b.metrics.rmse))
-        ? Number(b.metrics.rmse)
-        : null;
-      if (va === null && vb === null) return (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0);
-      if (va === null) return 1;
-      if (vb === null) return -1;
-      return va - vb;
+  if (sortBy === 'best_rmse') {
+    // Group strictly by (domain, dataset) so RMSE is never compared across domains or datasets.
+    const groups = new Map();
+    for (const run of filtered) {
+      const key = runDomainDatasetKey(run);
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(run);
     }
 
+    const orderedGroups = [...groups.values()].map((items) => {
+      const newestTs = Math.max(...items.map((r) => Date.parse(r.timestamp || '') || 0));
+      const sortedItems = [...items].sort((a, b) => {
+        const va = a?.metrics?.rmse !== undefined && a?.metrics?.rmse !== null && Number.isFinite(Number(a.metrics.rmse))
+          ? Number(a.metrics.rmse)
+          : null;
+        const vb = b?.metrics?.rmse !== undefined && b?.metrics?.rmse !== null && Number.isFinite(Number(b.metrics.rmse))
+          ? Number(b.metrics.rmse)
+          : null;
+        if (va === null && vb === null) return (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0);
+        if (va === null) return 1;
+        if (vb === null) return -1;
+        return va - vb;
+      });
+      return { newestTs, items: sortedItems };
+    });
+
+    orderedGroups.sort((a, b) => b.newestTs - a.newestTs);
+    return orderedGroups.flatMap((g) => g.items);
+  }
+
+  const sorted = [...filtered];
+  sorted.sort((a, b) => {
     if (sortBy === 'best_mape') {
       const ma = normalizeMapePct(a?.metrics?.mape);
       const mb = normalizeMapePct(b?.metrics?.mape);
@@ -367,24 +429,101 @@ export function filterAndSortRuns(runs = [], { filterMode = 'all', sortBy = 'new
   return sorted;
 }
 
-export function buildDashboardKpis({ dashboard, datasets, drift } = {}) {
+function deriveDomainRmseFallback(recentRuns = []) {
+  const result = { retail: null, electricity: null };
+  for (const dom of ['retail', 'electricity']) {
+    const domTest = (Array.isArray(recentRuns) ? recentRuns : [])
+      .filter(
+        (r) =>
+          String(r?.domain || '').toLowerCase() === dom &&
+          r?.forecast_type === 'test_evaluation' &&
+          r?.metrics?.rmse !== undefined &&
+          r?.metrics?.rmse !== null &&
+          Number.isFinite(Number(r.metrics.rmse)),
+      )
+      .sort((a, b) => (Date.parse(b.timestamp || '') || 0) - (Date.parse(a.timestamp || '') || 0));
+    if (domTest.length === 0) continue;
+    const targetDs = runDomainDatasetKey(domTest[0]);
+    const scoped = domTest.filter((r) => runDomainDatasetKey(r) === targetDs);
+    const best = scoped.reduce((acc, cur) => (Number(cur.metrics.rmse) < Number(acc.metrics.rmse) ? cur : acc), scoped[0]);
+    result[dom] = {
+      domain: dom,
+      rmse: Number(best.metrics.rmse),
+      split: 'test',
+      model: best.model,
+      dataset_id: best.dataset_id || best.features_id || dom,
+      dataset_name: best.dataset_name || best.dataset_id || best.features_id || dom,
+    };
+  }
+  return result;
+}
+
+export function buildDashboardKpis({ dashboard, datasets, drift, filterMode = 'all' } = {}) {
   const totalRuns = Number(dashboard?.total_forecast_runs || 0);
   const testRuns = Number(dashboard?.test_evaluation_runs || 0);
   const futureRuns = Number(dashboard?.future_forecast_runs || 0);
   const dsCounts = splitDatasetCounts(datasets);
 
-  const bestTestRmse = dashboard?.best_test_rmse;
-  const bestValRmse = dashboard?.best_val_rmse;
-  const hasTestRmse = bestTestRmse !== undefined && bestTestRmse !== null && Number.isFinite(Number(bestTestRmse));
-  const hasValRmse = bestValRmse !== undefined && bestValRmse !== null && Number.isFinite(Number(bestValRmse));
-  const bestRmseVal = hasTestRmse ? Number(bestTestRmse) : (hasValRmse ? Number(bestValRmse) : null);
-  const bestRmseModel = (hasTestRmse ? dashboard?.best_test_model : dashboard?.best_model) || null;
-  const bestRmseSubtext = bestRmseVal !== null
-    ? `${String(bestRmseModel || 'model').replace(/_/g, ' ')} · ${hasTestRmse ? 'test split' : 'validation split'}`
-    : 'Run a test evaluation to score RMSE';
+  const byDomain = dashboard?.best_rmse_by_domain || deriveDomainRmseFallback(dashboard?.recent_runs);
+  const retailBest = byDomain?.retail || null;
+  const elecBest = byDomain?.electricity || null;
+  const singleDomain = filterMode === 'retail' || filterMode === 'electricity' ? filterMode : null;
+  const activeDomEntry = singleDomain ? byDomain?.[singleDomain] || null : null;
 
-  const avgMapePct = dashboard?.average_mape_pct;
-  const mapeCount = Number(dashboard?.mape_sample_count || 0);
+  let bestRmseTile;
+  if (singleDomain) {
+    const domLabel = singleDomain === 'electricity' ? 'Electricity' : 'Retail';
+    bestRmseTile = {
+      id: 'best_rmse',
+      label: `Best RMSE (${domLabel})`,
+      value: activeDomEntry?.rmse !== undefined && activeDomEntry?.rmse !== null
+        ? formatMetricNum(activeDomEntry.rmse, 2)
+        : '—',
+      subtext: activeDomEntry
+        ? `${String(activeDomEntry.model || 'model').replace(/_/g, ' ')} · ${activeDomEntry.split || 'test'} split · ${activeDomEntry.dataset_name || activeDomEntry.dataset_id || domLabel}`
+        : `No ${domLabel.toLowerCase()} runs scored yet`,
+      domainLines: [],
+      isEmpty: !activeDomEntry,
+    };
+  } else {
+    const domainLines = ['retail', 'electricity']
+      .map((dom) => {
+        const entry = dom === 'retail' ? retailBest : elecBest;
+        const label = dom === 'retail' ? 'Retail' : 'Electricity';
+        if (!entry || entry.rmse === undefined || entry.rmse === null) {
+          return { domain: dom, label, valueText: '—', splitLabel: null, tooltip: `No ${label.toLowerCase()} runs yet` };
+        }
+        return {
+          domain: dom,
+          label,
+          valueText: formatMetricNum(entry.rmse, 2),
+          splitLabel: entry.split || 'test',
+          tooltip: `${label}: ${String(entry.model || 'model').replace(/_/g, ' ')} on ${entry.dataset_name || entry.dataset_id || label} (${entry.split || 'test'} split)`,
+        };
+      });
+    const anyDom = Boolean(retailBest || elecBest);
+    bestRmseTile = {
+      id: 'best_rmse',
+      label: 'Best RMSE (per domain)',
+      value: null,
+      domainLines,
+      subtext: anyDom ? 'Per domain & latest dataset · units differ' : 'Run a test evaluation to score RMSE',
+      isEmpty: !anyDom,
+    };
+  }
+
+  let avgMapePct = dashboard?.average_mape_pct;
+  let mapeCount = Number(dashboard?.mape_sample_count || 0);
+  if ((avgMapePct === undefined || avgMapePct === null) && Array.isArray(dashboard?.recent_runs)) {
+    const evalMapes = dashboard.recent_runs
+      .filter((r) => r?.forecast_type === 'test_evaluation')
+      .map((r) => normalizeMapePct(r?.metrics?.mape))
+      .filter((v) => v !== null);
+    if (evalMapes.length > 0) {
+      avgMapePct = evalMapes.reduce((s, v) => s + v, 0) / evalMapes.length;
+      mapeCount = evalMapes.length;
+    }
+  }
   const hasAvgMape = avgMapePct !== undefined && avgMapePct !== null && Number.isFinite(Number(avgMapePct));
 
   const isComparableDrift = Boolean(drift?.is_comparable_drift);
@@ -409,18 +548,14 @@ export function buildDashboardKpis({ dashboard, datasets, drift } = {}) {
       subtext: totalRuns > 0 ? `${testRuns} test eval · ${futureRuns} future` : 'No forecast runs yet',
       isEmpty: totalRuns === 0,
     },
-    {
-      id: 'best_rmse',
-      label: 'Best RMSE',
-      value: bestRmseVal !== null ? formatMetricNum(bestRmseVal, 2) : '—',
-      subtext: bestRmseSubtext,
-      isEmpty: bestRmseVal === null,
-    },
+    bestRmseTile,
     {
       id: 'avg_mape',
       label: 'Average MAPE',
       value: hasAvgMape ? `${Number(avgMapePct).toFixed(2)}%` : '—',
-      subtext: hasAvgMape ? `Across ${mapeCount} test run${mapeCount === 1 ? '' : 's'}` : 'No evaluated test runs yet',
+      subtext: hasAvgMape
+        ? `avg of ${mapeCount} test run${mapeCount === 1 ? '' : 's'} · test split`
+        : 'No test runs yet (future excluded)',
       isEmpty: !hasAvgMape,
     },
     {

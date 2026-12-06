@@ -7,6 +7,7 @@ import {
   splitDatasetCounts,
   buildDataQualitySummary,
   buildComparableRunSparklines,
+  describeRmseSortability,
   filterAndSortRuns,
   buildDashboardKpis,
   buildRealActivityTimeline,
@@ -108,37 +109,78 @@ test('overviewDashboardHelpers: builds comparable run sparklines only for >= 2 c
   assert.equal(byRunId.has('r1'), false);
 });
 
-test('overviewDashboardHelpers: filters, searches, and sorts recent runs', () => {
+test('overviewDashboardHelpers: filters, searches, and prevents cross-domain RMSE sorting', () => {
   const runs = [
-    { run_id: 'r1', timestamp: '2026-12-01T00:00:00Z', domain: 'retail', dataset_name: 'Retail Store A', geographic_scope: 'Agra', model: 'arima', forecast_type: 'test_evaluation', metrics: { rmse: 22.0, mape: 0.08 } },
-    { run_id: 'r2', timestamp: '2026-12-03T00:00:00Z', domain: 'electricity', dataset_name: 'Grid', geographic_scope: 'All Geographies', model: 'xgboost', forecast_type: 'future', horizon: 12 },
-    { run_id: 'r3', timestamp: '2026-12-02T00:00:00Z', domain: 'retail', dataset_name: 'Retail Store A', geographic_scope: 'Delhi', model: 'random_forest', forecast_type: 'test_evaluation', metrics: { rmse: 13.0, mape: 0.04 } },
+    { run_id: 'r1', timestamp: '2026-12-01T00:00:00Z', domain: 'retail', dataset_id: 'ds_ret', dataset_name: 'Retail Store A', geographic_scope: 'Agra', model: 'arima', forecast_type: 'test_evaluation', metrics: { rmse: 22.0, mape: 0.08 } },
+    { run_id: 'r2', timestamp: '2026-12-03T00:00:00Z', domain: 'electricity', dataset_id: 'ds_elec', dataset_name: 'Grid', geographic_scope: 'All Geographies', model: 'xgboost', forecast_type: 'test_evaluation', metrics: { rmse: 9.0, mape: 0.06 } },
+    { run_id: 'r3', timestamp: '2026-12-02T00:00:00Z', domain: 'retail', dataset_id: 'ds_ret', dataset_name: 'Retail Store A', geographic_scope: 'Delhi', model: 'random_forest', forecast_type: 'test_evaluation', metrics: { rmse: 13.0, mape: 0.04 } },
+    { run_id: 'r4', timestamp: '2026-12-04T00:00:00Z', domain: 'electricity', dataset_id: 'ds_elec', dataset_name: 'Grid', geographic_scope: 'All Geographies', model: 'sarima', forecast_type: 'future', horizon: 12 },
   ];
 
-  assert.deepEqual(filterAndSortRuns(runs, { filterMode: 'electricity' }).map((r) => r.run_id), ['r2']);
-  assert.deepEqual(filterAndSortRuns(runs, { filterMode: 'future' }).map((r) => r.run_id), ['r2']);
+  assert.deepEqual(filterAndSortRuns(runs, { filterMode: 'electricity' }).map((r) => r.run_id), ['r4', 'r2']);
+  assert.deepEqual(filterAndSortRuns(runs, { filterMode: 'future' }).map((r) => r.run_id), ['r4']);
   assert.deepEqual(filterAndSortRuns(runs, { searchQuery: 'delhi' }).map((r) => r.run_id), ['r3']);
-  assert.deepEqual(filterAndSortRuns(runs, { sortBy: 'best_rmse' }).map((r) => r.run_id), ['r3', 'r1', 'r2']);
-  assert.deepEqual(filterAndSortRuns(runs, { sortBy: 'best_mape' }).map((r) => r.run_id), ['r3', 'r1', 'r2']);
+
+  // On 'All' (mixed domains), Best RMSE sort must be disabled with reason and fallback/grouped ordering never pits Electricity (9.0) vs Retail (13.0)
+  assert.equal(describeRmseSortability(runs, 'all').allowed, false);
+  assert.match(describeRmseSortability(runs, 'all').reason, /different units|Best MAPE/i);
+  const grouped = filterAndSortRuns(runs, { filterMode: 'all', sortBy: 'best_rmse' });
+  // Electricity group first (newest r4=Dec 4), sorted inside group [r2 (9.0), r4 (no rmse)], then Retail group [r3 (13.0), r1 (22.0)]
+  assert.deepEqual(grouped.map((r) => r.run_id), ['r2', 'r4', 'r3', 'r1']);
+
+  // Same-domain + single-dataset filter enables RMSE sorting cleanly
+  const retailOnly = filterAndSortRuns(runs, { filterMode: 'retail', sortBy: 'best_rmse' });
+  assert.equal(describeRmseSortability(retailOnly, 'retail').allowed, true);
+  assert.deepEqual(retailOnly.map((r) => r.run_id), ['r3', 'r1']);
+
+  // Best MAPE sorts cleanly across domains and leaves future runs at bottom
+  assert.deepEqual(filterAndSortRuns(runs, { filterMode: 'all', sortBy: 'best_mape' }).map((r) => r.run_id), ['r3', 'r2', 'r1', 'r4']);
 });
 
-test('overviewDashboardHelpers: builds exact 5 KPIs and real activity timeline without synthetic entries', () => {
+test('overviewDashboardHelpers: builds per-domain Best RMSE, excludes future runs from Avg MAPE, and builds real timeline', () => {
   const emptyKpis = buildDashboardKpis({ dashboard: { total_forecast_runs: 0 }, datasets: [], drift: null });
   assert.equal(emptyKpis.length, 5);
   assert.equal(emptyKpis[0].value, '0');
-  assert.equal(emptyKpis[1].value, '—');
+  assert.equal(emptyKpis[1].isEmpty, true);
   assert.equal(emptyKpis[2].value, '—');
   assert.equal(emptyKpis[4].value, 'No Drift Data');
 
-  const kpis = buildDashboardKpis({
-    dashboard: { total_forecast_runs: 4, test_evaluation_runs: 3, future_forecast_runs: 1, best_test_rmse: 11.4, best_test_model: 'xgboost', average_mape_pct: 6.25, mape_sample_count: 3 },
+  const dashPayload = {
+    total_forecast_runs: 4,
+    test_evaluation_runs: 3,
+    future_forecast_runs: 1,
+    best_rmse_by_domain: {
+      retail: { domain: 'retail', rmse: 10.97, split: 'test', model: 'random_forest', dataset_id: 'demo_retail', dataset_name: 'Retail Sales Demo' },
+      electricity: { domain: 'electricity', rmse: 22.4, split: 'test', model: 'xgboost', dataset_id: 'demo_electricity', dataset_name: 'Electricity Load Demo' },
+    },
+    recent_runs: [
+      { run_id: 't1', forecast_type: 'test_evaluation', metrics: { mape: 0.04 } },
+      { run_id: 't2', forecast_type: 'test_evaluation', metrics: { mape: 0.08 } },
+      { run_id: 'f1', forecast_type: 'future', metrics: { mape: 0.99 } },
+    ],
+  };
+
+  // On 'all', Best RMSE shows two per-domain lines and Avg MAPE excludes future run f1 (mean of 4% & 8% = 6.00% over 2 test runs)
+  const kpisAll = buildDashboardKpis({
+    dashboard: dashPayload,
     datasets: [{ dataset_id: 'demo_retail', is_demo: true }, { dataset_id: 'u1', is_demo: false, created_at: '2026-12-02T00:00:00Z' }],
     drift: { is_comparable_drift: true, retrain_recommendation: { urgency: 'watch' }, active_group: { label: 'retail / xgboost' } },
+    filterMode: 'all',
   });
-  assert.equal(kpis[1].value, '11.40');
-  assert.equal(kpis[2].value, '6.25%');
-  assert.equal(kpis[3].value, '2');
-  assert.equal(kpis[4].value, 'Watch Closely');
+  assert.equal(kpisAll[1].value, null);
+  assert.equal(kpisAll[1].domainLines[0].valueText, '10.97');
+  assert.equal(kpisAll[1].domainLines[0].splitLabel, 'test');
+  assert.equal(kpisAll[1].domainLines[1].valueText, '22.40');
+  assert.equal(kpisAll[2].value, '6.00%');
+  assert.equal(kpisAll[2].subtext, 'avg of 2 test runs · test split');
+  assert.equal(kpisAll[3].value, '2');
+  assert.equal(kpisAll[4].value, 'Watch Closely');
+
+  // When filtered to 'retail', Best RMSE scopes strictly to Retail
+  const kpisRetail = buildDashboardKpis({ dashboard: dashPayload, datasets: [], drift: null, filterMode: 'retail' });
+  assert.equal(kpisRetail[1].label, 'Best RMSE (Retail)');
+  assert.equal(kpisRetail[1].value, '10.97');
+  assert.match(kpisRetail[1].subtext, /test split/);
 
   const timeline = buildRealActivityTimeline({
     runs: [{ run_id: 'r1', timestamp: '2026-12-03T00:00:00Z', domain: 'retail', model: 'xgboost', forecast_type: 'test_evaluation', metrics: { rmse: 11.4 } }],

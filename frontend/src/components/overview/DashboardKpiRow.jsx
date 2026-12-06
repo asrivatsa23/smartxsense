@@ -20,14 +20,15 @@ function retrainColor(urgency) {
 /**
  * Compact 5-tile KPI strip derived strictly from live backend dashboard, dataset, and drift payloads.
  */
-export default function DashboardKpiRow({ dashboard, datasets, drift }) {
-  const kpis = buildDashboardKpis({ dashboard, datasets, drift });
+export default function DashboardKpiRow({ dashboard, datasets, drift, filterMode = 'all' }) {
+  const kpis = buildDashboardKpis({ dashboard, datasets, drift, filterMode });
 
   return (
     <section className="sx-kpi-grid-5" aria-label="Overview key metrics">
       {kpis.map((tile) => {
         const accent = tile.id === 'retrain_advice' ? retrainColor(tile.urgency) : (ACCENTS[tile.id] || COLORS.primary);
         const isSmallHeadline = tile.id === 'retrain_advice';
+        const hasDomainLines = Array.isArray(tile.domainLines) && tile.domainLines.length > 0;
         return (
           <div
             key={tile.id}
@@ -54,18 +55,46 @@ export default function DashboardKpiRow({ dashboard, datasets, drift }) {
               {tile.label}
             </span>
 
-            <div
-              style={{
-                fontSize: isSmallHeadline ? 16 : 24,
-                fontWeight: 900,
-                fontFamily: isSmallHeadline ? 'inherit' : 'var(--font-mono)',
-                color: tile.id === 'retrain_advice' ? accent : (tile.isEmpty ? COLORS.text.muted : COLORS.text.primary),
-                letterSpacing: '-0.02em',
-                lineHeight: 1.15,
-              }}
-            >
-              {tile.value}
-            </div>
+            {hasDomainLines ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {tile.domainLines.map((line) => (
+                  <div
+                    key={line.domain}
+                    title={line.tooltip}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'baseline',
+                      justifyContent: 'space-between',
+                      gap: 6,
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <span style={{ color: COLORS.text.secondary, fontWeight: 700 }}>{line.label}</span>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 900, color: COLORS.text.primary }}>
+                      {line.valueText}
+                      {line.splitLabel && (
+                        <span style={{ fontFamily: 'inherit', fontWeight: 600, fontSize: 10.5, color: COLORS.text.muted, marginLeft: 4 }}>
+                          ({line.splitLabel})
+                        </span>
+                      )}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div
+                style={{
+                  fontSize: isSmallHeadline ? 16 : 24,
+                  fontWeight: 900,
+                  fontFamily: isSmallHeadline ? 'inherit' : 'var(--font-mono)',
+                  color: tile.id === 'retrain_advice' ? accent : (tile.isEmpty ? COLORS.text.muted : COLORS.text.primary),
+                  letterSpacing: '-0.02em',
+                  lineHeight: 1.15,
+                }}
+              >
+                {tile.value}
+              </div>
+            )}
 
             <div
               style={{

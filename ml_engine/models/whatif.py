@@ -27,18 +27,33 @@ WHATIF_SUPPORTED_MODELS = frozenset({
 _LAG_ROLLING_PREFIXES = ("lag_", "rolling_", "ewma_", "fest_x_", "fest_season_")
 _CALENDAR_NAMES = {
     "year", "month", "day", "day_of_week", "quarter", "is_weekend",
-    "week_of_month", "hour", "payday_week", "festival_flag", "is_festival",
-    "holiday_flag", "is_holiday", "holiday", "festival_distance", "festival_season_flag",
+    "week_of_month", "hour", "payday_week",
 }
+_PLAIN_LABELS = {
+    "is_weekend": "Weekend Flag",
+    "day_of_week": "Day of Week",
+    "month": "Month",
+    "hour": "Hour of Day",
+    "quarter": "Quarter",
+    "day": "Day of Month",
+    "week_of_month": "Week of Month",
+    "payday_week": "Payday Week",
+    "year": "Year",
+}
+NO_HELPER_WHATIF_MESSAGE = (
+    "This dataset has no promotion, holiday, price or weather columns to change. "
+    "Add one to your CSV to use What-If."
+)
 
 
 class WhatIfError(ValueError):
     """Raised when What-If inputs or model capabilities are invalid."""
 
-    def __init__(self, message: str, code: int = 400):
+    def __init__(self, message: str, code: int = 400, reason_code: str | None = None):
         super().__init__(message)
         self.message = message
         self.code = code
+        self.reason_code = reason_code
 
 
 def _feature_category(name: str) -> str:
@@ -82,15 +97,20 @@ def list_editable_whatif_features(
     for col in model_feature_names:
         if col == target_column or col not in frame.columns:
             continue
-        series = pd.to_numeric(frame[col], errors="coerce").dropna()
+        raw_col = frame[col]
+        if pd.api.types.is_bool_dtype(raw_col):
+            series = raw_col.astype(int).astype(float).dropna()
+        else:
+            series = pd.to_numeric(raw_col, errors="coerce").astype(float).dropna()
         if series.empty:
             continue
         unique_vals = set(np.round(series.unique(), 6).tolist())
         is_binary = len(unique_vals) <= 2 and unique_vals.issubset({0.0, 1.0})
         category = _feature_category(col)
+        label = _PLAIN_LABELS.get(col.lower().strip(), col.replace("_", " ").title())
         items.append({
             "name": col,
-            "label": col.replace("_", " ").title(),
+            "label": label,
             "category": category,
             "mean": round(float(series.mean()), 4),
             "min": round(float(series.min()), 4),
@@ -122,14 +142,23 @@ def apply_whatif_changes(
     for feat_raw, spec in changes.items():
         feat = str(feat_raw).strip()
         if feat == target_column or feat == "timestamp" or feat not in frame.columns:
-            raise WhatIfError(f"Feature '{feat}' is not available in this dataset.", code=400)
+            raise WhatIfError(
+                f"Feature '{feat}' does not exist in this dataset. Only columns present in your CSV can be overridden.",
+                code=400,
+                reason_code="MISSING_FEATURE",
+            )
         if feat not in allowed_features:
             raise WhatIfError(
-                f"Feature '{feat}' is not used as an editable numeric feature by this fitted model.",
+                f"Feature '{feat}' is not available as an editable numeric feature in this fitted model.",
                 code=400,
+                reason_code="MISSING_FEATURE",
             )
-        if not pd.api.types.is_numeric_dtype(frame[feat]):
-            raise WhatIfError(f"Feature '{feat}' must be numeric for scenario overrides.", code=400)
+        if not (pd.api.types.is_numeric_dtype(frame[feat]) or pd.api.types.is_bool_dtype(frame[feat])):
+            raise WhatIfError(
+                f"Feature '{feat}' must be numeric or boolean for scenario overrides.",
+                code=400,
+                reason_code="NON_NUMERIC_FEATURE",
+            )
 
         if isinstance(spec, dict):
             mode = str(spec.get("mode") or "set").lower().strip()
@@ -152,22 +181,23 @@ def apply_whatif_changes(
         if not math.isfinite(num_val):
             raise WhatIfError(f"Override value for '{feat}' must be finite.", code=400)
 
-        base_series = pd.to_numeric(scenario_df[feat], errors="coerce").astype(float)
+        raw_series = scenario_df[feat]
+        base_series = (raw_series.astype(int) if pd.api.types.is_bool_dtype(raw_series) else pd.to_numeric(raw_series, errors="coerce")).astype(float)
         base_mean = float(base_series.mean()) if not base_series.dropna().empty else 0.0
 
         if mode == "set":
-            scenario_df[feat] = num_val
+            scenario_df[feat] = float(num_val)
         elif mode == "pct_delta":
-            scenario_df[feat] = base_series * (1.0 + num_val / 100.0)
+            scenario_df[feat] = (base_series * (1.0 + num_val / 100.0)).astype(float)
         else:  # add
-            scenario_df[feat] = base_series + num_val
+            scenario_df[feat] = (base_series + num_val).astype(float)
 
         scen_series = pd.to_numeric(scenario_df[feat], errors="coerce").astype(float)
         scen_mean = float(scen_series.mean()) if not scen_series.dropna().empty else 0.0
 
         applied.append({
             "feature": feat,
-            "label": feat.replace("_", " ").title(),
+            "label": _PLAIN_LABELS.get(feat.lower().strip(), feat.replace("_", " ").title()),
             "mode": mode,
             "value": round(num_val, 4),
             "base_mean": round(base_mean, 4),
@@ -207,9 +237,10 @@ def run_whatif_analysis(
     model_feature_names = _resolve_model_feature_names(model_norm, model, train_df, target_column)
     editable_features = list_editable_whatif_features(test_df, model_feature_names, target_column)
     allowed_set = {item["name"] for item in editable_features}
-
-    if not allowed_set:
-        raise WhatIfError("No numeric features available for What-If scenario analysis on this dataset.", code=400)
+    exogenous_features = [item for item in editable_features if item["category"] == "exogenous"]
+    calendar_features = [item for item in editable_features if item["category"] == "calendar"]
+    has_helper_columns = len(exogenous_features) > 0
+    no_helper_message = None if has_helper_columns else NO_HELPER_WHATIF_MESSAGE
 
     scenario_test_df, applied_changes = apply_whatif_changes(
         test_df,
@@ -217,6 +248,13 @@ def run_whatif_analysis(
         allowed_features=allowed_set,
         target_column=target_column,
     )
+
+    if not allowed_set:
+        raise WhatIfError(
+            "No numeric features available for What-If scenario analysis on this dataset.",
+            code=400,
+            reason_code="NO_EDITABLE_FEATURES",
+        )
 
     base_res = predict_with_fitted_model(
         model_key=model_norm,
@@ -291,6 +329,10 @@ def run_whatif_analysis(
         "target": target_column,
         "split": "test",
         "recomputed_by_model": True,
+        "has_helper_columns": has_helper_columns,
+        "no_helper_message": no_helper_message,
+        "exogenous_feature_count": len(exogenous_features),
+        "calendar_feature_count": len(calendar_features),
         "editable_features": editable_features,
         "applied_changes": applied_changes,
         "top_model_features": top_importances,

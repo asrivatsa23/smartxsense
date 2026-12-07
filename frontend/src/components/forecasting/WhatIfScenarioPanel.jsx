@@ -167,6 +167,25 @@ export default function WhatIfScenarioPanel({
         </div>
       ) : (
         <>
+          {whatIfData && whatIfData.has_helper_columns === false && (
+            <div
+              data-testid="whatif-no-helper-notice"
+              style={{
+                marginBottom: 14,
+                padding: '10px 14px',
+                borderRadius: 10,
+                background: alpha(COLORS.warning, '14'),
+                border: `1px solid ${alpha(COLORS.warning, '44')}`,
+                color: COLORS.text.primary,
+                fontSize: 12.5,
+              }}
+            >
+              <strong style={{ color: COLORS.warning }}>No Exogenous Helper Columns:</strong>{' '}
+              {whatIfData.no_helper_message || 'This dataset has no promotion, holiday, price or weather columns to change. Add one to your CSV to use What-If.'}
+              {whatIfData.calendar_feature_count > 0 && ' Calendar-derived date signals remain available below.'}
+            </div>
+          )}
+
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(175px, 1fr))', gap: 12, marginBottom: 14, alignItems: 'end' }}>
             <div>
               <label htmlFor="whatif-feature-select" style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 6, textTransform: 'uppercase' }}>

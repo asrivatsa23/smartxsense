@@ -34,31 +34,75 @@ ALLOWED_MIMETYPES = {
 ALLOWED_DOMAINS = {"retail", "electricity"}
 
 
+def _sanitize_nested(val):
+    if isinstance(val, dict):
+        return {k: _sanitize_nested(v) for k, v in val.items()}
+    if isinstance(val, list):
+        return [_sanitize_nested(v) for v in val]
+    if isinstance(val, (bool, int, float)) or val is None:
+        return val
+    return sanitize_client_error_message(str(val))
+
+
 def _sanitize_error_map(errors: dict | None) -> dict | None:
     if not errors:
         return None
-    cleaned: dict = {}
-    for key, values in errors.items():
-        if isinstance(values, list):
-            cleaned[key] = [sanitize_client_error_message(str(v)) for v in values]
-        else:
-            cleaned[key] = sanitize_client_error_message(str(values))
-    return cleaned
+    return {key: _sanitize_nested(values) for key, values in errors.items()}
+
+
+def _infer_dataset_reason_code(message: str, code: int) -> str:
+    """Derive a stable machine-readable reason_code for dataset/preprocessing failures."""
+    low = (message or "").lower()
+    if code >= 500:
+        return "INTERNAL_ERROR"
+    if code == 401:
+        return "UNAUTHORIZED"
+    if code == 403:
+        return "FORBIDDEN"
+    if code == 404:
+        return "NOT_FOUND"
+    if code == 415:
+        return "UNSUPPORTED_FILE_TYPE"
+    if "multiple" in low and "target" in low:
+        return "AMBIGUOUS_TARGET"
+    if "no valid chronological date" in low or "date/time column" in low or "timestamp column" in low:
+        return "NO_DATE_COLUMN"
+    if "zero variance" in low or "constant value" in low:
+        return "CONSTANT_TARGET"
+    if "no valid numeric target" in low or "non-numeric data" in low:
+        return "NO_NUMERIC_TARGET"
+    if "insufficient" in low or "at least 3 unique timestamps" in low or "< 5 unique timestamps" in low or "minimum" in low:
+        return "INSUFFICIENT_HISTORY"
+    if "0 rows" in low or "empty" in low:
+        return "EMPTY_DATASET"
+    return "DATASET_VALIDATION_ERROR"
 
 
 class DatasetError(Exception):
     """Expected API-facing dataset failure."""
 
-    def __init__(self, message: str, code: int = 400, errors: dict | None = None):
+    def __init__(
+        self,
+        message: str,
+        code: int = 400,
+        errors: dict | None = None,
+        reason_code: str | None = None,
+    ):
         safe = sanitize_client_error_message(message)
         super().__init__(safe)
         self.message = safe
         self.code = code
         self.errors = _sanitize_error_map(errors)
+        self.reason_code = reason_code or _infer_dataset_reason_code(safe, code)
 
 
 def error_payload(error: DatasetError) -> dict:
-    payload = {"status": "error", "code": error.code, "message": error.message}
+    payload = {
+        "status": "error",
+        "code": error.code,
+        "reason_code": getattr(error, "reason_code", None) or _infer_dataset_reason_code(error.message, error.code),
+        "message": error.message,
+    }
     if error.errors:
         payload["errors"] = error.errors
     return payload
@@ -427,6 +471,105 @@ def delete_dataset(dataset: Dataset) -> None:
             shutil.rmtree(path, ignore_errors=True)
 
 
+def _build_column_audit(frame: pd.DataFrame, schema_res: Any, domain: str) -> dict[str, Any]:
+    """Summarize columns found vs. missing optional/required roles in plain guidance."""
+    cols = [str(c) for c in frame.columns]
+    cols_low = {c: c.lower().strip().replace(" ", "_").replace("-", "_") for c in cols}
+    roles = getattr(schema_res, "column_roles", None) or {}
+    time_col = getattr(schema_res, "time_column", None)
+    target_col = getattr(schema_res, "target_column", None)
+    geo_cols = list(getattr(schema_res, "entity_columns", None) or []) + list(getattr(schema_res, "geographic_columns", None) or [])
+
+    found: list[dict[str, str]] = []
+    if time_col:
+        found.append({
+            "role": "date",
+            "column": time_col,
+            "used_for": "Chronological ordering, train/validation/test splitting, and calendar features (Month, Day of Week, Weekend Flag).",
+        })
+    if target_col:
+        found.append({
+            "role": "target",
+            "column": target_col,
+            "used_for": f"Primary {domain} demand target used to train and score every model.",
+        })
+    elif getattr(schema_res, "is_multiseries", False):
+        found.append({
+            "role": "target",
+            "column": ", ".join(getattr(schema_res, "detected_geographic_series", [])[:4]),
+            "used_for": f"Wide multi-series {domain} target columns.",
+        })
+
+    def _matching_cols(keywords: tuple[str, ...]) -> list[str]:
+        matched = []
+        for orig, low in cols_low.items():
+            if orig in (time_col, target_col):
+                continue
+            if any(k in low for k in keywords) or roles.get(orig) in keywords:
+                matched.append(orig)
+        return matched
+
+    promo_cols = _matching_cols(("promo", "promotion", "discount", "offer", "coupon"))
+    holiday_cols = _matching_cols(("holiday", "festival", "fest_"))
+    price_cols = _matching_cols(("price", "cost", "mrp", "tariff", "rate"))
+    weather_cols = _matching_cols(("temp", "temperature", "humidity", "rain", "wind", "weather"))
+    series_cols = list(dict.fromkeys([c for c in geo_cols if c not in (time_col, target_col)])) or _matching_cols(
+        ("store", "category", "region", "city", "state", "country", "district", "location", "substation", "series")
+    )
+
+    helper_specs = [
+        ("promotion", promo_cols, "Promotion effects in SHAP and Promotion What-If scenarios.",
+         "No promotion column found, so promotion effects cannot be analysed. Add a column named promotion or promo_flag to your CSV."),
+        ("holiday", holiday_cols, "Holiday/festival impact analysis and What-If holiday overrides.",
+         "No holiday column found, so explicit holiday effects cannot be analysed. Add a column named holiday to your CSV."),
+        ("price", price_cols, "Price elasticity signals in tree models and Price What-If overrides.",
+         "No price column found, so price sensitivity cannot be analysed. Add a column named price to your CSV."),
+        ("weather", weather_cols, "Weather/temperature effects in demand models and What-If scenarios.",
+         "No temperature or weather column found, so weather effects cannot be analysed. Add temperature or humidity to your CSV."),
+        ("geography", series_cols, "Store, category, or region filtering and multi-series modeling.",
+         "No store, category, or region column found, so the dataset is modelled as one combined series."),
+    ]
+
+    missing_optional: list[dict[str, str]] = []
+    for role_name, matched, usage_msg, missing_msg in helper_specs:
+        if domain == "electricity" and role_name == "promotion":
+            continue
+        if matched:
+            found.append({
+                "role": role_name,
+                "column": ", ".join(matched),
+                "used_for": usage_msg,
+            })
+        else:
+            missing_optional.append({
+                "role": role_name,
+                "message": missing_msg,
+            })
+
+    missing_required: list[dict[str, str]] = []
+    if not time_col:
+        missing_required.append({
+            "role": "date",
+            "message": "No date or timestamp column found. Rename your date column to 'date' or 'timestamp' (for example YYYY-MM-DD).",
+        })
+    if not target_col and not getattr(schema_res, "is_multiseries", False):
+        expected_names = "'sales', 'quantity', or 'Units Sold'" if domain == "retail" else "'demand_mw', 'load', or 'consumption'"
+        missing_required.append({
+            "role": "target",
+            "message": f"No valid varying numeric {domain} target column found. Include or rename a numeric column such as {expected_names}.",
+        })
+
+    return {
+        "found": found,
+        "missing_optional": missing_optional,
+        "missing_required": missing_required,
+        "available_columns": cols,
+        "rename_hint": (
+            "Choose a target column in Dataset Profile or rename columns to 'date' and 'sales' (retail) / 'demand_mw' (electricity)."
+        ),
+    }
+
+
 def _schema_issues(frame: pd.DataFrame, domain: str, strict_mode: bool) -> tuple[list[dict], dict[str, Any]]:
     from ml_engine.preprocessing.feature_discovery import discover_features_and_resolve_schema
 
@@ -434,7 +577,7 @@ def _schema_issues(frame: pd.DataFrame, domain: str, strict_mode: bool) -> tuple
     if frame.empty:
         if strict_mode:
             issues.append({"type": "empty_dataset", "message": "Dataset contains 0 rows."})
-        return issues, {}
+        return issues, {"column_audit": {"found": [], "missing_optional": [], "missing_required": [{"role": "rows", "message": "Dataset contains 0 rows."}], "available_columns": []}}
 
     schema_res = discover_features_and_resolve_schema(frame, domain=domain)
 
@@ -459,6 +602,9 @@ def _schema_issues(frame: pd.DataFrame, domain: str, strict_mode: bool) -> tuple
         "is_ambiguous_target": schema_res.is_ambiguous_target,
         "ambiguous_targets": schema_res.ambiguous_targets,
         "column_roles": schema_res.column_roles,
+        "column_audit": _build_column_audit(frame, schema_res, domain),
+        "validation_issues": list(getattr(schema_res, "validation_issues", []) or []),
+        "validation_warnings": list(getattr(schema_res, "validation_warnings", []) or []),
         "is_multiseries": getattr(schema_res, "is_multiseries", False),
         "dataset_format": getattr(schema_res, "dataset_format", "tabular_single"),
         "detected_geographic_series": getattr(schema_res, "detected_geographic_series", []),
@@ -515,6 +661,12 @@ def validate_dataset(dataset: Dataset, payload: object) -> tuple[DatasetValidati
         raise DatasetError("Unable to save validation results", 500) from exc
 
     logs = ["Schema check passed"] if valid else ["Schema validation failed"]
+    for issue_msg in schema_meta.get("validation_issues") or []:
+        if issue_msg not in logs:
+            logs.append(issue_msg)
+    for req_miss in (schema_meta.get("column_audit") or {}).get("missing_required", []):
+        if req_miss.get("message") and req_miss["message"] not in logs:
+            logs.append(req_miss["message"])
     if schema_meta.get("is_ambiguous_target"):
         logs.append(f"Multiple candidate targets detected: {schema_meta['ambiguous_targets']}. Confirm target selection if needed.")
     logs.extend(f"{count} missing values flagged in {column}" for column, count in missing_summary.items() if count)

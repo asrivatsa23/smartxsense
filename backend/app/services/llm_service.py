@@ -193,6 +193,7 @@ class LLMServiceError(Exception):
         payload: dict[str, Any] = {
             "status": "error",
             "code": self.code,
+            "reason_code": self.error_code.upper(),
             "message": self.message,
             "error_code": self.error_code,
         }
@@ -991,8 +992,9 @@ Actual Data Quality Metadata:
 - Missing Values Handled: {data_quality.get('missing_values_handled', 0)}
 
 Top Verified SHAP Drivers: {compact_shap}
+Available Model Columns: {', '.join(str(f) for f in (context.get('final_model_features') or [])[:15]) or 'lag/calendar features only'}
 
-Generate the concise 5-section structured explanation using only the numbers above."""
+Generate the concise 5-section structured explanation using only the numbers and columns present above (never mention promotion, holiday, weather, or price unless present above)."""
 
 
 def _build_why_forecast_prompt(context: dict[str, Any]) -> str:
@@ -1243,7 +1245,12 @@ def generate_explanation(context: dict[str, Any]) -> dict[str, Any]:
 
     if raw_text:
         grounding = verify_reply_numbers(raw_text, user_prompt)
-        claims = verify_spot_claims(raw_text, "xai_explanation", {})
+        avail_cols = list(context.get("final_model_features") or [])
+        claims = verify_spot_claims(
+            raw_text,
+            "xai_explanation",
+            {"available_columns": avail_cols} if avail_cols else {},
+        )
         if grounding["passed"] and claims["passed"]:
             final_text = raw_text
             fallback_used = False
@@ -1864,6 +1871,26 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
         if any(c != expected_anoms for c in mentioned_counts):
             violations.append("mismatched_anomaly_count")
 
+    # Reject hallucinated exogenous columns not present in the active dataset
+    avail_cols = facts.get("available_columns")
+    if isinstance(avail_cols, (list, tuple, set)) and len(avail_cols) > 0:
+        avail_lower = " ".join(str(c).lower() for c in avail_cols)
+        exog_checks = (
+            ("promo", r"\b(?:promotion|promotional|promo)\b"),
+            ("holiday", r"\bholiday\b"),
+            ("fest", r"\bfestival\b"),
+            ("temp", r"\btemperature\b"),
+            ("humid", r"\bhumidity\b"),
+            ("rain", r"\brainfall\b"),
+            ("price", r"\b(?:price|pricing)\b"),
+            ("cpi", r"\bcpi\b"),
+            ("unemploy", r"\bunemployment\b"),
+        )
+        for stem, pat in exog_checks:
+            if stem not in avail_lower and re.search(pat, pos_text):
+                violations.append("hallucinated_absent_column")
+                break
+
     return {
         "passed": len(violations) == 0,
         "flagged": len(violations) > 0,
@@ -1995,6 +2022,7 @@ def _build_spot_preprocessing_summary(params: dict[str, Any]) -> tuple[dict[str,
         "train_rows": summary_data["train_rows"],
         "validation_rows": summary_data["validation_rows"],
         "test_rows": summary_data["test_rows"],
+        "available_columns": list(summary_data.get("feature_names") or []),
     }
 
     drop_reasons: list[str] = []
@@ -2366,10 +2394,16 @@ def _build_spot_intervals_summary(params: dict[str, Any]) -> tuple[dict[str, Any
 
 def _build_spot_whatif_summary(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
     """Build real server-side context explaining What-If feature overrides and real-model deltas."""
-    from .ml_service import whatif_service
+    from .ml_service import MLError, whatif_service
 
     try:
         wf = whatif_service(params)
+    except MLError as err:
+        raise LLMServiceError(
+            f"What-If analysis unavailable: {err.message}",
+            code=err.code if 400 <= err.code < 500 else 400,
+            error_code=str(getattr(err, "reason_code", None) or "whatif_unavailable").lower(),
+        ) from err
     except Exception as err:
         raise LLMServiceError(f"What-If analysis unavailable: {err}", code=400, error_code="whatif_unavailable") from err
 
@@ -2388,12 +2422,20 @@ def _build_spot_whatif_summary(params: dict[str, Any]) -> tuple[dict[str, Any], 
     mean_d = float(summary.get("mean_delta") or 0.0)
     mean_pct = float(summary.get("mean_pct_delta") or 0.0)
 
+    avail_names = [str(f.get("name")) for f in (wf.get("editable_features") or []) if f.get("name")]
     if not applied:
+        no_helper_note = wf.get("no_helper_message") or ""
         det_text = (
             f"No feature overrides are applied for {model_pretty}; scenario predictions match "
             f"the baseline average of {_fmt_num(base_m)} units."
+            + (f" {no_helper_note}" if no_helper_note else "")
         )
-        facts = {"changed_features": [], "mean_delta": 0.0, "scope_label": scope_label}
+        facts = {
+            "changed_features": [],
+            "mean_delta": 0.0,
+            "scope_label": scope_label,
+            "available_columns": avail_names,
+        }
         context_text = f"WHAT-IF SCENARIO:\n- Scope: {scope_label}\n- Model: {wf.get('model')}\n- Overrides: none | Base mean: {_fmt_num(base_m)}"
         return facts, context_text, det_text, "State in 1 sentence that no overrides are active and predictions match the baseline."
 
@@ -2414,6 +2456,7 @@ def _build_spot_whatif_summary(params: dict[str, Any]) -> tuple[dict[str, Any], 
         "mean_delta": mean_d,
         "scope_label": scope_label,
         "has_driver_numbers": False,
+        "available_columns": avail_names,
     }
 
     context_text = (

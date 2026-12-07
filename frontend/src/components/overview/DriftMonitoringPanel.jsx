@@ -34,7 +34,7 @@ const URGENCY_META = {
  * Grouped rolling-window drift monitoring panel computed strictly within comparable
  * `(domain, dataset, model, scope)` groups with >= 3 evaluated runs.
  */
-export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } = {}) {
+export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, onDriftChange } = {}) {
   const [domainFilter, setDomainFilter] = useState('all');
   const [selectedGroupKey, setSelectedGroupKey] = useState('');
   const [windowSize, setWindowSize] = useState(3);
@@ -53,9 +53,11 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } =
         limit: 50,
       });
       setDrift(res);
+      if (typeof onDriftChange === 'function') onDriftChange(res);
     } catch (err) {
       setErrorMsg(err?.raw?.message || err?.message || 'Unable to load drift monitoring metrics.');
       setDrift(null);
+      if (typeof onDriftChange === 'function') onDriftChange(null);
     } finally {
       setLoading(false);
     }
@@ -149,7 +151,9 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0 } =
                 color: COLORS.text.primary,
                 fontSize: 12,
                 fontWeight: 700,
-                maxWidth: 300,
+                width: '100%',
+                maxWidth: 280,
+                minWidth: 0,
               }}
             >
               {!activeGroup && <option value="">All Mixed Settings ({drift?.total_evaluated_runs || 0} runs)</option>}

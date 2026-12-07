@@ -106,6 +106,20 @@ def test_dashboard_summary_after_forecast(tmp_path, mock_features_dir):
         assert len(data["recent_runs"]) >= 1
         assert data["latest_model"] is not None
         assert data["latest_domain"] == "electricity"
+        assert data["latest_test_run"]["forecast_type"] == "test_evaluation"
+        assert data["latest_test_metrics"]["rmse"] is not None
+        assert data["best_model"] == "random_forest"
+        assert data["best_val_rmse"] is not None and data["best_val_rmse"] > 0
+        assert data["best_test_rmse"] is not None and data["best_test_rmse"] > 0
+        assert data["best_test_model"] == "random_forest"
+        assert data["best_rmse_by_domain"]["electricity"]["split"] == "test"
+        assert data["best_rmse_by_domain"]["electricity"]["rmse"] > 0
+        assert data["best_rmse_by_domain"]["retail"] is None
+        assert data["average_mape_pct"] is not None and data["mape_sample_count"] == 1
+        first_run = data["recent_runs"][0]
+        assert "confidence" in first_run
+        assert first_run["confidence"]["level"] in {"High", "Medium", "Low", "Unavailable"}
+        assert "geographic_scope" in first_run
         db.session.remove()
         db.drop_all()
 

@@ -4,6 +4,10 @@
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000';
 
+export function getApiDocsUrl() {
+  return `${API_BASE_URL}/api/docs`;
+}
+
 export const DOMAIN_FEATURE_ARTIFACTS = {
   retail: 'demo_retail',
   electricity: 'demo_electricity',

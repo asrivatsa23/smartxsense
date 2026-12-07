@@ -704,6 +704,12 @@ function AppShell() {
     model: initialUrl.model,
     nonce: 0,
   });
+  const [xaiTarget, setXaiTarget] = useState({
+    domain: null,
+    datasetId: null,
+    model: null,
+    nonce: 0,
+  });
   const [selectedReportRunId, setSelectedReportRunId] = useState(initialUrl.report);
 
   useEffect(() => {
@@ -772,6 +778,16 @@ function AppShell() {
     setActive("reports");
   }, []);
 
+  const handleOpenExplainability = useCallback((runOrTarget = {}) => {
+    setXaiTarget((prev) => ({
+      domain: runOrTarget?.domain || null,
+      datasetId: runOrTarget?.datasetId || runOrTarget?.dataset_id || runOrTarget?.features_id || null,
+      model: runOrTarget?.model || null,
+      nonce: prev.nonce + 1,
+    }));
+    setActive("xai");
+  }, []);
+
   const renderPage = () => {
     switch (active) {
       case "home":
@@ -781,6 +797,7 @@ function AppShell() {
           <OverviewDashboard
             onNavigate={handleSelectPage}
             onOpenReport={handleOpenReport}
+            onExplainRun={handleOpenExplainability}
             onRunHistoryUpdated={loadShellTelemetry}
           />
         );
@@ -796,7 +813,14 @@ function AppShell() {
           />
         );
       case "xai":
-        return <ExplainabilityPage />;
+        return (
+          <ExplainabilityPage
+            initialDomain={xaiTarget.domain}
+            initialDatasetId={xaiTarget.datasetId}
+            initialModel={xaiTarget.model}
+            navigationNonce={xaiTarget.nonce}
+          />
+        );
       case "models":
         return <ModelsCatalogPage onForecastModel={handleOpenForecastWithModel} />;
       case "reports":

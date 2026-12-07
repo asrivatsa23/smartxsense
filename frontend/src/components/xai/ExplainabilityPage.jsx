@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine,
 } from 'recharts';
@@ -148,12 +148,22 @@ function parseAttributions(res, methodKey, isLocal) {
   return [];
 }
 
-export default function ExplainabilityPage() {
+export default function ExplainabilityPage({
+  initialDomain = null,
+  initialDatasetId = null,
+  initialModel = null,
+  navigationNonce = 0,
+} = {}) {
   const { showToast } = useToast();
-  const [domain, setDomain] = useState('retail');
+  const [domain, setDomain] = useState(initialDomain || 'retail');
   const [datasets, setDatasets] = useState([]);
-  const [datasetId, setDatasetId] = useState('demo_retail');
-  const [model, setModel] = useState('random_forest');
+  const [datasetId, setDatasetId] = useState(initialDatasetId || (initialDomain === 'electricity' ? 'demo_electricity' : 'demo_retail'));
+  const [model, setModel] = useState(() => {
+    if (initialModel && EXPLAINABLE_MODELS.some((m) => m.key === initialModel)) {
+      return initialModel;
+    }
+    return 'random_forest';
+  });
   const [mode, setMode] = useState('shap_global');
   const [sampleIndex, setSampleIndex] = useState(0);
   const [featureViewMode, setFeatureViewMode] = useState('individual'); // 'individual' | 'grouped'
@@ -185,18 +195,20 @@ export default function ExplainabilityPage() {
     }
   }, []);
 
-  const loadDomainDatasets = useCallback(async (targetDomain) => {
+  const loadDomainDatasets = useCallback(async (targetDomain, preferredDatasetId = null) => {
     try {
       const res = await fetchDatasets(targetDomain);
       const list = res?.datasets || [];
       setDatasets(list);
       const demoId = targetDomain === 'electricity' ? 'demo_electricity' : 'demo_retail';
-      const preferred = list.find((d) => d.dataset_id === demoId) || list[0];
-      setDatasetId(preferred ? preferred.dataset_id : demoId);
+      const preferred = (preferredDatasetId && list.find((d) => d.dataset_id === preferredDatasetId))
+        || list.find((d) => d.dataset_id === demoId)
+        || list[0];
+      setDatasetId(preferred ? preferred.dataset_id : (preferredDatasetId || demoId));
     } catch {
       const demoId = targetDomain === 'electricity' ? 'demo_electricity' : 'demo_retail';
       setDatasets([]);
-      setDatasetId(demoId);
+      setDatasetId(preferredDatasetId || demoId);
     }
   }, []);
 
@@ -204,9 +216,30 @@ export default function ExplainabilityPage() {
     loadCapabilities();
   }, [loadCapabilities]);
 
+  const appliedNavNonceRef = useRef(0);
   useEffect(() => {
+    if (navigationNonce > 0 && navigationNonce !== appliedNavNonceRef.current && initialDomain) {
+      appliedNavNonceRef.current = navigationNonce;
+      setDomain(initialDomain);
+      if (initialModel) {
+        const matched = EXPLAINABLE_MODELS.find((m) => m.key === initialModel);
+        if (matched) {
+          setModel(matched.key);
+          if (!matched.modes.includes(mode)) {
+            setMode(matched.modes[0]);
+          }
+        }
+      }
+      setData(null);
+      setCompareLimeData(null);
+      setErrorMsg(null);
+      setLlmNarrative(null);
+      loadDomainDatasets(initialDomain, initialDatasetId);
+      return;
+    }
     loadDomainDatasets(domain);
-  }, [domain, loadDomainDatasets]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [domain, navigationNonce, initialDomain, initialDatasetId, initialModel, loadDomainDatasets]);
 
   const handleDomainSwitch = (nextDomain) => {
     setDomain(nextDomain);

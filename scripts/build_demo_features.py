@@ -10,9 +10,18 @@ synthetic retail and hourly electricity data so a fresh clone works immediately.
 
 from __future__ import annotations
 
+import argparse
+import os
 import shutil
 import sys
 from pathlib import Path
+
+if __name__ == "__main__":
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    os.environ.setdefault("MKL_NUM_THREADS", "1")
+    os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
+    os.environ.setdefault("NUMEXPR_MAX_THREADS", "1")
 
 import numpy as np
 import pandas as pd
@@ -136,14 +145,38 @@ def build_all(output_root: Path | None = None) -> dict[str, Path]:
     return {"demo_retail": retail_dir, "demo_electricity": elec_dir}
 
 
-def main() -> None:
-    paths = build_all()
+def _configure_single_thread_runtime() -> None:
+    """Limit PyArrow and NumExpr thread pools when invoked as a CLI script."""
+    try:
+        import pyarrow as pa
+
+        pa.set_cpu_count(1)
+        pa.set_io_thread_count(1)
+    except Exception:
+        pass
+    try:
+        import numexpr as ne
+
+        ne.set_num_threads(1)
+    except Exception:
+        pass
+
+
+def main(output_root: Path | str | None = None) -> None:
+    paths = build_all(output_root=output_root)
     for name, path in paths.items():
         tr = len(pd.read_parquet(path / "train.parquet"))
         va = len(pd.read_parquet(path / "validation.parquet"))
         te = len(pd.read_parquet(path / "test.parquet"))
-        print(f"Built {name}: {path.relative_to(ROOT)} (train={tr}, val={va}, test={te})")
+        print(f"Built {name}: {path.relative_to(ROOT) if path.is_relative_to(ROOT) else path} (train={tr}, val={va}, test={te})")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description="Build deterministic demo retail & electricity feature splits.")
+    parser.add_argument("--output-root", default=None, help="Optional target features directory.")
+    args = parser.parse_args()
+    _configure_single_thread_runtime()
+    main(output_root=args.output_root)
+    sys.stdout.flush()
+    sys.stderr.flush()
+    os._exit(0)

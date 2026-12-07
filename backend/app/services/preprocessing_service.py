@@ -331,26 +331,3 @@ def pd_read_parquet_safe(path: Path):
     import pandas as pd
 
     return pd.read_parquet(path)
-
-
-def cleanup_feature_artifacts_for_preprocessing(record: DatasetPreprocessing) -> None:
-    """Remove managed feature-split directories referenced by a preprocessing record."""
-    if not record.lags_generated_json:
-        return
-    try:
-        payload = json.loads(record.lags_generated_json)
-    except json.JSONDecodeError:
-        return
-    if not isinstance(payload, dict):
-        return
-    features_dir = payload.get("features_dir")
-    if not features_dir:
-        return
-    path = Path(str(features_dir))
-    if not path.is_absolute():
-        project_root = Path(__file__).resolve().parents[3]
-        path = (project_root / path).resolve()
-    else:
-        path = path.resolve()
-    if _is_managed_features(path) and path.is_dir():
-        shutil.rmtree(path, ignore_errors=True)

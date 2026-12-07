@@ -1,6 +1,15 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.0.0`.
+All notable milestone deliverables for SmartXSense through `v1.1.0`.
+
+## [1.1.0] — 2026-12-07
+
+### Overview Dashboard Redesign (`PR #12`, `redesign-dashboard`)
+- **Recent-runs-first layout (no forecast chart):** Rebuilt the Overview Dashboard around `MostRecentRunsSection` (`10` runs initially with `"Show more"` up to `50`), a slim top hero banner (`"Start a forecast"`, `"Try the demo dataset"`, `Refresh`), and a `DashboardRightRail` housing **"Latest run at a glance"** (`dashboard_insight` grounded AI spot + scope caption), **Data Quality & Preprocessing**, a real **Activity timeline** (persisted runs, uploaded datasets, and session exports), and **Drift Monitoring** (`DriftMonitoringPanel`).
+- **Collapsible 8-step workflow bar:** Collapsed the interactive 8-step lifecycle guide (`WorkflowStepperGuide.jsx`) into a single `"X / 8 steps complete"` progress bar that expands cleanly on click.
+- **Rich run rows & direct dashboard comparison:** Each run row shows a `modelColor` bar, model name, `domain / dataset / scope`, `Test` / `Future` chip, backend-computed **Confidence** badge (`High` / `Medium` / `Low` / `Unavailable`), `RMSE` / `MAPE` / `R²`, a conditional inline RMSE sparkline shown only when `>= 2` comparable runs exist, **Inspect**, **Explain** (pre-selecting domain, dataset, and model in Explainability Studio), **Report ▾** (`PDF` / `CSV` / `JSON`), and **Compare** checkboxes powered by shared `RunComparisonView.jsx`.
+- **Per-domain Best RMSE & honest KPI labels:** Added `best_rmse_by_domain` in `app_summary_service.py` so **Best RMSE** displays per-domain scores with split labels (`test` or `validation`) and never compares retail sales against electricity MW or mixed datasets; gated **Best RMSE** sort (`describeRmseSortability`) to single-domain/single-dataset views with an explanatory tooltip and kept **Best MAPE** as the cross-domain sort; updated **Average MAPE** to exclude `future` runs and display `"avg of N test runs · test split"`.
+- **Fixes & E2E coverage since `v1.0.0`:** Non-blocking dashboard fetch loading, per-request full-run JSON caching in `app_summary_service.py`, `GlossaryTerm.jsx` / `DriftMonitoringPanel.jsx` overflow refinements, `README.md` update, updated showcase screenshot, unit tests (`overviewDashboardHelpers.test.js`, `test_app_summary_api.py`), and Playwright specs (`overview-shell.spec.js`, `responsive-audit.spec.js`, `explainability-models.spec.js`).
 
 ## [1.0.0] — 2026-12-06
 

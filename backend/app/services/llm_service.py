@@ -997,29 +997,6 @@ Available Model Columns: {', '.join(str(f) for f in (context.get('final_model_fe
 Generate the concise 5-section structured explanation using only the numbers and columns present above (never mention promotion, holiday, weather, or price unless present above)."""
 
 
-def _build_why_forecast_prompt(context: dict[str, Any]) -> str:
-    metrics = context.get("metrics", {})
-    shap_features = context.get("shap_features", [])[:3]
-    driver_str = ", ".join(
-        f"{item.get('feature')} ({item.get('importance') or item.get('shap_value')})"
-        if isinstance(item, dict) else str(item)
-        for item in shap_features
-    ) or "historical demand lags"
-    mape_raw = metrics.get("mape")
-    mape_pct = (
-        f"{(float(mape_raw) * 100 if abs(float(mape_raw)) <= 1.0 else float(mape_raw)):.2f}%"
-        if isinstance(mape_raw, (int, float)) else "N/A"
-    )
-    return (
-        f"Domain: {context.get('domain', 'retail')} | Target: {context.get('target', 'sales')} | "
-        f"Model: {context.get('selected_model', 'random_forest')}\n"
-        f"Trend: {context.get('forecast_trend', 'stable')} | RMSE: {metrics.get('rmse')} | "
-        f"MAPE: {mape_pct} | R2: {metrics.get('r2')}\n"
-        f"Top SHAP Drivers: {driver_str}\n\n"
-        "In 2 plain-English sentences using ONLY numbers shown above, summarize why this forecast looks the way it does."
-    )
-
-
 def generate_deterministic_explanation(context: dict[str, Any]) -> str:
     """Generate high-integrity, deterministic 5-section explanation."""
     domain = (context.get("domain") or "retail").lower()

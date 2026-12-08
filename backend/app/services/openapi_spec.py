@@ -120,6 +120,7 @@ def build_openapi_spec(server_url: str = "") -> dict[str, Any]:
                                 "intervals_summary",
                                 "whatif_summary",
                                 "drift_summary",
+                                "calendar_summary",
                             ],
                         },
                         "params": {"type": "object"},
@@ -168,6 +169,9 @@ def build_openapi_spec(server_url: str = "") -> dict[str, Any]:
             "/api/v1/datasets/{dataset_id}/profile": {
                 "post": {"tags": ["Datasets"], "summary": "Profile dataset domain fit and schema intelligence", "parameters": [{"name": "dataset_id", "in": "path", "required": True, "schema": {"type": "string"}}], "responses": {"200": json_ok}},
             },
+            "/api/v1/datasets/{dataset_id}/holidays": {
+                "post": {"tags": ["Datasets"], "summary": "Parse and validate a custom holiday calendar (CSV or JSON)", "parameters": [{"name": "dataset_id", "in": "path", "required": True, "schema": {"type": "string"}}], "responses": {"200": json_ok, "400": std_err}},
+            },
             "/api/v1/forecasting/forecast": {
                 "post": {
                     "tags": ["Forecasting"],
@@ -195,6 +199,13 @@ def build_openapi_spec(server_url: str = "") -> dict[str, Any]:
                     "tags": ["Forecasting"],
                     "summary": "Recompute fitted model predictions under feature overrides (retrospective test sensitivity check)",
                     "requestBody": {"required": True, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WhatIfRequest"}}}},
+                    "responses": {"200": json_ok, "400": std_err},
+                }
+            },
+            "/api/v1/forecasting/calendar-effects": {
+                "post": {
+                    "tags": ["Forecasting"],
+                    "summary": "Compute weekday, weekend, and regional/custom holiday summary statistics with sample sizes",
                     "responses": {"200": json_ok, "400": std_err},
                 }
             },

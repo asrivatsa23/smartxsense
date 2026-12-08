@@ -1,0 +1,279 @@
+"""Unit and API integration tests for Calendar & Holiday Effects (through 2030)."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+import io
+import json
+from pathlib import Path
+import sys
+
+import numpy as np
+import pandas as pd
+import pytest
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "backend"))
+
+from app import create_app  # noqa: E402
+from app.extensions import db  # noqa: E402
+from app.services.llm_service import verify_spot_claims  # noqa: E402
+from ml_engine.models.future_forecasting import generate_future_forecast  # noqa: E402
+from ml_engine.models.random_forest import RandomForestForecaster  # noqa: E402
+from ml_engine.models.whatif import list_editable_whatif_features  # noqa: E402
+from ml_engine.preprocessing.calendar_features import (  # noqa: E402
+    INDIA_FESTIVALS,
+    UK_BANK_HOLIDAYS,
+    US_FEDERAL_HOLIDAYS,
+    compute_calendar_effects_breakdown,
+    list_holidays_in_range,
+    parse_custom_holiday_records,
+)
+
+
+class _TestCfg:
+    TESTING = True
+    SECRET_KEY = "test-secret"
+    JWT_SECRET_KEY = "test-jwt-secret-key-that-is-at-least-32-bytes"
+    JWT_ACCESS_TOKEN_EXPIRES = timedelta(hours=1)
+    JWT_REFRESH_TOKEN_EXPIRES = timedelta(days=1)
+    SQLALCHEMY_DATABASE_URI = "sqlite://"
+    SQLALCHEMY_TRACK_MODIFICATIONS = False
+    CORS_ORIGINS = ["http://localhost:5173"]
+    AUTH_REQUIRED = False
+    LLM_PROVIDER = "none"
+    RATE_LIMIT_ML_PER_MINUTE = 10000
+    RATE_LIMIT_LLM_PER_MINUTE = 10000
+
+
+def _make_app(tmp_path: Path):
+    class Cfg(_TestCfg):
+        SQLALCHEMY_DATABASE_URI = f"sqlite:///{(tmp_path / 'cal.db').as_posix()}"
+        UPLOAD_FOLDER = str(tmp_path / "uploads")
+        PROCESSED_DATA_FOLDER = str(tmp_path / "processed")
+        FEATURES_DATA_FOLDER = str(tmp_path / "features")
+        ML_ARTIFACTS_ROOT = str(tmp_path / "artifacts")
+        FORECAST_HISTORY_ROOT = str(tmp_path / "history")
+
+    return create_app(Cfg)
+
+
+def test_holiday_tables_extended_through_2030_and_custom_parser():
+    for table in (UK_BANK_HOLIDAYS, INDIA_FESTIVALS, US_FEDERAL_HOLIDAYS):
+        for yr in range(2025, 2031):
+            assert yr in table, f"Missing year {yr} in holiday lookup"
+            assert len(table[yr]) >= 5
+
+    upcoming_uk_2029 = list_holidays_in_range("2029-03-28", "2029-04-05", region="uk")
+    names = [h["name"] for h in upcoming_uk_2029]
+    assert "Good Friday" in names
+    assert "Easter Monday" in names
+
+    custom_csv = "date,name\n2029-06-15,Founder Sale\n2029-07-01,Midyear Bash\n"
+    parsed = parse_custom_holiday_records(custom_csv)
+    assert parsed == [
+        {"date": "2029-06-15", "name": "Founder Sale"},
+        {"date": "2029-07-01", "name": "Midyear Bash"},
+    ]
+
+    with pytest.raises(ValueError):
+        parse_custom_holiday_records("date,name\nnot-a-date,Invalid\n")
+
+
+def test_compute_calendar_effects_real_data_and_low_or_zero_samples():
+    dates = pd.date_range("2028-05-01", periods=35, freq="D", tz="UTC")
+    # Weekday=100, Weekend=140, UK Bank Holidays (May 1 & May 29)=200
+    sales = []
+    for d in dates:
+        if d.date().isoformat() in ("2028-05-01", "2028-05-29"):
+            sales.append(200.0)
+        elif d.dayofweek >= 5:
+            sales.append(140.0)
+        else:
+            sales.append(100.0)
+
+    df = pd.DataFrame({"timestamp": dates, "sales": sales})
+    res_uk = compute_calendar_effects_breakdown(df, target_column="sales", region="uk")
+    assert res_uk["available"] is True
+    assert res_uk["total_rows"] == 35
+    assert res_uk["segments"]["holiday"]["count"] == 2
+    assert res_uk["segments"]["holiday"]["mean"] == pytest.approx(200.0)
+    assert res_uk["segments"]["weekend"]["mean"] == pytest.approx(140.0)
+    assert res_uk["segments"]["weekday"]["mean"] == pytest.approx(100.0)
+    assert res_uk["reliability"] == "low"
+    assert "n=2" in res_uk["reliability_note"]
+
+    # When region=other and no holiday column exists -> explicit n=0
+    res_none = compute_calendar_effects_breakdown(df, target_column="sales", region="other")
+    assert res_none["segments"]["holiday"]["count"] == 0
+    assert res_none["segments"]["holiday"]["mean"] is None
+    assert res_none["reliability"] == "none"
+    assert "n=0" in res_none["reliability_note"]
+
+
+def test_whatif_editable_features_expose_dropdown_and_toggle_specs():
+    df = pd.DataFrame({
+        "timestamp": pd.date_range("2026-01-01", periods=24, freq="h", tz="UTC"),
+        "demand_mw": np.linspace(100, 150, 24),
+        "is_weekend": [0, 1] * 12,
+        "day_of_week": [i % 7 for i in range(24)],
+        "month": [(i % 12) + 1 for i in range(24)],
+        "hour": list(range(24)),
+        "temperature": np.linspace(18.0, 28.0, 24),
+    })
+    specs = list_editable_whatif_features(
+        df,
+        ["is_weekend", "day_of_week", "month", "hour", "temperature"],
+        "demand_mw",
+    )
+    by_name = {item["name"]: item for item in specs}
+
+    assert by_name["is_weekend"]["input_type"] == "toggle"
+    assert [opt["value"] for opt in by_name["is_weekend"]["options"]] == [0, 1]
+    assert by_name["day_of_week"]["input_type"] == "select"
+    assert len(by_name["day_of_week"]["options"]) == 7
+    assert by_name["day_of_week"]["options"][0]["label"] == "Monday (0)"
+    assert by_name["month"]["input_type"] == "select"
+    assert len(by_name["month"]["options"]) == 12
+    assert by_name["hour"]["input_type"] == "select"
+    assert len(by_name["hour"]["options"]) == 24
+    assert by_name["temperature"]["input_type"] == "number"
+    assert by_name["temperature"]["options"] is None
+
+
+def test_future_forecast_attaches_upcoming_holidays_through_2030(tmp_path):
+    fdir = tmp_path / "features_retail"
+    fdir.mkdir(parents=True, exist_ok=True)
+    # 75 days ending 2028-12-22 -> 7-day future forecast crosses 2028-12-25 Christmas Day
+    dates = pd.date_range("2028-10-09", periods=75, freq="D", tz="UTC")
+    rng = np.random.default_rng(11)
+    sales = 120.0 + 10.0 * (dates.dayofweek >= 5) + rng.normal(0, 2.0, len(dates))
+    df = pd.DataFrame({
+        "timestamp": dates,
+        "sales": sales,
+        "month": dates.month,
+        "day": dates.day,
+        "day_of_week": dates.dayofweek,
+        "quarter": dates.quarter,
+        "is_weekend": (dates.dayofweek >= 5).astype(int),
+        "lag_1": pd.Series(sales).shift(1).bfill(),
+        "rolling_mean_7": pd.Series(sales).rolling(7, min_periods=1).mean(),
+    })
+    df.iloc[:45].to_parquet(fdir / "train.parquet", index=False)
+    df.iloc[45:60].to_parquet(fdir / "validation.parquet", index=False)
+    df.iloc[60:].to_parquet(fdir / "test.parquet", index=False)
+
+    train_df = df.iloc[:45].copy()
+    fitted = RandomForestForecaster(n_estimators=20, random_state=42).fit(train_df, target_column="sales")
+    fut = generate_future_forecast(
+        model=fitted,
+        model_key="random_forest",
+        domain="retail",
+        features_dir=fdir,
+        horizon=7,
+        region="uk",
+        custom_holidays=[{"date": "2028-12-27", "name": "Year-End Clearance"}],
+    )
+    assert fut["calendar_region"] == "uk"
+    upcoming_dates = {h["date"]: h["name"] for h in fut["upcoming_holidays"]}
+    assert "2028-12-25" in upcoming_dates
+    assert "2028-12-26" in upcoming_dates
+    assert upcoming_dates["2028-12-27"] == "Year-End Clearance"
+    assert all(set(p.keys()) == {"timestamp", "predicted"} for p in fut["predictions"])
+
+
+def test_calendar_api_endpoints_and_grounded_claim_checks(tmp_path):
+    app = _make_app(tmp_path)
+    with app.app_context():
+        db.create_all()
+        client = app.test_client()
+
+        # Build synthetic 70-day retail CSV spanning Christmas 2028
+        dates = pd.date_range("2028-10-25", periods=70, freq="D")
+        csv_buf = io.StringIO()
+        pd.DataFrame({
+            "date": [d.strftime("%Y-%m-%d") for d in dates],
+            "sales": [150.0 if d.dayofweek >= 5 else 100.0 for d in dates],
+        }).to_csv(csv_buf, index=False)
+
+        up = client.post(
+            "/api/v1/datasets/upload",
+            data={"file": (io.BytesIO(csv_buf.getvalue().encode("utf-8")), "uk_retail.csv", "text/csv"), "domain": "retail"},
+            content_type="multipart/form-data",
+        )
+        assert up.status_code == 201
+        ds_id = up.get_json()["data"]["dataset_id"]
+
+        hol_resp = client.post(
+            f"/api/v1/datasets/{ds_id}/holidays",
+            data={
+                "file": (io.BytesIO(b"date,name\n2028-11-10,VIP Preview\n"), "custom.csv", "text/csv"),
+                "dataset_region": "uk",
+            },
+            content_type="multipart/form-data",
+        )
+        assert hol_resp.status_code == 200
+        custom_holidays = hol_resp.get_json()["data"]["custom_holidays"]
+        assert len(custom_holidays) == 1
+
+        prep = client.post(
+            f"/api/v1/datasets/{ds_id}/preprocess",
+            json={"dataset_region": "uk", "custom_holidays": custom_holidays},
+        )
+        assert prep.status_code == 200
+        pdata = prep.get_json()["data"]
+        assert pdata["dataset_region"] == "uk"
+        assert pdata["calendar_effects"]["segments"]["holiday"]["count"] >= 1
+
+        cal_resp = client.post(
+            "/api/v1/forecasting/calendar-effects",
+            json={"domain": "retail", "dataset_id": ds_id, "dataset_region": "uk", "custom_holidays": custom_holidays},
+        )
+        assert cal_resp.status_code == 200
+        cdata = cal_resp.get_json()["data"]
+        assert cdata["region"] == "uk"
+        assert any(m["name"] == "VIP Preview" for m in cdata["holidays_matched"])
+
+        # Grounded AI spot (deterministic fallback when LLM disabled/unconfigured)
+        spot_resp = client.post(
+            "/api/v1/llm/spot",
+            json={"spot": "calendar_summary", "params": {"domain": "retail", "dataset_id": ds_id}},
+        )
+        assert spot_resp.status_code == 200
+        assert "n=" in spot_resp.get_json()["data"]["text"]
+
+        # Direct claim checks block ungrounded holiday names, zero-holiday claims, wrong regions & causal verbs
+        bad_hol = verify_spot_claims(
+            "Diwali lifted sales strongly in this window.",
+            "calendar_summary",
+            {"region": "uk", "holiday_count": 2, "matched_holiday_names": ["Christmas Day", "Boxing Day"]},
+        )
+        assert not bad_hol["passed"]
+        assert "hallucinated_unmatched_holiday" in bad_hol["violations"]
+
+        bad_zero = verify_spot_claims(
+            "Holidays averaged 150 units across the series.",
+            "calendar_summary",
+            {"region": "other", "holiday_count": 0, "matched_holiday_names": []},
+        )
+        assert not bad_zero["passed"]
+        assert "claimed_holiday_effect_when_zero" in bad_zero["violations"]
+
+        bad_region = verify_spot_claims(
+            "Under the India calendar, weekends averaged 150 units.",
+            "calendar_summary",
+            {"region": "uk", "holiday_count": 1, "matched_holiday_names": ["Christmas Day"]},
+        )
+        assert not bad_region["passed"]
+        assert "wrong_calendar_region" in bad_region["violations"]
+
+        bad_causal = verify_spot_claims(
+            "Weekends caused sales to rise to 150 units.",
+            "calendar_summary",
+            {"region": "uk", "holiday_count": 1, "matched_holiday_names": ["Christmas Day"]},
+        )
+        assert not bad_causal["passed"]
+        assert "wrong_causal_claim_calendar" in bad_causal["violations"]
+
+        db.session.remove()
+        db.drop_all()

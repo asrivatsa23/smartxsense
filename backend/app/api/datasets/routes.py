@@ -148,6 +148,49 @@ def preprocess(dataset_id: str):
         return _error_response(error)
 
 
+@datasets_bp.post("/<dataset_id>/holidays")
+@auth_required(optional=True)
+def upload_holidays(dataset_id: str):
+    """Parse and validate a custom holiday calendar (CSV/JSON upload or JSON body)."""
+    from ml_engine.preprocessing.calendar_features import REGION_LABELS, SUPPORTED_REGIONS, parse_custom_holiday_records
+
+    try:
+        user_id = _optional_user_id()
+        if dataset_id not in ("demo_retail", "demo_electricity"):
+            owned_dataset(dataset_id, user_id or "demo_user")
+        uploaded = request.files.get("file") if request.files else None
+        raw_region = None
+        if uploaded is not None:
+            raw_content = uploaded.read()
+            raw_region = request.form.get("dataset_region") or request.form.get("region")
+            records = parse_custom_holiday_records(raw_content)
+        else:
+            body = request.get_json(silent=True) or {}
+            raw_region = body.get("dataset_region") or body.get("region")
+            raw_content = body.get("custom_holidays") or body.get("csv_text") or body.get("holidays")
+            records = parse_custom_holiday_records(raw_content)
+
+        clean_region = str(raw_region or ("custom" if records else "other")).strip().lower()
+        if clean_region not in SUPPORTED_REGIONS:
+            clean_region = "custom" if records else "other"
+
+        return jsonify({
+            "status": "success",
+            "code": 200,
+            "data": {
+                "dataset_id": dataset_id,
+                "dataset_region": clean_region,
+                "region_label": REGION_LABELS.get(clean_region, clean_region.upper()),
+                "custom_holidays": records,
+                "count": len(records),
+            },
+        })
+    except (ValueError, TypeError) as exc:
+        return _error_response(DatasetError(str(exc), 400, {"reason_code": "INVALID_CUSTOM_HOLIDAYS"}, reason_code="INVALID_CUSTOM_HOLIDAYS"))
+    except DatasetError as error:
+        return _error_response(error)
+
+
 @datasets_bp.route("/<dataset_id>/profile", methods=["GET", "POST"])
 @auth_required(optional=True)
 def profile(dataset_id: str):

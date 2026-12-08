@@ -7,6 +7,7 @@ from flask import jsonify, request
 from ...services.auth_service import auth_required
 from ...services.ml_service import (
     MLError,
+    calendar_effects_service,
     compare_service,
     delete_history_run_service,
     forecast_service,
@@ -102,6 +103,21 @@ def whatif_route():
         return _error_response(err)
     except Exception:
         logger.exception("Unhandled error in whatif_route")
+        return _internal_error()
+
+
+@forecasting_bp.post("/calendar-effects")
+@auth_required(optional=True)
+@rate_limit("ml")
+def calendar_effects_route():
+    try:
+        payload = require_json_object()
+        result = calendar_effects_service(payload)
+        return jsonify({"status": "success", "code": 200, "data": result}), 200
+    except MLError as err:
+        return _error_response(err)
+    except Exception:
+        logger.exception("Unhandled error in calendar_effects_route")
         return _internal_error()
 
 

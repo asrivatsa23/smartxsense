@@ -13,6 +13,7 @@ import {
   FUTURE_SUPPORTED_MODELS,
   DOMAIN_FEATURE_ARTIFACTS,
   uploadDataset,
+  uploadHolidayCalendar,
   getDatasetDetail,
   validateDataset,
   preprocessDataset,
@@ -45,6 +46,7 @@ import ForecastKpiGrid from './ForecastKpiGrid';
 import AiExplanationCard from './AiExplanationCard';
 import ForecastChartsPanel from './ForecastChartsPanel';
 import WhatIfScenarioPanel from './WhatIfScenarioPanel';
+import CalendarEffectsPanel from './CalendarEffectsPanel';
 import ForecastHistoryPanel from './ForecastHistoryPanel';
 import ModelLeaderboardPanel from './ModelLeaderboardPanel';
 import ShapDriversPanel from './ShapDriversPanel';
@@ -97,6 +99,9 @@ export default function ForecastDashboard({
   const [uploadInfo, setUploadInfo] = useState(null);
   const [uploadValidation, setUploadValidation] = useState(null);
   const [uploadProcess, setUploadProcess] = useState(null);
+  const [datasetRegion, setDatasetRegion] = useState('auto');
+  const [customHolidays, setCustomHolidays] = useState([]);
+  const [customHolidayFileName, setCustomHolidayFileName] = useState('');
 
   const sectionUploadRef = useRef(null);
   const sectionModelRef = useRef(null);
@@ -457,6 +462,9 @@ export default function ForecastDashboard({
     setFutureModel('random_forest');
     setFutureHorizon(FUTURE_HORIZON_PRESETS[newDomain]?.[0] || 7);
     setCustomFeaturesDir(null);
+    setCustomHolidays([]);
+    setCustomHolidayFileName('');
+    setDatasetRegion('auto');
 
     const list = await loadDatasets(newDomain);
     const defaultDs = list[0];
@@ -477,6 +485,9 @@ export default function ForecastDashboard({
     setSelectedDatasetId(selectedId);
     setModel(targetModel);
     setCustomFeaturesDir(null);
+    setCustomHolidays([]);
+    setCustomHolidayFileName('');
+    setDatasetRegion('auto');
     setGeoMeta(null);
     setForecastData(null);
     setCompareData(null);
@@ -646,6 +657,8 @@ export default function ForecastDashboard({
         intervalLevel: overrideIntervalLevel ?? intervalLevel,
         selectionMethod: targetModel === 'auto_select' ? 'validation_rmse' : undefined,
         forceRetrain,
+        datasetRegion: datasetRegion && datasetRegion !== 'auto' ? datasetRegion : undefined,
+        customHolidays,
       });
 
       if (requestToken !== domainRequestToken.current) return;
@@ -794,6 +807,8 @@ export default function ForecastDashboard({
         featuresDir: getActiveFeaturesDir(),
         includeIntervals: true,
         intervalLevel,
+        datasetRegion: datasetRegion && datasetRegion !== 'auto' ? datasetRegion : undefined,
+        customHolidays,
       });
       if (requestToken !== domainRequestToken.current) return;
       setFutureData(res);
@@ -920,6 +935,8 @@ export default function ForecastDashboard({
     try {
       const processed = await preprocessDataset({
         datasetId: targetId,
+        datasetRegion: datasetRegion && datasetRegion !== 'auto' ? datasetRegion : 'other',
+        customHolidays,
       });
       setUploadProcess(processed);
       if (!processed.features_ready || !processed.features_dir) {
@@ -945,6 +962,36 @@ export default function ForecastDashboard({
       setUploadLoading(false);
       setUploadStepBusy('');
     }
+  };
+
+  const handleCustomHolidayFileSelect = async (file) => {
+    if (!file) return;
+    setUploadError(null);
+    try {
+      const targetId = uploadedDatasetId || selectedDatasetId || `demo_${uploadDomain}`;
+      const res = await uploadHolidayCalendar({
+        datasetId: targetId,
+        file,
+        datasetRegion: !datasetRegion || datasetRegion === 'auto' || datasetRegion === 'other' ? 'custom' : datasetRegion,
+      });
+      setCustomHolidays(res.custom_holidays || []);
+      setCustomHolidayFileName(file.name);
+      if (!datasetRegion || datasetRegion === 'auto' || datasetRegion === 'other') setDatasetRegion('custom');
+      showToast({
+        type: 'success',
+        message: `Loaded ${(res.custom_holidays || []).length} custom holidays from ${file.name}.`,
+      });
+    } catch (err) {
+      const msg = err?.raw?.message || err?.message || 'Unable to parse custom holiday file.';
+      setUploadError(msg);
+      showToast({ type: 'error', title: 'Custom Holiday Calendar Error', message: msg });
+    }
+  };
+
+  const handleClearCustomHolidays = () => {
+    setCustomHolidays([]);
+    setCustomHolidayFileName('');
+    if (datasetRegion === 'custom') setDatasetRegion('auto');
   };
 
   const handleUploadAndPrepare = async () => {
@@ -1362,6 +1409,12 @@ export default function ForecastDashboard({
           setUploadFile={setUploadFile}
           uploadDomain={uploadDomain}
           setUploadDomain={setUploadDomain}
+          datasetRegion={datasetRegion}
+          setDatasetRegion={setDatasetRegion}
+          customHolidays={customHolidays}
+          customHolidayFileName={customHolidayFileName}
+          onCustomHolidayFileSelect={handleCustomHolidayFileSelect}
+          onClearCustomHolidays={handleClearCustomHolidays}
           uploadLoading={uploadLoading}
           uploadStepBusy={uploadStepBusy}
           uploadInfo={uploadInfo}
@@ -1490,6 +1543,22 @@ export default function ForecastDashboard({
         geoFilters={geoFilters}
         featuresDir={getActiveFeaturesDir()}
         forecastData={forecastData}
+      />
+
+      <CalendarEffectsPanel
+        domain={domain}
+        datasetId={selectedDatasetId}
+        target={selectedTargetOverride}
+        selectedLocation={selectedLocation}
+        geoFilters={geoFilters}
+        featuresDir={getActiveFeaturesDir()}
+        datasetRegion={datasetRegion}
+        setDatasetRegion={setDatasetRegion}
+        customHolidays={customHolidays}
+        setCustomHolidays={setCustomHolidays}
+        customHolidayFileName={customHolidayFileName}
+        setCustomHolidayFileName={setCustomHolidayFileName}
+        initialCalendarEffects={forecastData?.calendar_effects || null}
       />
 
       <ForecastHistoryPanel

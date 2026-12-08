@@ -143,6 +143,14 @@ LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
         "fallback": "Deterministic scenario delta & driver explanation",
     },
     {
+        "id": "calendar_summary",
+        "name": "Calendar & Holiday Effects",
+        "page": "Retail / Electricity / Forecasts -> Calendar & Holiday Effects",
+        "endpoint": "/api/v1/llm/spot",
+        "cache": "Cached per dataset, scope, region & custom holiday calendar (Regenerate supported)",
+        "fallback": "Deterministic weekday / weekend / holiday breakdown with sample sizes",
+    },
+    {
         "id": "drift_summary",
         "name": "Drift Monitoring & Retrain Advice",
         "page": "Overview Dashboard -> Drift Monitoring",
@@ -167,6 +175,7 @@ VALID_SPOT_NAMES = frozenset({
     "intervals_summary",
     "whatif_summary",
     "drift_summary",
+    "calendar_summary",
 })
 
 
@@ -1801,11 +1810,43 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
         ):
             violations.append("ungrounded_driver_claim")
         mean_delta = facts.get("mean_delta")
-        if isinstance(mean_delta, (int, float)):
+        if mean_delta is not None and isinstance(mean_delta, (int, float)):
             if mean_delta < -1e-6 and re.search(r"\b(?:forecast|demand|sales)\b[^.\n]{0,35}\b(?:increased|rose|higher|went up)\b", pos_text):
                 violations.append("wrong_scenario_direction")
             elif mean_delta > 1e-6 and re.search(r"\b(?:forecast|demand|sales)\b[^.\n]{0,35}\b(?:decreased|dropped|fell|lower|went down)\b", pos_text):
                 violations.append("wrong_scenario_direction")
+
+    elif spot == "calendar_summary":
+        no_non_causal = re.sub(r"\b(?:non-causal|non\s+causal|not\s+(?:a\s+)?causal)\b", " ", text_lower)
+        if re.search(r"\b(?:because|caused?|causes|causing|causal)\b", no_non_causal):
+            violations.append("wrong_causal_claim_calendar")
+        hol_n = int(facts.get("holiday_count") or 0)
+        if hol_n == 0 and re.search(
+            r"\b(?:holidays?\s+(?:averaged|showed|drove|lifted|increased|decreased)|holiday\s+(?:uplift|surge|boost|drop)\s+of\b)",
+            pos_text,
+        ):
+            violations.append("claimed_holiday_effect_when_zero")
+        known_holiday_names = {
+            "diwali", "holi", "eid al-fitr", "dussehra", "janmashtami", "guru nanak jayanti",
+            "republic day", "independence day", "gandhi jayanti", "good friday", "easter monday",
+            "boxing day", "thanksgiving", "memorial day", "labor day", "juneteenth", "veterans day",
+            "presidents' day", "martin luther king", "christmas", "new year",
+        }
+        matched_lower = " ".join(str(x).lower() for x in (facts.get("matched_holiday_names") or []))
+        for h_name in known_holiday_names:
+            if re.search(rf"\b{re.escape(h_name)}\b", pos_text) and h_name not in matched_lower:
+                violations.append("hallucinated_unmatched_holiday")
+                break
+        region = str(facts.get("region") or "other").lower()
+        region_pats = {
+            "india": r"\bindia\b",
+            "uk": r"\b(?:uk|united\s+kingdom)\b",
+            "us": r"\b(?:us|united\s+states)\b",
+        }
+        for r_key, r_pat in region_pats.items():
+            if r_key != region and re.search(r_pat, pos_text):
+                violations.append("wrong_calendar_region")
+                break
 
     elif spot == "drift_summary":
         if int(facts.get("evaluated_runs") or 0) == 0 and re.search(r"\b(?:rmse|mae|drift)\b", pos_text):
@@ -2542,6 +2583,92 @@ def _build_spot_drift_summary(params: dict[str, Any]) -> tuple[dict[str, Any], s
     )
 
 
+def _build_spot_calendar_summary(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
+    """Build real server-side context for weekday / weekend / holiday calendar effects."""
+    from .ml_service import MLError, calendar_effects_service
+
+    try:
+        cal = calendar_effects_service(params)
+    except MLError as err:
+        raise LLMServiceError(
+            f"Calendar effects unavailable: {err.message}",
+            code=err.code if 400 <= err.code < 500 else 400,
+            error_code="calendar_unavailable",
+        ) from err
+    except Exception as err:
+        raise LLMServiceError(f"Calendar effects unavailable: {err}", code=400, error_code="calendar_unavailable") from err
+
+    ds_ctx = cal.get("dataset_context") or {}
+    ds_scope = ds_ctx.get("dataset_id") or f"demo_{cal.get('domain', 'retail')}"
+    geo_scope = ds_ctx.get("geography_label") or str(params.get("location") or "").strip() or "all stores/series"
+    region = str(cal.get("region") or "other").lower()
+    scope_label = f"{ds_scope} · {geo_scope} · region={region} · n={cal.get('total_rows', 0)} rows"
+
+    segs = cal.get("segments") or {}
+    wkd = segs.get("weekday") or {}
+    wke = segs.get("weekend") or {}
+    hol = segs.get("holiday") or {}
+    wkd_n = int(wkd.get("count") or 0)
+    wke_n = int(wke.get("count") or 0)
+    hol_n = int(hol.get("count") or 0)
+    matched = cal.get("holidays_matched") or []
+    matched_names = [str(m.get("name") or "") for m in matched if m.get("name")]
+
+    if not cal.get("available") or int(cal.get("total_rows") or 0) == 0:
+        det_text = str(cal.get("reliability_note") or "No calendar rows available for this dataset.")
+        facts = {
+            "scope_label": scope_label,
+            "region": region,
+            "weekday_count": 0,
+            "weekend_count": 0,
+            "holiday_count": 0,
+            "matched_holiday_names": [],
+            "has_sufficient_data": False,
+        }
+        return facts, f"CALENDAR EFFECTS:\n- Scope: {scope_label}\n- {det_text}", det_text, ""
+
+    parts = [f"Across {cal.get('total_rows', 0)} observations ({cal.get('date_range', {}).get('start', '?')} to {cal.get('date_range', {}).get('end', '?')}), non-holiday weekdays averaged {_fmt_num(wkd.get('mean'))} (n={wkd_n})"]
+    if wke_n > 0 and wke.get("mean") is not None:
+        pct_s = f"{'+' if (wke.get('uplift_vs_weekday_pct') or 0) >= 0 else ''}{float(wke.get('uplift_vs_weekday_pct') or 0):.2f}%"
+        parts.append(f"and non-holiday weekends averaged {_fmt_num(wke.get('mean'))} ({pct_s}, n={wke_n})")
+    else:
+        parts.append(f"with n={wke_n} weekend observations")
+
+    if hol_n > 0 and hol.get("mean") is not None:
+        h_pct = f"{'+' if (hol.get('uplift_vs_weekday_pct') or 0) >= 0 else ''}{float(hol.get('uplift_vs_weekday_pct') or 0):.2f}%"
+        caution = " (small sample < 5)" if hol_n < 5 else ""
+        sample_names = f" ({', '.join(matched_names[:3])})" if matched_names else ""
+        hol_sentence = f"Matched holidays ({cal.get('holiday_source', region)}{sample_names}) averaged {_fmt_num(hol.get('mean'))} ({h_pct} vs weekday baseline, n={hol_n}){caution}; non-causal descriptive summary."
+    else:
+        hol_sentence = f"No holiday rows matched in this dataset range (n=0) under {cal.get('holiday_source', region)}."
+
+    det_text = f"{' '.join(parts)}. {hol_sentence}"
+    facts = {
+        "scope_label": scope_label,
+        "region": region,
+        "weekday_count": wkd_n,
+        "weekend_count": wke_n,
+        "holiday_count": hol_n,
+        "matched_holiday_names": matched_names,
+        "has_sufficient_data": True,
+    }
+    context_text = (
+        f"CALENDAR & HOLIDAY EFFECTS (DESCRIPTIVE ONLY, NON-CAUSAL):\n"
+        f"- Scope: {scope_label} | Holiday source: {cal.get('holiday_source')}\n"
+        f"- Weekday: n={wkd_n}, mean={_fmt_num(wkd.get('mean'))}\n"
+        f"- Weekend: n={wke_n}, mean={_fmt_num(wke.get('mean'))}, diff={wke.get('uplift_vs_weekday_pct')}%\n"
+        f"- Holiday: n={hol_n}, mean={_fmt_num(hol.get('mean'))}, diff={hol.get('uplift_vs_weekday_pct')}%\n"
+        f"- Matched holidays: {', '.join(matched_names[:8]) or 'none'}\n"
+        f"- Note: {cal.get('reliability_note')}"
+    )
+    return (
+        facts,
+        context_text,
+        det_text,
+        f"In 2 short descriptive sentences using ONLY these numbers, region ('{region}'), sample sizes (n=...), and matched holiday names above, summarize weekday vs weekend vs holiday averages. Never mention unmatched holidays, never invent another region, and keep language non-causal.",
+    )
+
+
 def generate_spot_summary(
     spot: str,
     *,
@@ -2566,21 +2693,27 @@ def generate_spot_summary(
         "intervals_summary": _build_spot_intervals_summary,
         "whatif_summary": _build_spot_whatif_summary,
         "drift_summary": _build_spot_drift_summary,
+        "calendar_summary": _build_spot_calendar_summary,
     }
     facts, context_text, deterministic_text, task_instruction = builders[spot_key](req_params)
     scope_label = str(facts.get("scope_label") or "")
     context_hash = hashlib.sha256(context_text.encode("utf-8")).hexdigest()[:16]
 
-    # Empty dashboard state, unavailable intervals, or insufficient drift history does not call LLM
+    # Empty dashboard state, unavailable intervals, insufficient drift history, or missing calendar data skips LLM
     if (
         (spot_key == "dashboard_insight" and int(facts.get("total_runs") or 0) == 0)
         or (spot_key == "intervals_summary" and not facts.get("available"))
         or (spot_key == "drift_summary" and not facts.get("has_sufficient_data"))
+        or (spot_key == "calendar_summary" and not facts.get("has_sufficient_data"))
     ):
         reason = (
             "no_forecast_runs"
             if spot_key == "dashboard_insight"
-            else ("insufficient_calibration_data" if spot_key == "intervals_summary" else "insufficient_drift_history")
+            else (
+                "insufficient_calibration_data"
+                if spot_key == "intervals_summary"
+                else ("no_calendar_data" if spot_key == "calendar_summary" else "insufficient_drift_history")
+            )
         )
         return {
             "spot": spot_key,

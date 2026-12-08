@@ -14,6 +14,12 @@ export default function DatasetUploadPanel({
   setUploadFile,
   uploadDomain,
   setUploadDomain,
+  datasetRegion,
+  setDatasetRegion,
+  customHolidays,
+  customHolidayFileName,
+  onCustomHolidayFileSelect,
+  onClearCustomHolidays,
   uploadLoading,
   uploadStepBusy,
   uploadInfo,
@@ -93,6 +99,54 @@ export default function DatasetUploadPanel({
             <option value="retail">Retail</option>
             <option value="electricity">Electricity</option>
           </select>
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 6 }}>HOLIDAY REGION (TO 2030)</label>
+          <select
+            aria-label="Holiday calendar region"
+            value={datasetRegion || 'auto'}
+            onChange={(e) => setDatasetRegion && setDatasetRegion(e.target.value)}
+            style={{
+              width: '100%',
+              background: COLORS.bg.card,
+              border: `1px solid ${COLORS.bg.border}`,
+              borderRadius: 8,
+              padding: '8px 10px',
+              color: COLORS.text.primary,
+              fontSize: 13,
+            }}
+          >
+            <option value="auto">Auto (Detect from Dataset)</option>
+            <option value="other">None (No Regional Calendar)</option>
+            <option value="india">India Festivals (2025–2030)</option>
+            <option value="uk">UK Bank Holidays (2025–2030)</option>
+            <option value="us">US Federal Holidays (2025–2030)</option>
+            <option value="custom">Custom Uploaded Calendar</option>
+          </select>
+        </div>
+
+        <div>
+          <label style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 6 }}>CUSTOM HOLIDAYS (CSV/JSON)</label>
+          <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+            <input
+              type="file"
+              aria-label="Upload custom holidays file"
+              accept=".csv,.json"
+              onChange={(e) => onCustomHolidayFileSelect && onCustomHolidayFileSelect(e.target.files?.[0] || null)}
+              style={{ width: '100%', color: COLORS.text.secondary, fontSize: 11.5 }}
+            />
+            {Array.isArray(customHolidays) && customHolidays.length > 0 && (
+              <button
+                type="button"
+                className="sx-btn sx-btn-sm"
+                onClick={() => onClearCustomHolidays && onClearCustomHolidays()}
+                title={customHolidayFileName || 'Clear custom holiday dates'}
+              >
+                Clear ({customHolidays.length})
+              </button>
+            )}
+          </div>
         </div>
 
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>

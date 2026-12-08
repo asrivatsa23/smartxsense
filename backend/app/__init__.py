@@ -52,7 +52,7 @@ def create_app(config_class=Config):
         """Reject non-JSON POST payloads on JSON API endpoints (except multipart upload)."""
         if request.method != "POST" or not request.path.startswith("/api/"):
             return None
-        if request.path == "/api/v1/datasets/upload":
+        if request.path == "/api/v1/datasets/upload" or request.path.endswith("/holidays"):
             return None
 
         raw_body = request.get_data(cache=True)

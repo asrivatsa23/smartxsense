@@ -152,14 +152,25 @@ def compute_dynamic_fingerprint(
     target: str,
     geography_label: str = "All Geographies",
     dataset_id: str | None = None,
+    region: str = "other",
+    custom_holidays: Any = None,
 ) -> str:
     """Compute deterministic short fingerprint of preprocessed dataset."""
+    import json
+    from ml_engine.preprocessing.calendar_features import parse_custom_holiday_records
+
     hasher = hashlib.sha256()
     if dataset_id:
         hasher.update(str(dataset_id).strip().lower().encode("utf-8"))
     hasher.update(domain.lower().encode("utf-8"))
     hasher.update(target.lower().encode("utf-8"))
     hasher.update(geography_label.lower().encode("utf-8"))
+    clean_region = str(region or "other").strip().lower()
+    if clean_region != "other":
+        hasher.update(clean_region.encode("utf-8"))
+    norm_custom = parse_custom_holiday_records(custom_holidays) if custom_holidays else []
+    if norm_custom:
+        hasher.update(json.dumps(norm_custom, sort_keys=True).encode("utf-8"))
     hasher.update(str(len(df)).encode("utf-8"))
     hasher.update(str(list(df.columns)).encode("utf-8"))
 
@@ -176,6 +187,8 @@ def prepare_dynamic_dataset(
     location: str | None = None,
     output_root: Path | None = None,
     dataset_id: str | None = None,
+    region: str = "other",
+    custom_holidays: Any = None,
 ) -> dict[str, Any]:
     """Filter, clean, prepare, and materialize feature splits for a dynamic dataset selection."""
     domain_clean = (domain or "retail").lower().strip()
@@ -313,11 +326,31 @@ def prepare_dynamic_dataset(
         }
 
 
-    processed, features, _ = preprocess_frame(prep_df, domain_clean, target=canonical_target, time_column="timestamp")
+    from ml_engine.preprocessing.calendar_features import parse_custom_holiday_records
+
+    clean_region = str(region or "other").strip().lower() or "other"
+    norm_custom = parse_custom_holiday_records(custom_holidays) if custom_holidays else []
+    processed, features, _ = preprocess_frame(
+        prep_df,
+        domain_clean,
+        region=clean_region,
+        custom_holidays=norm_custom,
+        target=canonical_target,
+        time_column="timestamp",
+    )
+    processed["calendar_region"] = clean_region
 
 
     # Step 5: Compute Fingerprint & Materialize Feature Splits
-    fingerprint = compute_dynamic_fingerprint(processed, domain_clean, selected_target, geo_label, dataset_id=dataset_id)
+    fingerprint = compute_dynamic_fingerprint(
+        processed,
+        domain_clean,
+        selected_target,
+        geo_label,
+        dataset_id=dataset_id,
+        region=clean_region,
+        custom_holidays=norm_custom,
+    )
     artifact_id = f"dyn_{fingerprint}"
 
     if output_root is None:
@@ -369,6 +402,16 @@ def prepare_dynamic_dataset(
         if isinstance(err, DynamicPrepError):
             raise
         raise DynamicPrepError(f"Feature materialization failed: {err}", 400) from err
+
+    try:
+        import json as _json
+        cal_meta_path = Path(materialized["features_dir"]) / "calendar_metadata.json"
+        cal_meta_path.write_text(
+            _json.dumps({"region": clean_region, "custom_holidays": norm_custom}, indent=2),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
 
     return {
         "features_dir": str(materialized["features_dir"]),

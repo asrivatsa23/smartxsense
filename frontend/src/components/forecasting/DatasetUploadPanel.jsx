@@ -150,6 +150,125 @@ export default function DatasetUploadPanel({
         </div>
       )}
 
+      {uploadValidation && (
+        <div
+          aria-label="Validation column audit"
+          data-testid="validation-column-audit"
+          style={{
+            marginTop: 12,
+            padding: 14,
+            borderRadius: 10,
+            background: COLORS.bg.card,
+            border: `1px solid ${alpha(uploadValidation.is_valid ? COLORS.primary : COLORS.accent, '44')}`,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <span style={{ fontSize: 13, fontWeight: 800, color: COLORS.text.primary }}>
+              Column &amp; Schema Audit
+            </span>
+            <span
+              style={{
+                fontSize: 11,
+                fontFamily: 'var(--font-mono)',
+                fontWeight: 700,
+                color: uploadValidation.is_valid ? COLORS.success : COLORS.accent,
+              }}
+            >
+              {uploadValidation.is_valid ? 'Validation Passed' : 'Validation Failed'}
+            </span>
+          </div>
+
+          {Array.isArray(uploadValidation.column_audit?.missing_required) && uploadValidation.column_audit.missing_required.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.accent, textTransform: 'uppercase' }}>
+                Missing Required Columns
+              </div>
+              {uploadValidation.column_audit.missing_required.map((item) => (
+                <div
+                  key={item.role}
+                  style={{
+                    fontSize: 12,
+                    color: COLORS.accent,
+                    background: alpha(COLORS.accent, '12'),
+                    border: `1px solid ${alpha(COLORS.accent, '33')}`,
+                    borderRadius: 8,
+                    padding: '6px 10px',
+                  }}
+                >
+                  <strong>{item.role}:</strong> {item.message}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {Array.isArray(uploadValidation.column_audit?.found) && uploadValidation.column_audit.found.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.success, textTransform: 'uppercase' }}>
+                Detected Columns &amp; Capabilities
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {uploadValidation.column_audit.found.map((item) => (
+                  <span
+                    key={`${item.role}-${item.column}`}
+                    title={item.used_for}
+                    style={{
+                      fontSize: 11.5,
+                      padding: '4px 9px',
+                      borderRadius: 8,
+                      background: alpha(COLORS.success, '12'),
+                      border: `1px solid ${alpha(COLORS.success, '38')}`,
+                      color: COLORS.text.primary,
+                    }}
+                  >
+                    <strong style={{ color: COLORS.success, textTransform: 'capitalize' }}>{item.role}:</strong>{' '}
+                    <code>{item.column}</code>
+                    <span style={{ color: COLORS.text.secondary }}> — {item.used_for}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {Array.isArray(uploadValidation.column_audit?.missing_optional) && uploadValidation.column_audit.missing_optional.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.warning, textTransform: 'uppercase' }}>
+                Optional Feature Columns Not Found
+              </div>
+              {uploadValidation.column_audit.missing_optional.map((item) => (
+                <div
+                  key={item.role}
+                  style={{
+                    fontSize: 12,
+                    color: COLORS.text.secondary,
+                    background: alpha(COLORS.warning, '10'),
+                    border: `1px solid ${alpha(COLORS.warning, '33')}`,
+                    borderRadius: 8,
+                    padding: '6px 10px',
+                  }}
+                >
+                  <strong style={{ color: COLORS.warning, textTransform: 'capitalize' }}>{item.role}:</strong> {item.message}
+                </div>
+              ))}
+            </div>
+          )}
+
+          {uploadValidation.is_ambiguous_target && Array.isArray(uploadValidation.ambiguous_targets) && (
+            <div style={{ fontSize: 12, color: COLORS.warning }}>
+              Multiple numeric target candidates detected ({uploadValidation.ambiguous_targets.join(', ')}). Confirm or switch the target column in Dataset Intelligence below.
+            </div>
+          )}
+
+          {uploadValidation.column_audit?.rename_hint && (
+            <div style={{ fontSize: 11.5, color: COLORS.text.muted }}>
+              Tip: {uploadValidation.column_audit.rename_hint}
+            </div>
+          )}
+        </div>
+      )}
+
       {uploadProcess && (
         <div
           aria-label="What preprocessing did"

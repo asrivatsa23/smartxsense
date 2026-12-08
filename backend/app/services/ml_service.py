@@ -65,15 +65,55 @@ from .client_error_sanitize import sanitize_client_error_message
 from .forecast_summary_service import derive_forecast_facts
 
 
+def _infer_ml_reason_code(message: str, code: int) -> str:
+    """Derive a stable machine-readable reason_code for any ML error lacking an explicit one."""
+    low = (message or "").lower()
+    if code >= 500:
+        return "INTERNAL_ERROR"
+    if "does not exist in this dataset" in low or "not available in this dataset" in low or "missing_feature" in low:
+        return "MISSING_FEATURE"
+    if "multi-store" in low or "interleaved" in low:
+        return "INTERLEAVED_PANEL"
+    if "constant" in low or "zero variance" in low:
+        return "CONSTANT_TARGET"
+    if "hourly lag" in low:
+        return "NO_HOURLY_LAG_STRUCTURE"
+    if "seasonal" in low and ("history" in low or "observations" in low or "minimum" in low):
+        return "INSUFFICIENT_SEASONAL_HISTORY"
+    if "insufficient" in low or "minimum" in low or "not enough" in low or "observations" in low or "history" in low or "short" in low:
+        return "INSUFFICIENT_HISTORY"
+    if "future" in low and ("not support" in low or "unsupported" in low or "horizon" in low):
+        return "FUTURE_NOT_SUPPORTED"
+    if "not applicable" in low or "ineligible" in low or "no applicable forecasting model" in low or "no eligible" in low:
+        return "MODEL_INELIGIBLE"
+    if "invalid or missing domain" in low or "unsupported domain" in low:
+        return "INVALID_DOMAIN"
+    if "unsupported model" in low or "unsupported comparison model" in low or "does not support explainability" in low or "ignores exogenous feature overrides" in low:
+        return "UNSUPPORTED_MODEL"
+    if "features_dir" in low or "preprocessed" in low or "not found" in low or "does not exist" in low:
+        return "DATASET_NOT_READY"
+    return "ML_VALIDATION_ERROR"
+
+
 class MLError(ValueError):
     """Raised when an ML backend service operation fails."""
 
-    def __init__(self, message: str, code: int = 400, data: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        code: int = 400,
+        data: dict[str, Any] | None = None,
+        reason_code: str | None = None,
+    ) -> None:
         safe = sanitize_client_error_message(message)
         super().__init__(safe)
         self.message = safe
         self.code = code
-        self.data = data
+        self.data = dict(data) if isinstance(data, dict) else data
+        explicit = reason_code or (self.data.get("reason_code") if isinstance(self.data, dict) else None)
+        self.reason_code = str(explicit or _infer_ml_reason_code(safe, code))
+        if isinstance(self.data, dict) and "reason_code" not in self.data:
+            self.data["reason_code"] = self.reason_code
 
 
 _PROJECT_ROOT = Path(__file__).resolve().parents[3]
@@ -1018,6 +1058,7 @@ def forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
             "model": model_name,
             "artifact_reused": is_reused,
         }
+        res["model_applicability"] = applicability_report["models"]
         if dataset_ctx.get("target"):
             res["target"] = dataset_ctx["target"]
             res["canonical_target"] = DOMAIN_TARGET_MAP.get(domain, "demand_mw" if domain == "electricity" else "sales")
@@ -1079,10 +1120,18 @@ def _obtain_fitted_model_for_inference(
         predict_with_fitted_model,
         save_model_artifact,
     )
-    from ml_engine.models.trainer import _train_and_predict_single_model
+    from ml_engine.models.trainer import _frames_have_negative_target, _train_and_predict_single_model
 
     artifacts_root = _resolve_artifacts_root()
     target = DOMAIN_TARGET_MAP[domain]
+    features_id = derive_features_id(features_dir)
+    dataset_fingerprint = compute_dataset_fingerprint(features_dir)
+
+    train_df = pd.read_parquet(features_dir / "train.parquet")
+    val_df = pd.read_parquet(features_dir / "validation.parquet")
+    test_df = pd.read_parquet(features_dir / "test.parquet")
+    allow_log1p = not _frames_have_negative_target((train_df, val_df, test_df), target)
+
     expected_config = expected_configuration_for_request(
         model_key=model_name,
         domain=domain,
@@ -1092,16 +1141,11 @@ def _obtain_fitted_model_for_inference(
         n_estimators=n_estimators,
         max_depth=max_depth,
         learning_rate=learning_rate,
+        allow_log1p=allow_log1p,
         components=components,
         hybrid_weighting=hybrid_weighting,
         residual_ar=residual_ar,
     )
-    features_id = derive_features_id(features_dir)
-    dataset_fingerprint = compute_dataset_fingerprint(features_dir)
-
-    train_df = pd.read_parquet(features_dir / "train.parquet")
-    val_df = pd.read_parquet(features_dir / "validation.parquet")
-    test_df = pd.read_parquet(features_dir / "test.parquet")
 
     from ml_engine.models.random_forest import RETAIL_MACRO_EXCLUSIONS
     from ml_engine.models.tabular_preprocessing import TabularFeatureTransformer
@@ -1204,6 +1248,7 @@ def _obtain_fitted_model_for_inference(
                 n_estimators=n_estimators,
                 max_depth=max_depth,
                 learning_rate=learning_rate,
+                allow_log1p=allow_log1p,
                 residual_ar=residual_ar,
             )
             comp_loaded = None
@@ -1699,9 +1744,9 @@ def whatif_service(payload: dict[str, Any]) -> dict[str, Any]:
         }
         return res
     except WhatIfError as err:
-        raise MLError(err.message, code=err.code) from err
+        raise MLError(err.message, code=err.code, reason_code=getattr(err, "reason_code", None)) from err
     except TrainerError as err:
-        raise MLError(f"What-If analysis failed: {err}", code=400) from err
+        raise MLError(f"What-If analysis failed: {err}", code=400, reason_code="TRAINING_FAILED") from err
     except (OSError, ValueError, TypeError, KeyError, RuntimeError) as err:
         logger.exception("Unhandled error in whatif_service")
         raise MLError("Internal server error", code=500) from err
@@ -1971,6 +2016,7 @@ def compare_service(payload: dict[str, Any]) -> dict[str, Any]:
             "model": comparison_res["recommended_model"],
             "artifact_reused": False,
         },
+        "model_applicability": applicability_report["models"],
     }
 
 
@@ -2004,6 +2050,10 @@ def _load_or_train_for_shap(
     max_depth = int(max_depth_raw) if max_depth_raw is not None else None
     learning_rate = float(payload.get("learning_rate", 0.05))
 
+    from ml_engine.models.trainer import _frames_have_negative_target
+
+    allow_log1p = not _frames_have_negative_target((train_df, val_df), target_column)
+
     # 1. Try artifact store
     try:
         from ml_engine.models.artifact_store import is_persistence_supported
@@ -2014,6 +2064,7 @@ def _load_or_train_for_shap(
                 n_estimators=n_estimators,
                 max_depth=max_depth,
                 learning_rate=learning_rate,
+                allow_log1p=allow_log1p,
             )
             features_id = derive_features_id(features_dir)
             dataset_fingerprint = compute_dataset_fingerprint(features_dir)
@@ -2040,7 +2091,7 @@ def _load_or_train_for_shap(
         logger.debug("Explainer artifact load failed for %s/%s: %s", domain, model_key, err)
 
     # 2. Fall back to training from scratch (matching trainer.py domain defaults)
-    resolved_target_transform = "log1p" if domain == "retail" else None
+    resolved_target_transform = "log1p" if (domain == "retail" and allow_log1p) else None
     try:
         if model_key == "random_forest":
             forecaster = RandomForestForecaster(
@@ -2150,6 +2201,17 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
 
     features_dir, dataset_ctx = resolve_dynamic_features_and_context(payload)
 
+    from ml_engine.models.applicability import assess_model_applicability
+    applicability_report = assess_model_applicability(features_dir, domain=domain)
+    model_app = applicability_report["models"].get(model_name)
+    if model_app and not model_app["eligible"]:
+        raise MLError(
+            _format_inapplicable_model_message(model_name, model_app),
+            code=400,
+            data={"reason_code": model_app.get("reason_code"), "model": model_name},
+            reason_code=model_app.get("reason_code"),
+        )
+
     explanation_type = payload.get("explanation_type", "global").lower().strip()
     if explanation_type not in ("global", "local"):
         raise MLError(f"Unsupported explanation_type '{explanation_type}'. Supported: 'global', 'local'")
@@ -2216,17 +2278,12 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
                 tree_comps = [c for c in ("random_forest", "xgboost") if not eligible_set or c in eligible_set]
 
             if not tree_comps:
-                return {
-                    "status": "unavailable",
-                    "model": "hybrid",
-                    "domain": domain,
-                    "explanation_type": explanation_type,
-                    "explanation_status": "unavailable",
-                    "message": "SHAP explanation unavailable for this model configuration (no eligible tree components).",
-                    "features": [],
-                    "feature_importance": {},
-                    "dataset_context": dataset_ctx,
-                }
+                raise MLError(
+                    "Explainability requires at least one eligible tree component (Random Forest, XGBoost, or Trend XGBoost) "
+                    "meeting minimum training history requirements on this dataset.",
+                    code=400,
+                    reason_code="NO_ELIGIBLE_TREE_COMPONENTS",
+                )
 
             component_explainers = {}
             for comp in tree_comps:
@@ -2240,17 +2297,12 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
                         logger.warning("Failed to initialize ShapTreeExplainer for hybrid component %s: %s", comp, expl_err)
 
             if not component_explainers:
-                return {
-                    "status": "unavailable",
-                    "model": "hybrid",
-                    "domain": domain,
-                    "explanation_type": explanation_type,
-                    "explanation_status": "unavailable",
-                    "message": "SHAP explanation unavailable for this model configuration (no tree explainers initialized).",
-                    "features": [],
-                    "feature_importance": {},
-                    "dataset_context": dataset_ctx,
-                }
+                raise MLError(
+                    f"Unable to generate SHAP explanations for hybrid model components ({', '.join(tree_comps)}). "
+                    "Verify the dataset has sufficient variance and training history.",
+                    code=400,
+                    reason_code="EXPLAINABILITY_FAILED",
+                )
 
             # Determine weights
             weights_input = payload.get("weights")
@@ -2422,20 +2474,16 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
         explanation["consistency_status"] = "VERIFIED"
         return explanation
 
+    except MLError:
+        raise
     except Exception as exc:
-        import logging
-        logging.getLogger(__name__).warning("SHAP calculation failed for model %s: %s", model_name, exc, exc_info=True)
-        return {
-            "status": "unavailable",
-            "model": model_name,
-            "domain": domain,
-            "explanation_type": explanation_type,
-            "explanation_status": "unavailable",
-            "message": "SHAP explanation unavailable for this model configuration.",
-            "features": [],
-            "feature_importance": {},
-            "dataset_context": dataset_ctx,
-        }
+        logger.warning("SHAP calculation failed for model %s: %s", model_name, exc, exc_info=True)
+        raise MLError(
+            f"Explainability could not be computed for {model_name.replace('_', ' ')}: {exc}. "
+            "Verify the dataset has sufficient history and valid numeric features.",
+            code=400,
+            reason_code="EXPLAINABILITY_FAILED",
+        ) from exc
 
 
 def list_history_service(

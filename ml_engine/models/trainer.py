@@ -132,6 +132,35 @@ DEFAULT_SEASONAL_PERIODS = {
 }
 
 
+def _frames_have_negative_target(
+    frames: tuple[pd.DataFrame, ...],
+    target_column: str | None,
+) -> bool:
+    """Return True if any non-empty split frame contains negative target values."""
+    if not target_column:
+        return False
+    for df in frames:
+        if df is not None and not df.empty and target_column in df.columns:
+            vals = pd.to_numeric(df[target_column], errors="coerce").dropna()
+            if not vals.empty and float(vals.min()) < 0.0:
+                return True
+    return False
+
+
+def _resolve_safe_target_transform(
+    domain: str,
+    target_transform: str | None,
+    frames: tuple[pd.DataFrame, ...] = (),
+    target_column: str | None = None,
+    allow_log1p: bool = True,
+) -> str | None:
+    """Use retail log1p default unless negative targets require linear scale."""
+    resolved = target_transform if target_transform is not None else ("log1p" if domain == "retail" else None)
+    if resolved == "log1p" and (not allow_log1p or _frames_have_negative_target(frames, target_column)):
+        return None
+    return resolved
+
+
 def _train_and_predict_single_model(
     *,
     model_key: str,
@@ -149,6 +178,7 @@ def _train_and_predict_single_model(
     learning_rate: float = 0.05,
     random_state: int = 42,
     target_transform: str | None = None,
+    allow_log1p: bool = True,
     sample_weight_strategy: Any = _DEFAULT_SENTINEL,
     lookback: int | None = None,
     lstm_units: int = 64,
@@ -219,7 +249,9 @@ def _train_and_predict_single_model(
         test_pred = naive_model.predict(test_df, target_column=target_column, history=combined_train_val)
 
     elif model_key == "random_forest":
-        resolved_target_transform = target_transform if target_transform is not None else ("log1p" if domain == "retail" else None)
+        resolved_target_transform = _resolve_safe_target_transform(
+            domain, target_transform, (train_df, val_df, test_df), target_column
+        )
         resolved_exclusions = list(RETAIL_MACRO_EXCLUSIONS) if domain == "retail" else None
         configuration.update({
             "n_estimators": n_estimators,
@@ -277,7 +309,9 @@ def _train_and_predict_single_model(
             if trend_knot_hour is not None
             else (30000.0 if resolved_trend_mode == "piecewise_linear" else None)
         )
-        resolved_target_transform = target_transform if target_transform is not None else ("log1p" if domain == "retail" else None)
+        resolved_target_transform = _resolve_safe_target_transform(
+            domain, target_transform, (train_df, val_df, test_df), target_column
+        )
         if sample_weight_strategy is _DEFAULT_SENTINEL:
             resolved_weight_strategy = "spike_sensitive" if (domain == "retail" or model_key == "trend_xgboost") else None
         else:
@@ -509,6 +543,7 @@ def run_training_pipeline(
     features_id = derive_features_id(features_dir)
     dataset_fingerprint = compute_dataset_fingerprint(features_dir)
 
+    allow_log1p = not _frames_have_negative_target((train_df, val_df, test_df), target_column)
     expected_config = expected_configuration_for_request(
         model_key=model_key,
         domain=domain,
@@ -521,6 +556,7 @@ def run_training_pipeline(
         learning_rate=learning_rate,
         random_state=random_state,
         target_transform=target_transform,
+        allow_log1p=allow_log1p,
         sample_weight_strategy=sample_weight_strategy,
         lookback=lookback,
         lstm_units=lstm_units,
@@ -614,6 +650,7 @@ def run_training_pipeline(
                 learning_rate=learning_rate,
                 random_state=random_state,
                 target_transform=target_transform,
+                allow_log1p=allow_log1p,
                 sample_weight_strategy=sample_weight_strategy,
                 lookback=lookback,
                 lstm_units=lstm_units,
@@ -1234,6 +1271,7 @@ def expected_configuration_for_request(
     learning_rate: float = 0.05,
     random_state: int = 42,
     target_transform: str | None = None,
+    allow_log1p: bool = True,
     sample_weight_strategy: Any = _DEFAULT_SENTINEL,
     lookback: int | None = None,
     lstm_units: int = 64,
@@ -1280,7 +1318,9 @@ def expected_configuration_for_request(
         period = seasonal_period if seasonal_period is not None else DEFAULT_SEASONAL_PERIODS[domain]
         return {"seasonal_period": period}
     if model_key == "random_forest":
-        resolved_target_transform = target_transform if target_transform is not None else ("log1p" if domain == "retail" else None)
+        resolved_target_transform = _resolve_safe_target_transform(
+            domain, target_transform, allow_log1p=allow_log1p
+        )
         cfg = {
             "n_estimators": n_estimators,
             "max_depth": max_depth,
@@ -1312,7 +1352,9 @@ def expected_configuration_for_request(
             if trend_knot_hour is not None
             else (30000.0 if resolved_trend_mode == "piecewise_linear" else None)
         )
-        resolved_target_transform = target_transform if target_transform is not None else ("log1p" if domain == "retail" else None)
+        resolved_target_transform = _resolve_safe_target_transform(
+            domain, target_transform, allow_log1p=allow_log1p
+        )
         if sample_weight_strategy is _DEFAULT_SENTINEL:
             resolved_weight_strategy = "spike_sensitive" if (domain == "retail" or model_key == "trend_xgboost") else None
         else:

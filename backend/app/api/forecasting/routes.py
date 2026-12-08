@@ -23,7 +23,12 @@ logger = logging.getLogger(__name__)
 
 
 def _error_response(err: MLError):
-    resp = {"status": "error", "code": err.code, "message": err.message}
+    resp = {
+        "status": "error",
+        "code": err.code,
+        "reason_code": getattr(err, "reason_code", None) or "ML_VALIDATION_ERROR",
+        "message": err.message,
+    }
     if getattr(err, "data", None) is not None:
         resp["data"] = err.data
     return jsonify(resp), err.code

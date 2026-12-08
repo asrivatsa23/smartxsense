@@ -474,8 +474,9 @@ export default function ForecastChartsPanel({
               {futureData.prediction_intervals?.available
                 ? (futureData.prediction_intervals.horizon_caveat ||
                   'Intervals use one-step validation residuals (constant width across horizon steps) rather than horizon-specific calibration.')
-                : (futureData.prediction_intervals?.message ||
-                  'Future interval bounds use one-step validation residuals when sufficient validation samples are available.')}
+                : (futureData.prediction_intervals?.message
+                  ? `${futureData.prediction_intervals.message} (Interval calibration uses one-step validation residuals.)`
+                  : 'Future interval bounds use one-step validation residuals when sufficient validation samples are available.')}
             </div>
           </div>
         )}

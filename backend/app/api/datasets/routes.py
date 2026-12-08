@@ -115,7 +115,18 @@ def validate(dataset_id: str):
         dataset = owned_dataset(dataset_id, _require_dataset_editor().user_id)
         _, result = validate_dataset(dataset, request.get_json(silent=True))
         if not result["is_valid"]:
-            return _error_response(DatasetError("Dataset validation failed", 422, {"schema": result["validation_logs"]}))
+            msg_parts = result.get("validation_logs") or ["Dataset validation failed"]
+            return _error_response(
+                DatasetError(
+                    msg_parts[0] if len(msg_parts) == 1 else f"Dataset validation failed: {'; '.join(msg_parts[1:3])}",
+                    422,
+                    {
+                        "schema": result["validation_logs"],
+                        "column_audit": result.get("column_audit"),
+                        "validation_issues": result.get("validation_issues"),
+                    },
+                )
+            )
         return jsonify({"status": "success", "code": 200, "data": result})
     except DatasetError as error:
         return _error_response(error)

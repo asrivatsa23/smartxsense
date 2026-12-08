@@ -886,7 +886,16 @@ export default function ForecastDashboard({
       });
       return validation;
     } catch (err) {
-      console.error('Validate step error:', err);
+      if (err?.status !== 422) {
+        console.error('Validate step error:', err);
+      }
+      const errAudit = err?.raw?.errors?.column_audit || err?.raw?.data?.column_audit || null;
+      const errLogs = err?.raw?.errors?.schema || [err?.message || 'Dataset validation failed.'];
+      setUploadValidation({
+        is_valid: false,
+        column_audit: errAudit,
+        validation_logs: errLogs,
+      });
       const msg = err.message || 'Dataset validation failed.';
       setUploadError(msg);
       showToast({ type: 'error', title: 'Validation Failed', message: msg });
@@ -1300,6 +1309,12 @@ export default function ForecastDashboard({
             {MODEL_PILL_OPTIONS.map((opt) => {
               const color = opt.key === 'auto_select' ? COLORS.primary : modelColor(opt.key);
               const selected = model === opt.key;
+              const applicabilityMap = forecastData?.model_applicability || uploadProcess?.model_applicability || compareData?.model_applicability || null;
+              const modelApp = applicabilityMap?.[opt.key];
+              const isIneligible = Boolean(modelApp && modelApp.eligible === false);
+              const pillTitle = isIneligible
+                ? `${opt.label} unavailable: ${modelApp.reason || 'dataset requirements not met'}`
+                : opt.title;
               return (
                 <button
                   key={opt.key}
@@ -1307,7 +1322,7 @@ export default function ForecastDashboard({
                   data-model-pill={opt.key}
                   className={`sx-pill ${selected ? 'is-active' : ''}`}
                   aria-pressed={selected}
-                  title={opt.title}
+                  title={pillTitle}
                   onClick={() => {
                     setModel(opt.key);
                     handleRunForecast(opt.key, domain);
@@ -1315,10 +1330,11 @@ export default function ForecastDashboard({
                   style={{
                     borderColor: selected ? color : undefined,
                     background: selected ? alpha(color, '1C') : undefined,
+                    opacity: isIneligible ? 0.62 : 1,
                   }}
                 >
                   <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
-                  <span>{opt.label}</span>
+                  <span>{opt.label}{isIneligible ? ' (N/A)' : ''}</span>
                 </button>
               );
             })}

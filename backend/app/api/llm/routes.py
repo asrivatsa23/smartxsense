@@ -81,7 +81,12 @@ def llm_test_route():
         result = test_llm_connection(model_override=model_override)
         return jsonify({"status": "success", "code": 200, "data": result}), 200
     except MLError as err:
-        return jsonify({"status": "error", "code": err.code, "message": err.message}), err.code
+        return jsonify({
+            "status": "error",
+            "code": err.code,
+            "reason_code": getattr(err, "reason_code", None) or "ML_VALIDATION_ERROR",
+            "message": err.message,
+        }), err.code
     except LLMServiceError as err:
         return _llm_error_response(err)
     except Exception:
@@ -117,7 +122,12 @@ def llm_chat_route():
         )
         return jsonify({"status": "success", "code": 200, "data": result}), 200
     except MLError as err:
-        return jsonify({"status": "error", "code": err.code, "message": err.message}), err.code
+        return jsonify({
+            "status": "error",
+            "code": err.code,
+            "reason_code": getattr(err, "reason_code", None) or "ML_VALIDATION_ERROR",
+            "message": err.message,
+        }), err.code
     except LLMServiceError as err:
         return _llm_error_response(err)
     except Exception:
@@ -151,7 +161,12 @@ def llm_spot_route():
         )
         return jsonify({"status": "success", "code": 200, "data": result}), 200
     except MLError as err:
-        return jsonify({"status": "error", "code": err.code, "message": err.message}), err.code
+        return jsonify({
+            "status": "error",
+            "code": err.code,
+            "reason_code": getattr(err, "reason_code", None) or "ML_VALIDATION_ERROR",
+            "message": err.message,
+        }), err.code
     except LLMServiceError as err:
         return _llm_error_response(err)
     except Exception:

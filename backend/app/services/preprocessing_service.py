@@ -121,10 +121,17 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
         )
 
         if not schema_res.is_valid:
+            msg = "Dataset preprocessing failed: " + " ".join(schema_res.validation_issues)
+            reason = "NO_DATE_COLUMN" if not schema_res.time_column else (
+                "CONSTANT_TARGET" if "zero variance" in msg.lower() else (
+                    "NO_NUMERIC_TARGET" if not schema_res.target_column else "DATASET_VALIDATION_ERROR"
+                )
+            )
             raise DatasetError(
-                "Dataset preprocessing failed: " + " ".join(schema_res.validation_issues),
+                msg,
                 400,
-                {"schema": schema_res.validation_issues},
+                {"schema": schema_res.validation_issues, "reason_code": reason},
+                reason_code=reason,
             )
 
         if schema_res.is_ambiguous_target and not options["target"]:
@@ -136,7 +143,9 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
                     "ambiguous_targets": schema_res.ambiguous_targets,
                     "target_candidates": schema_res.target_candidates,
                     "requires_target_selection": True,
+                    "reason_code": "AMBIGUOUS_TARGET",
                 },
+                reason_code="AMBIGUOUS_TARGET",
             )
 
         if getattr(schema_res, "is_multiseries", False):
@@ -207,6 +216,8 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
             )
             features_dir_path = Path(materialized["features_dir"])
             relative_features = _safe_relative_path(features_dir_path)
+            from ml_engine.models.applicability import assess_model_applicability
+            applicability_report = assess_model_applicability(features_dir_path, domain=dataset.domain)
             features_payload = {
                 "features_ready": True,
                 "feature_names": materialized["feature_names"],
@@ -216,6 +227,7 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
                 "validation_rows": materialized["validation_rows"],
                 "test_rows": materialized["test_rows"],
                 "feature_report": materialized["report"],
+                "model_applicability": applicability_report.get("models", {}),
                 "target": schema_res.target_column,
                 "canonical_target": schema_res.canonical_target,
                 "time_column": schema_res.time_column,

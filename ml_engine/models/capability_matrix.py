@@ -21,7 +21,6 @@ SUPPORTED_DOMAINS = sorted(DOMAIN_TARGET_MAP.keys())
 from ml_engine.models.applicability import (
     DatasetProfile,
     ModelApplicabilityResult,
-    assess_future_capability,
     assess_model_applicability,
     profile_dataset_for_applicability,
 )

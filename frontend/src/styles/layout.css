@@ -111,13 +111,6 @@
   gap: 14px;
 }
 
-.sx-grid-2-1 {
-  display: grid;
-  grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
-}
-
 .sx-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -138,7 +131,6 @@
 }
 
 .sx-kpi-grid > *,
-.sx-grid-2-1 > *,
 .sx-grid-2 > *,
 .sx-reports-grid > *,
 .sx-models-grid > * {
@@ -199,12 +191,6 @@
   background: var(--c-primary);
   border-color: var(--c-primary);
   filter: brightness(1.08);
-}
-
-.sx-btn-accent {
-  background: var(--c-primary-glow);
-  border-color: var(--c-primary);
-  color: var(--c-primary);
 }
 
 .sx-btn-sm {
@@ -612,7 +598,6 @@
 }
 
 @media (max-width: 1080px) {
-  .sx-grid-2-1,
   .sx-reports-grid,
   .sx-dash-main-grid {
     grid-template-columns: 1fr;

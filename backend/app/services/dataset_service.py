@@ -11,12 +11,12 @@ from pathlib import Path
 
 import pandas as pd
 from flask import current_app
-from sqlalchemy import func, text
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
 
-from ml_engine.preprocessing.schema import DOMAIN_TARGETS, normalise_domain_schema
+from ml_engine.preprocessing.schema import normalise_domain_schema
 
 from ..extensions import db
 from ..models import Dataset, DatasetPreprocessing, DatasetValidation

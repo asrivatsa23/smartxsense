@@ -1,8 +1,23 @@
 import { test, expect } from '@playwright/test';
-import { attachErrorGuards, assertCleanGuards, setTheme, navigateSidebar } from './helpers.js';
+import {
+  attachErrorGuards,
+  assertCleanGuards,
+  cleanupTestArtifacts,
+  ensureDomainHistoryRuns,
+  setTheme,
+  navigateSidebar,
+} from './helpers.js';
+
+let activeGuards = null;
+test.afterEach(async ({ page }) => {
+  await cleanupTestArtifacts(page, activeGuards);
+  activeGuards = null;
+});
 
 test('Overview Dashboard redesign v2: Slim hero, collapsible 8-step bar, 5 KPIs, rich recent runs, right rail, footer, responsive', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
+  await ensureDomainHistoryRuns(page.request, guards, ['retail', 'electricity']);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
@@ -178,6 +193,7 @@ test('Overview Dashboard redesign v2: Slim hero, collapsible 8-step bar, 5 KPIs,
 
 test('TopBar & Shell controls: Quick Search, Activity drawer, Theme toggle, Collapse sidebar', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
@@ -210,6 +226,7 @@ test('TopBar & Shell controls: Quick Search, Activity drawer, Theme toggle, Coll
 
 test('Home page: loads hero cards and Explore Explainability CTA', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
@@ -224,6 +241,8 @@ test('Home page: loads hero cards and Explore Explainability CTA', async ({ page
 
 test('Reports & Settings pages: filtering, PDF/CSV/JSON downloads, and System Settings refresh', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
+  await ensureDomainHistoryRuns(page.request, guards, ['retail']);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
@@ -255,6 +274,8 @@ test('Reports & Settings pages: filtering, PDF/CSV/JSON downloads, and System Se
 
 test('Phase 7: Drift Monitoring panel & OpenAPI /api/docs explorer', async ({ page, request }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
+  await ensureDomainHistoryRuns(page.request, guards, ['retail']);
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 

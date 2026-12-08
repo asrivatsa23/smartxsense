@@ -677,7 +677,7 @@ export default function ReportsPage({ initialRunId = null } = {}) {
                       </thead>
                       <tbody>
                         {detail.forecast_data.points.slice(0, 15).map((pt, i) => (
-                          <tr key={pt.timestamp || i} style={{ borderBottom: `1px solid ${alpha(COLORS.bg.border, '33')}` }}>
+                          <tr key={`${pt.timestamp ?? 'row'}-${i}`} style={{ borderBottom: `1px solid ${alpha(COLORS.bg.border, '33')}` }}>
                             <td style={{ padding: '5px 10px', color: COLORS.text.secondary }}>
                               {String(pt.timestamp).replace('T', ' ').substring(0, 19)}
                             </td>

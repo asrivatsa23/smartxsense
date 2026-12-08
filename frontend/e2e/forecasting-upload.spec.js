@@ -2,12 +2,20 @@ import { test, expect } from '@playwright/test';
 import {
   attachErrorGuards,
   assertCleanGuards,
+  cleanupTestArtifacts,
   navigateSidebar,
   SAMPLE_RETAIL_CSV,
 } from './helpers.js';
 
+let activeGuards = null;
+test.afterEach(async ({ page }) => {
+  await cleanupTestArtifacts(page, activeGuards);
+  activeGuards = null;
+});
+
 test('Forecasting Upload, Preprocess, Dataset/Geography controls, Honest KPIs, Leaderboard, Compare & Exports', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 

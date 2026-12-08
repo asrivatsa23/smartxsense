@@ -1,30 +1,24 @@
 import path from 'node:path';
 import { test, expect } from '@playwright/test';
-import { attachErrorGuards, assertCleanGuards, navigateSidebar } from './helpers.js';
+import { attachErrorGuards, assertCleanGuards, cleanupTestArtifacts, navigateSidebar } from './helpers.js';
 
 const MATRIX_DATA_DIR = path.resolve(process.cwd(), '../tests/data');
 
+let activeGuards = null;
+test.afterEach(async ({ page }) => {
+  await cleanupTestArtifacts(page, activeGuards);
+  activeGuards = null;
+});
+
 test('Validate missing-column audit and What-If no-helper banner on date+target CSV', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
   const main = page.getByRole('main');
   await navigateSidebar(page, 'retail');
   await expect(main.getByLabel('Upload dataset file')).toBeVisible({ timeout: 60_000 });
-
-  // Track uploaded dataset IDs so we clean up after the test and don't pollute subsequent E2E specs
-  const uploadedIds = [];
-  page.on('response', async (res) => {
-    if (res.url().includes('/api/v1/datasets/upload') && res.status() === 201) {
-      try {
-        const body = await res.json();
-        if (body?.data?.dataset_id) uploadedIds.push(body.data.dataset_id);
-      } catch {
-        // ignore
-      }
-    }
-  });
 
   // 1. Validate a CSV missing numeric target -> structured audit shows missing required columns without crashing
   const noNumCsv = path.join(MATRIX_DATA_DIR, 'matrix_20_no_numeric.csv');
@@ -70,8 +64,4 @@ test('Validate missing-column audit and What-If no-helper banner on date+target 
   guards.consoleErrors.length = 0;
 
   assertCleanGuards(guards);
-
-  for (const dsId of uploadedIds) {
-    await page.request.delete(`http://127.0.0.1:5000/api/v1/datasets/${dsId}`);
-  }
 });

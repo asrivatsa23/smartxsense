@@ -3,14 +3,22 @@ import path from 'path';
 import {
   attachErrorGuards,
   assertCleanGuards,
+  cleanupTestArtifacts,
   setTheme,
   navigateSidebar,
   SCREENSHOT_DIR,
   SAMPLE_RETAIL_CSV,
 } from './helpers.js';
 
+let activeGuards = null;
+test.afterEach(async ({ page }) => {
+  await cleanupTestArtifacts(page, activeGuards);
+  activeGuards = null;
+});
+
 test('Explainability Studio (Phase 5): Why Forecast, Grouped SHAP, Local Waterfall + Timestamp, LIME, SHAP vs LIME, Glossary', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
@@ -84,6 +92,7 @@ test('Explainability Studio (Phase 5): Why Forecast, Grouped SHAP, Local Waterfa
 
 test('AI Models catalog: filter pills, Refresh, and Forecast with Random Forest', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
@@ -106,6 +115,7 @@ test('AI Models catalog: filter pills, Refresh, and Forecast with Random Forest'
 
 test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + stopped fallback)', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
   let llmOnline = true;
 
   await page.route('**/api/v1/llm/status**', async (route) => {
@@ -278,6 +288,7 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
 
 test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, History Diff + Scope & Regenerate)', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
   const spotCalls = [];
 
   await page.route('**/api/v1/llm/spot', async (route) => {

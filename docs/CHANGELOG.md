@@ -1,6 +1,15 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.1.0`.
+All notable milestone deliverables for SmartXSense through `v1.2.0`.
+
+## [1.2.0] — 2026-12-08
+
+### Dataset Robustness & Repository Cleanup (`PR #14`, `PR #16`)
+- **23-Dataset Compatibility Matrix (`tests/data/matrix_*.csv`):** Added and verified 23 synthetic CSV fixtures covering date+target-only datasets, single-helper exogenous schemas (`promotion`, `holiday`, `temperature`), renamed column aliases (`Date`, `Sales_Amount`, `Units Sold`, `qty`, `load`), timezone timestamps, weekly/monthly cadences, multi-store/single-store panels, short/exact-minimum/below-minimum histories, dirty data (missing helper/target values, duplicates, unsorted dates, gaps), zero/negative targets, constant/all-zero targets, boolean/text/high-cardinality columns, ambiguous targets, no-numeric, and no-date files (`tests/backend/integration/test_dataset_matrix.py`, `docs/DATASET_COMPATIBILITY.md`).
+- **Validation Column Audit & Standardized `reason_code` Envelopes:** Added structured `column_audit` (`found`, `missing_optional`, `missing_required`, `rename_hint`) in `dataset_service.py` and rendered it in `DatasetUploadPanel.jsx` (including nested preservation across HTTP `422` schema failures); added machine-readable `reason_code` on `MLError`, `DatasetError`, and `LLMServiceError.to_dict()`, enforced `assess_model_applicability` in `explain_service`, and eliminated `"unavailable for this model configuration"`.
+- **What-If Guards, Plain Calendar Labels & Model Applicability Badges:** Fixed boolean column `np.round` crashes in `whatif.py`; classified real holiday/promo CSV columns as exogenous; exposed calendar features under plain labels (`Weekend Flag`, `Day of Week`, `Month`, `Hour of Day`); added `"This dataset has no promotion, holiday, price or weather columns to change. Add one to your CSV to use What-If."` (`has_helper_columns=false`) in API & UI (`WhatIfScenarioPanel.jsx`); returned HTTP `400 MISSING_FEATURE` for absent overrides; blocked absent exogenous column hallucinations in AI spots; added `(N/A)` model pill badges and tooltips in `ForecastDashboard.jsx`.
+- **Negative-Target `log1p` Fallback:** Added `_frames_have_negative_target` and `_resolve_safe_target_transform` across `trainer.py` and `ml_service.py` so retail datasets with negative values fall back to linear scale cleanly instead of raising transform errors.
+- **Dead-Code & Legacy Asset Cleanup:** Removed verified unused functions (`_build_why_forecast_prompt`, `cleanup_feature_artifacts_for_preprocessing`), unused imports (`func`, `DOMAIN_TARGETS`, `inch`, `KeepTogether`, duplicate `ForecastHistoryError`, `assess_future_capability`), unused CSS selectors (`.sx-grid-2-1`, `.sx-btn-accent`), and 4 unreferenced legacy screenshots (`forecasting_model_comparison.png`, `shap_feature_importance.png`, `smartxsense_dashboard_dark_full.jpg`, `smartxsense_dashboard_whitebg_final.jpg`), plus E2E cleanup isolation helpers across Playwright specs.
 
 ## [1.1.0] — 2026-12-07
 

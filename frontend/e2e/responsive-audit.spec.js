@@ -3,13 +3,23 @@ import path from 'path';
 import {
   attachErrorGuards,
   assertCleanGuards,
+  cleanupTestArtifacts,
+  ensureDomainHistoryRuns,
   setTheme,
   navigateSidebar,
   SCREENSHOT_DIR,
 } from './helpers.js';
 
+let activeGuards = null;
+test.afterEach(async ({ page }) => {
+  await cleanupTestArtifacts(page, activeGuards);
+  activeGuards = null;
+});
+
 test('Responsive screenshots (desktop + phone, dark + light) with zero horizontal overflow', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
+  await ensureDomainHistoryRuns(page.request, guards, ['retail']);
   await page.goto('/');
   const main = page.getByRole('main');
 
@@ -38,7 +48,7 @@ test('Responsive screenshots (desktop + phone, dark + light) with zero horizonta
         await expect(main.getByLabel('How SmartXSense works')).toBeVisible();
         await expect(main.getByLabel('Most recent runs')).toBeVisible();
         await expect(main.getByLabel('Dashboard operational status footer')).toContainText(/API Online/i);
-        await expect(main.locator('.sx-skeleton')).toHaveCount(0);
+        await expect(main.locator('.sx-skeleton')).toHaveCount(0, { timeout: 60_000 });
       }
       if (['retail', 'electricity', 'forecast'].includes(route.id)) {
         await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });

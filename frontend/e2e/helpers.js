@@ -17,6 +17,9 @@ export function attachErrorGuards(page) {
   const unexpectedHttpErrors = [];
   const applicability400s = [];
   const failedRequests = [];
+  const createdDatasetIds = new Set();
+  const createdRunIds = new Set();
+  const _pendingTracks = [];
 
   page.on('console', (msg) => {
     if (msg.type() === 'error') {
@@ -28,14 +31,32 @@ export function attachErrorGuards(page) {
   page.on('pageerror', (err) => {
     pageErrors.push(err.message);
   });
-  page.on('response', async (res) => {
+  page.on('response', (res) => {
     const status = res.status();
-    if (status === 400 && (res.url().includes('/api/v1/forecasting/') || res.url().includes('/api/v1/explainability/'))) {
-      applicability400s.push(`${status} ${res.url()}`);
+    const url = res.url();
+    const method = res.request().method();
+    if (method === 'POST' && status === 201 && url.includes('/api/v1/datasets/upload')) {
+      _pendingTracks.push(
+        res.json().then((body) => {
+          const id = body?.data?.dataset_id;
+          if (id) createdDatasetIds.add(id);
+        }).catch(() => {}),
+      );
+    }
+    if (method === 'POST' && status === 200 && (url.includes('/api/v1/forecasting/forecast') || url.includes('/api/v1/forecasting/future'))) {
+      _pendingTracks.push(
+        res.json().then((body) => {
+          const runId = body?.data?.history?.run_id;
+          if (runId) createdRunIds.add(runId);
+        }).catch(() => {}),
+      );
+    }
+    if (status === 400 && (url.includes('/api/v1/forecasting/') || url.includes('/api/v1/explainability/'))) {
+      applicability400s.push(`${status} ${url}`);
       return;
     }
     if (status >= 400) {
-      unexpectedHttpErrors.push(`${status} ${res.url()}`);
+      unexpectedHttpErrors.push(`${status} ${url}`);
     }
   });
   page.on('requestfailed', (req) => {
@@ -45,7 +66,63 @@ export function attachErrorGuards(page) {
     }
   });
 
-  return { consoleErrors, pageErrors, unexpectedHttpErrors, applicability400s, failedRequests };
+  return {
+    consoleErrors,
+    pageErrors,
+    unexpectedHttpErrors,
+    applicability400s,
+    failedRequests,
+    createdDatasetIds,
+    createdRunIds,
+    _pendingTracks,
+  };
+}
+
+export async function ensureDomainHistoryRuns(request, guards, domains = ['retail', 'electricity']) {
+  const histRes = await request.get('http://127.0.0.1:5000/api/v1/forecasting/history?limit=30');
+  const histBody = histRes.ok() ? await histRes.json().catch(() => ({})) : {};
+  const existing = new Set((histBody?.data?.runs || []).map((r) => String(r.domain || '').toLowerCase()));
+  for (const domain of domains) {
+    if (!existing.has(domain)) {
+      const fcRes = await request.post('http://127.0.0.1:5000/api/v1/forecasting/forecast', {
+        data: {
+          domain,
+          model: 'random_forest',
+          dataset_id: domain === 'electricity' ? 'demo_electricity' : 'demo_retail',
+          n_estimators: 8,
+        },
+      });
+      if (fcRes.ok()) {
+        const fcBody = await fcRes.json().catch(() => ({}));
+        const runId = fcBody?.data?.history?.run_id;
+        if (runId && guards?.createdRunIds) guards.createdRunIds.add(runId);
+      }
+    }
+  }
+}
+
+export async function cleanupTestArtifacts(page, guards) {
+  if (!guards) return;
+  if (Array.isArray(guards._pendingTracks) && guards._pendingTracks.length > 0) {
+    await Promise.allSettled(guards._pendingTracks);
+    guards._pendingTracks.length = 0;
+  }
+  for (const runId of guards.createdRunIds || []) {
+    try {
+      await page.request.delete(`http://127.0.0.1:5000/api/v1/forecasting/history/${runId}`);
+    } catch {
+      // ignore cleanup failures after page teardown
+    }
+  }
+  for (const dsId of guards.createdDatasetIds || []) {
+    try {
+      await page.request.delete(`http://127.0.0.1:5000/api/v1/datasets/${dsId}`);
+    } catch {
+      // ignore cleanup failures after page teardown
+    }
+  }
+  guards.createdRunIds?.clear?.();
+  guards.createdDatasetIds?.clear?.();
 }
 
 export function assertCleanGuards(guards) {

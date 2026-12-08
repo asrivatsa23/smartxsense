@@ -1,8 +1,15 @@
 import { test, expect } from '@playwright/test';
-import { attachErrorGuards, assertCleanGuards, navigateSidebar } from './helpers.js';
+import { attachErrorGuards, assertCleanGuards, cleanupTestArtifacts, navigateSidebar } from './helpers.js';
+
+let activeGuards = null;
+test.afterEach(async ({ page }) => {
+  await cleanupTestArtifacts(page, activeGuards);
+  activeGuards = null;
+});
 
 test('Forecasting Model Pills (all 11 on Retail + Trend XGBoost on Electricity + Stepper)', async ({ page }) => {
   const guards = attachErrorGuards(page);
+  activeGuards = guards;
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 

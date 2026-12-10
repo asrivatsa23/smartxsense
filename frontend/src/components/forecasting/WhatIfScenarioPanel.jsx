@@ -73,8 +73,19 @@ export default function WhatIfScenarioPanel({
           : res.editable_features[0];
         setSelectedFeature(firstFeat.name);
         if (changeValue === '') {
-          setChangeMode(firstFeat.is_binary ? 'set' : 'pct_delta');
-          setChangeValue(firstFeat.is_binary ? (firstFeat.mean >= 0.5 ? '0' : '1') : '15');
+          const fType = firstFeat.input_type || (firstFeat.is_binary ? 'toggle' : 'number');
+          if (fType === 'toggle' || firstFeat.is_binary) {
+            setChangeMode('set');
+            setChangeValue(firstFeat.mean >= 0.5 ? '0' : '1');
+          } else if (fType === 'select' && Array.isArray(firstFeat.options) && firstFeat.options.length > 0) {
+            setChangeMode('set');
+            const currRound = Math.round(firstFeat.mean || 0);
+            const alt = firstFeat.options.find((opt) => Number(opt.value) !== currRound) || firstFeat.options[0];
+            setChangeValue(String(alt.value));
+          } else {
+            setChangeMode('pct_delta');
+            setChangeValue('15');
+          }
         }
       }
     } catch (err) {
@@ -98,6 +109,8 @@ export default function WhatIfScenarioPanel({
 
   const editableFeatures = whatIfData?.editable_features || [];
   const currentMeta = editableFeatures.find((f) => f.name === selectedFeature) || null;
+  const currentInputType = currentMeta?.input_type || (currentMeta?.is_binary ? 'toggle' : 'number');
+  const currentOptions = Array.isArray(currentMeta?.options) ? currentMeta.options : null;
   const appliedChanges = whatIfData?.applied_changes || [];
   const summary = whatIfData?.summary || {};
   const chartData = (whatIfData?.series || []).map((pt) => ({
@@ -111,9 +124,15 @@ export default function WhatIfScenarioPanel({
     setSelectedFeature(nextName);
     const meta = editableFeatures.find((f) => f.name === nextName);
     if (meta) {
-      if (meta.is_binary) {
+      const mType = meta.input_type || (meta.is_binary ? 'toggle' : 'number');
+      if (mType === 'toggle' || meta.is_binary) {
         setChangeMode('set');
         setChangeValue(meta.mean >= 0.5 ? '0' : '1');
+      } else if (mType === 'select' && Array.isArray(meta.options) && meta.options.length > 0) {
+        setChangeMode('set');
+        const currentRound = Math.round(meta.mean || 0);
+        const alt = meta.options.find((opt) => Number(opt.value) !== currentRound) || meta.options[0];
+        setChangeValue(String(alt.value));
       } else {
         setChangeMode('pct_delta');
         setChangeValue('15');
@@ -220,7 +239,7 @@ export default function WhatIfScenarioPanel({
                 aria-label="What-If mode"
                 value={changeMode}
                 onChange={(e) => setChangeMode(e.target.value)}
-                disabled={loading}
+                disabled={loading || currentInputType === 'toggle' || currentInputType === 'select'}
                 style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
               >
                 <option value="set">Set exact value</option>
@@ -233,16 +252,61 @@ export default function WhatIfScenarioPanel({
               <label htmlFor="whatif-value-input" style={{ display: 'block', fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 6, textTransform: 'uppercase' }}>
                 Value {currentMeta ? `(range ${formatNumber(currentMeta.min)}–${formatNumber(currentMeta.max)})` : ''}
               </label>
-              <input
-                id="whatif-value-input"
-                aria-label="What-If value"
-                type="number"
-                step="any"
-                value={changeValue}
-                onChange={(e) => setChangeValue(e.target.value)}
-                disabled={loading}
-                style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
-              />
+              {currentInputType === 'toggle' && currentOptions ? (
+                <div role="group" aria-label="What-If toggle options" style={{ display: 'flex', gap: 6 }}>
+                  {currentOptions.map((opt) => {
+                    const active = String(changeValue) === String(opt.value);
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={active}
+                        disabled={loading}
+                        onClick={() => setChangeValue(String(opt.value))}
+                        style={{
+                          flex: 1,
+                          padding: '9px 10px',
+                          borderRadius: 10,
+                          border: `1px solid ${active ? COLORS.primary : COLORS.bg.border}`,
+                          background: active ? alpha(COLORS.primary, '22') : COLORS.bg.dark,
+                          color: active ? COLORS.primary : COLORS.text.secondary,
+                          fontSize: 12.5,
+                          fontWeight: 700,
+                          cursor: loading ? 'wait' : 'pointer',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : currentInputType === 'select' && currentOptions ? (
+                <select
+                  id="whatif-value-input"
+                  aria-label="What-If value"
+                  value={changeValue}
+                  onChange={(e) => setChangeValue(e.target.value)}
+                  disabled={loading}
+                  style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
+                >
+                  {currentOptions.map((opt) => (
+                    <option key={opt.value} value={String(opt.value)}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  id="whatif-value-input"
+                  aria-label="What-If value"
+                  type="number"
+                  step="any"
+                  value={changeValue}
+                  onChange={(e) => setChangeValue(e.target.value)}
+                  disabled={loading}
+                  style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
+                />
+              )}
             </div>
 
             <div style={{ display: 'flex', gap: 8 }}>

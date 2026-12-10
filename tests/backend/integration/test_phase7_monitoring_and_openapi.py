@@ -55,6 +55,8 @@ def test_openapi_spec_swagger_ui_and_settings_registry(tmp_path):
             "/api/v1/health",
             "/api/v1/forecasting/forecast",
             "/api/v1/forecasting/whatif",
+            "/api/v1/forecasting/calendar-effects",
+            "/api/v1/datasets/{dataset_id}/holidays",
             "/api/v1/monitoring/drift",
             "/api/v1/llm/spot",
         ):
@@ -73,8 +75,9 @@ def test_openapi_spec_swagger_ui_and_settings_registry(tmp_path):
         assert settings["apis"]["openapi_docs"] is True
 
         spots = client.get("/api/v1/llm/status").get_json()["data"]["spots"]
-        assert len(spots) == len(LLM_SPOTS_REGISTRY) == 11
+        assert len(spots) == len(LLM_SPOTS_REGISTRY) == 12
         assert any(s["id"] == "drift_summary" for s in spots)
+        assert any(s["id"] == "calendar_summary" for s in spots)
 
 
 def test_drift_endpoint_and_llm_spot_lifecycle(tmp_path, monkeypatch):

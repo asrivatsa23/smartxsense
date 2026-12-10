@@ -9,7 +9,7 @@ from typing import Any
 
 import pandas as pd
 
-from ml_engine.features.artifacts import materialize_forecasting_features
+from ml_engine.features.artifacts import FeatureLockTimeoutError, feature_dir_lock, materialize_forecasting_features
 from ml_engine.preprocessing.domain import preprocess_frame
 from ml_engine.preprocessing.intelligence import (
     _is_no_filter_val,
@@ -359,59 +359,65 @@ def prepare_dynamic_dataset(
 
     feature_dir = output_root / domain_clean / f"features_{artifact_id}"
 
-    # Re-use existing feature directory if already materialized
-    if (feature_dir / "train.parquet").exists() and (feature_dir / "test.parquet").exists():
-        train_df = pd.read_parquet(feature_dir / "train.parquet")
-        val_df = pd.read_parquet(feature_dir / "validation.parquet")
-        test_df = pd.read_parquet(feature_dir / "test.parquet")
-        return {
-            "features_dir": str(feature_dir),
-            "features_id": artifact_id,
-            "fingerprint": fingerprint,
-            "domain": domain_clean,
-            "target": selected_target,
-            "geography_label": geo_label,
-            "rows_used": raw_row_count,
-            "cleaned_rows": len(prep_df),
-            "train_rows": len(train_df),
-            "validation_rows": len(val_df),
-            "test_rows": len(test_df),
-            "feature_names": [c for c in train_df.columns if c not in {"timestamp", canonical_target}],
-            "suitability": suitability,
-            "aggregation_summary": agg_summary,
-            "cleaning_summary": cleaning_summary,
-            "unit": getattr(resolved_schema, "unit", "Unspecified in source"),
-            "unit_source": getattr(resolved_schema, "unit_source", "unspecified"),
-            "unit_label": getattr(resolved_schema, "unit_label", ""),
-            "allow_aggregate": getattr(resolved_schema, "allow_aggregate", True),
-            "aggregation_disabled_reason": getattr(resolved_schema, "aggregation_disabled_reason", ""),
-            "coverage_meta": getattr(resolved_schema, "aggregation_coverage", {}),
-            "is_multiseries": getattr(resolved_schema, "is_multiseries", False),
-        }
-
     try:
-        materialized = materialize_forecasting_features(
-            processed,
-            domain_clean,
-            output_root=output_root,
-            artifact_id=artifact_id,
-        )
-    except TimeSeriesSplitError as err:
-        raise DynamicPrepError(f"[INSUFFICIENT_HISTORY] Geographic subset or dataset too small for time-series split: {err}", 400) from err
-    except Exception as err:
-        if isinstance(err, DynamicPrepError):
-            raise
-        raise DynamicPrepError(f"Feature materialization failed: {err}", 400) from err
+        with feature_dir_lock(feature_dir):
+            # Re-use existing feature directory if already materialized
+            if (feature_dir / "train.parquet").exists() and (feature_dir / "test.parquet").exists():
+                train_df = pd.read_parquet(feature_dir / "train.parquet")
+                val_df = pd.read_parquet(feature_dir / "validation.parquet")
+                test_df = pd.read_parquet(feature_dir / "test.parquet")
+                return {
+                    "features_dir": str(feature_dir),
+                    "features_id": artifact_id,
+                    "fingerprint": fingerprint,
+                    "domain": domain_clean,
+                    "target": selected_target,
+                    "geography_label": geo_label,
+                    "rows_used": raw_row_count,
+                    "cleaned_rows": len(prep_df),
+                    "train_rows": len(train_df),
+                    "validation_rows": len(val_df),
+                    "test_rows": len(test_df),
+                    "feature_names": [c for c in train_df.columns if c not in {"timestamp", canonical_target}],
+                    "suitability": suitability,
+                    "aggregation_summary": agg_summary,
+                    "cleaning_summary": cleaning_summary,
+                    "unit": getattr(resolved_schema, "unit", "Unspecified in source"),
+                    "unit_source": getattr(resolved_schema, "unit_source", "unspecified"),
+                    "unit_label": getattr(resolved_schema, "unit_label", ""),
+                    "allow_aggregate": getattr(resolved_schema, "allow_aggregate", True),
+                    "aggregation_disabled_reason": getattr(resolved_schema, "aggregation_disabled_reason", ""),
+                    "coverage_meta": getattr(resolved_schema, "aggregation_coverage", {}),
+                    "is_multiseries": getattr(resolved_schema, "is_multiseries", False),
+                }
 
-    try:
-        import json as _json
-        cal_meta_path = Path(materialized["features_dir"]) / "calendar_metadata.json"
-        cal_meta_path.write_text(
-            _json.dumps({"region": clean_region, "custom_holidays": norm_custom}, indent=2),
-            encoding="utf-8",
-        )
-    except OSError:
-        pass
+            try:
+                materialized = materialize_forecasting_features(
+                    processed,
+                    domain_clean,
+                    output_root=output_root,
+                    artifact_id=artifact_id,
+                    exist_ok=True,
+                )
+            except TimeSeriesSplitError as err:
+                raise DynamicPrepError(f"[INSUFFICIENT_HISTORY] Geographic subset or dataset too small for time-series split: {err}", 400) from err
+            except FeatureLockTimeoutError:
+                raise
+            except Exception as err:
+                if isinstance(err, DynamicPrepError):
+                    raise
+                raise DynamicPrepError(f"Feature materialization failed: {err}", 400) from err
+
+            try:
+                cal_meta_path = Path(materialized["features_dir"]) / "calendar_metadata.json"
+                cal_meta_path.write_text(
+                    json.dumps({"region": clean_region, "custom_holidays": norm_custom}, indent=2),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+    except FeatureLockTimeoutError as err:
+        raise DynamicPrepError(str(err), 503) from err
 
     return {
         "features_dir": str(materialized["features_dir"]),

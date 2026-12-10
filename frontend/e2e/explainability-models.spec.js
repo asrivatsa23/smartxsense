@@ -4,6 +4,7 @@ import {
   attachErrorGuards,
   assertCleanGuards,
   cleanupTestArtifacts,
+  ensureDomainHistoryRuns,
   setTheme,
   navigateSidebar,
   SCREENSHOT_DIR,
@@ -289,6 +290,7 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
 test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, History Diff + Scope & Regenerate)', async ({ page }) => {
   const guards = attachErrorGuards(page);
   activeGuards = guards;
+  await ensureDomainHistoryRuns(page.request, guards, ['retail']);
   const spotCalls = [];
 
   await page.route('**/api/v1/llm/spot', async (route) => {

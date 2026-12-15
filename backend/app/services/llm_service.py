@@ -1821,11 +1821,16 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
         if re.search(r"\b(?:because|caused?|causes|causing|causal)\b", no_non_causal):
             violations.append("wrong_causal_claim_calendar")
         hol_n = int(facts.get("holiday_count") or 0)
-        if hol_n == 0 and re.search(
-            r"\b(?:holidays?\s+(?:averaged|showed|drove|lifted|increased|decreased)|holiday\s+(?:uplift|surge|boost|drop)\s+of\b)",
+        hol_dates = int(facts.get("holiday_distinct_dates") or hol_n)
+        if (hol_n == 0 or hol_dates == 0) and re.search(
+            r"\b(?:holidays?\s+(?:averaged|showed|drove|lifted|increased|decreased)|holiday\s+(?:uplift|surge|boost|drop)\s+of)\b",
             pos_text,
         ):
             violations.append("claimed_holiday_effect_when_zero")
+        for matched_cnt in re.findall(r"\b(\d+)\s+distinct\s+(?:holiday\s+)?dates?\b", pos_text):
+            if int(matched_cnt) != hol_dates:
+                violations.append("wrong_distinct_holiday_count")
+                break
         known_holiday_names = {
             "diwali", "holi", "eid al-fitr", "dussehra", "janmashtami", "guru nanak jayanti",
             "republic day", "independence day", "gandhi jayanti", "good friday", "easter monday",
@@ -2611,6 +2616,7 @@ def _build_spot_calendar_summary(params: dict[str, Any]) -> tuple[dict[str, Any]
     wkd_n = int(wkd.get("count") or 0)
     wke_n = int(wke.get("count") or 0)
     hol_n = int(hol.get("count") or 0)
+    hol_dates = int(hol.get("distinct_dates") or cal.get("holidays_matched_total") or 0)
     matched = cal.get("holidays_matched") or []
     matched_names = [str(m.get("name") or "") for m in matched if m.get("name")]
 
@@ -2622,6 +2628,7 @@ def _build_spot_calendar_summary(params: dict[str, Any]) -> tuple[dict[str, Any]
             "weekday_count": 0,
             "weekend_count": 0,
             "holiday_count": 0,
+            "holiday_distinct_dates": 0,
             "matched_holiday_names": [],
             "has_sufficient_data": False,
         }
@@ -2634,13 +2641,17 @@ def _build_spot_calendar_summary(params: dict[str, Any]) -> tuple[dict[str, Any]
     else:
         parts.append(f"with n={wke_n} weekend observations")
 
-    if hol_n > 0 and hol.get("mean") is not None:
+    if hol_dates > 0 and hol.get("mean") is not None:
         h_pct = f"{'+' if (hol.get('uplift_vs_weekday_pct') or 0) >= 0 else ''}{float(hol.get('uplift_vs_weekday_pct') or 0):.2f}%"
-        caution = " (small sample < 5)" if hol_n < 5 else ""
+        caution = " (small sample < 5 distinct dates)" if hol_dates < 5 else ""
         sample_names = f" ({', '.join(matched_names[:3])})" if matched_names else ""
-        hol_sentence = f"Matched holidays ({cal.get('holiday_source', region)}{sample_names}) averaged {_fmt_num(hol.get('mean'))} ({h_pct} vs weekday baseline, n={hol_n}){caution}; non-causal descriptive summary."
+        hol_sentence = (
+            f"Matched holidays ({cal.get('holiday_source', region)}{sample_names}) averaged "
+            f"{_fmt_num(hol.get('mean'))} ({h_pct} vs weekday baseline, {hol_n} rows on {hol_dates} distinct dates){caution}; "
+            "non-causal descriptive summary."
+        )
     else:
-        hol_sentence = f"No holiday rows matched in this dataset range (n=0) under {cal.get('holiday_source', region)}."
+        hol_sentence = f"No holiday dates matched in this dataset range (0 rows on 0 distinct dates) under {cal.get('holiday_source', region)}."
 
     det_text = f"{' '.join(parts)}. {hol_sentence}"
     facts = {
@@ -2649,6 +2660,7 @@ def _build_spot_calendar_summary(params: dict[str, Any]) -> tuple[dict[str, Any]
         "weekday_count": wkd_n,
         "weekend_count": wke_n,
         "holiday_count": hol_n,
+        "holiday_distinct_dates": hol_dates,
         "matched_holiday_names": matched_names,
         "has_sufficient_data": True,
     }
@@ -2657,7 +2669,7 @@ def _build_spot_calendar_summary(params: dict[str, Any]) -> tuple[dict[str, Any]
         f"- Scope: {scope_label} | Holiday source: {cal.get('holiday_source')}\n"
         f"- Weekday: n={wkd_n}, mean={_fmt_num(wkd.get('mean'))}\n"
         f"- Weekend: n={wke_n}, mean={_fmt_num(wke.get('mean'))}, diff={wke.get('uplift_vs_weekday_pct')}%\n"
-        f"- Holiday: n={hol_n}, mean={_fmt_num(hol.get('mean'))}, diff={hol.get('uplift_vs_weekday_pct')}%\n"
+        f"- Holiday: {hol_n} rows on {hol_dates} distinct dates, mean={_fmt_num(hol.get('mean'))}, diff={hol.get('uplift_vs_weekday_pct')}%\n"
         f"- Matched holidays: {', '.join(matched_names[:8]) or 'none'}\n"
         f"- Note: {cal.get('reliability_note')}"
     )
@@ -2665,7 +2677,7 @@ def _build_spot_calendar_summary(params: dict[str, Any]) -> tuple[dict[str, Any]
         facts,
         context_text,
         det_text,
-        f"In 2 short descriptive sentences using ONLY these numbers, region ('{region}'), sample sizes (n=...), and matched holiday names above, summarize weekday vs weekend vs holiday averages. Never mention unmatched holidays, never invent another region, and keep language non-causal.",
+        f"In 2 short descriptive sentences using ONLY these numbers, region ('{region}'), sample sizes (rows and {hol_dates} distinct holiday dates), and matched holiday names above, summarize weekday vs weekend vs holiday averages. Never mention unmatched holidays, never invent another region, and keep language non-causal.",
     )
 
 

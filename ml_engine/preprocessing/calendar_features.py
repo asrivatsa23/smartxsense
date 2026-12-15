@@ -281,7 +281,12 @@ def compute_calendar_effects_breakdown(
             "reliability_note": "No timestamped target rows available to compute calendar effects.",
             "segments": {},
             "by_day_of_week": [],
+            "by_month": [],
+            "month_coverage": {"available": False, "distinct_months": 0, "min_months_required": 2, "message": "Not enough data to compare months (0 months available)."},
+            "by_season": [],
+            "season_coverage": {"available": False, "distinct_seasons": 0, "distinct_months": 0, "min_months_required": 4, "min_seasons_required": 2, "message": "Not enough data for seasonal comparison (0 months available)."},
             "holidays_matched": [],
+            "holidays_matched_total": 0,
         }
 
     work = frame.copy()
@@ -300,7 +305,12 @@ def compute_calendar_effects_breakdown(
             "reliability_note": "No valid timestamp/target observations remain after cleaning.",
             "segments": {},
             "by_day_of_week": [],
+            "by_month": [],
+            "month_coverage": {"available": False, "distinct_months": 0, "min_months_required": 2, "message": "Not enough data to compare months (0 months available)."},
+            "by_season": [],
+            "season_coverage": {"available": False, "distinct_seasons": 0, "distinct_months": 0, "min_months_required": 4, "min_seasons_required": 2, "message": "Not enough data for seasonal comparison (0 months available)."},
             "holidays_matched": [],
+            "holidays_matched_total": 0,
         }
 
     dates = work["_ts"].dt.date
@@ -350,44 +360,8 @@ def compute_calendar_effects_breakdown(
     for seg in (weekday_stats, weekend_stats, holiday_stats):
         seg["share_pct"] = round(seg["count"] / total_n * 100.0, 1) if total_n > 0 else 0.0
 
-    hol_n = holiday_stats["count"]
-    if hol_n == 0:
-        reliability = "none"
-        if clean_region == "other" and not has_custom and not dataset_has_holiday_col:
-            reliability_note = (
-                "No holiday calendar selected and dataset has no holiday column (n=0 holiday rows). "
-                "Select a region (India, UK, US) or upload a custom holiday CSV to measure holiday effects."
-            )
-        else:
-            reliability_note = (
-                f"n=0 holiday rows matched in this dataset ({dates.min().isoformat()} to {dates.max().isoformat()}) "
-                f"for {holiday_source}."
-            )
-    elif hol_n < 5:
-        reliability = "low"
-        reliability_note = (
-            f"Small holiday sample (n={hol_n} rows < 5 recommended). "
-            "Reported holiday mean and difference reflect only those matched rows."
-        )
-    else:
-        reliability = "ok"
-        reliability_note = (
-            f"Computed from {total_n} rows ({weekday_stats['count']} non-holiday weekdays, "
-            f"{weekend_stats['count']} non-holiday weekends, {hol_n} holiday rows)."
-        )
-
-    day_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-    by_dow: list[dict[str, Any]] = []
-    for idx, label in enumerate(day_names):
-        st = _group_stats(work.loc[dow == idx, "_target"], baseline_mean=baseline_mean)
-        by_dow.append({
-            "day_of_week": idx,
-            "label": label,
-            "is_weekend": idx >= 5,
-            **st,
-        })
-
-    # Per-holiday summary for matched holiday rows
+    # Per-holiday summary for matched holiday rows (computed before threshold so
+    # sample-size reliability evaluates distinct holiday dates rather than row count)
     name_col = None
     for cand in ("holiday_name", "festival_name"):
         if cand in work.columns:
@@ -418,6 +392,113 @@ def compute_calendar_effects_breakdown(
                 "uplift_vs_weekday_pct": st["uplift_vs_weekday_pct"],
             })
 
+    hol_n = holiday_stats["count"]
+    hol_distinct_dates = len(matched_list)
+    holiday_stats["distinct_dates"] = hol_distinct_dates
+    if hol_distinct_dates == 0:
+        reliability = "none"
+        if clean_region == "other" and not has_custom and not dataset_has_holiday_col:
+            reliability_note = (
+                "No holiday calendar selected and dataset has no holiday column (0 rows on 0 distinct dates). "
+                "Select a region (India, UK, US) or upload a custom holiday CSV to measure holiday effects."
+            )
+        else:
+            reliability_note = (
+                f"0 rows on 0 distinct dates matched in this dataset ({dates.min().isoformat()} to {dates.max().isoformat()}) "
+                f"for {holiday_source}."
+            )
+    elif hol_distinct_dates < 5:
+        reliability = "low"
+        reliability_note = (
+            f"Small holiday sample ({hol_n} rows on {hol_distinct_dates} distinct dates < 5 distinct dates recommended). "
+            "Reported holiday mean and difference reflect only those matched dates."
+        )
+    else:
+        reliability = "ok"
+        reliability_note = (
+            f"Computed from {total_n} rows ({weekday_stats['count']} non-holiday weekdays, "
+            f"{weekend_stats['count']} non-holiday weekends, {hol_n} rows on {hol_distinct_dates} distinct dates)."
+        )
+
+    day_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+    by_dow: list[dict[str, Any]] = []
+    for idx, label in enumerate(day_names):
+        st = _group_stats(work.loc[dow == idx, "_target"], baseline_mean=baseline_mean)
+        by_dow.append({
+            "day_of_week": idx,
+            "label": label,
+            "is_weekend": idx >= 5,
+            **st,
+        })
+
+    # Monthly & seasonal averages from real observations (compared vs overall series mean)
+    overall_mean = float(work["_target"].mean()) if total_n > 0 else None
+    month_series = work["_ts"].dt.month
+    month_names = [
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
+    ]
+    by_month: list[dict[str, Any]] = []
+    for m_idx in range(1, 13):
+        sub = work.loc[month_series == m_idx, "_target"]
+        if not sub.empty:
+            st = _group_stats(sub, baseline_mean=overall_mean)
+            by_month.append({
+                "month": m_idx,
+                "label": month_names[m_idx - 1],
+                "short_label": month_names[m_idx - 1][:3],
+                **st,
+            })
+    distinct_months = len(by_month)
+    month_coverage = {
+        "available": distinct_months >= 2,
+        "distinct_months": distinct_months,
+        "min_months_required": 2,
+        "message": (
+            f"Monthly averages across {distinct_months} distinct months."
+            if distinct_months >= 2
+            else f"Not enough data to compare months (spans {distinct_months} distinct month; need at least 2 months)."
+        ),
+    }
+
+    season_map = {
+        12: "winter", 1: "winter", 2: "winter",
+        3: "summer", 4: "summer", 5: "summer",
+        6: "monsoon", 7: "monsoon", 8: "monsoon",
+        9: "autumn", 10: "autumn", 11: "autumn",
+    }
+    season_meta = [
+        ("winter", "Winter (Dec–Feb)"),
+        ("summer", "Summer (Mar–May)"),
+        ("monsoon", "Monsoon (Jun–Aug)"),
+        ("autumn", "Autumn (Sep–Nov)"),
+    ]
+    season_series = month_series.map(season_map)
+    by_season: list[dict[str, Any]] = []
+    for s_key, s_label in season_meta:
+        sub = work.loc[season_series == s_key, "_target"]
+        if not sub.empty:
+            st = _group_stats(sub, baseline_mean=overall_mean)
+            by_season.append({
+                "season": s_key,
+                "label": s_label,
+                **st,
+            })
+    distinct_seasons = len(by_season)
+    season_ok = distinct_seasons >= 2 and distinct_months >= 4
+    season_coverage = {
+        "available": season_ok,
+        "distinct_seasons": distinct_seasons,
+        "distinct_months": distinct_months,
+        "min_months_required": 4,
+        "min_seasons_required": 2,
+        "message": (
+            f"Seasonal grouping across {distinct_seasons} seasons ({distinct_months} distinct months)."
+            if season_ok
+            else f"Not enough data to group by season (spans {distinct_months} distinct month(s) and {distinct_seasons} season(s); need at least 4 months across 2 seasons)."
+        ),
+    }
+
     return {
         "available": True,
         "region": clean_region,
@@ -439,8 +520,12 @@ def compute_calendar_effects_breakdown(
             "all_weekends": all_weekend_stats,
         },
         "by_day_of_week": by_dow,
+        "by_month": by_month,
+        "month_coverage": month_coverage,
+        "by_season": by_season,
+        "season_coverage": season_coverage,
         "holidays_matched": matched_list[:25],
-        "holidays_matched_total": len(matched_list),
+        "holidays_matched_total": hol_distinct_dates,
     }
 
 

@@ -143,3 +143,48 @@ def test_concurrent_feature_building_same_dataset_no_file_exists_error(tmp_path:
     fdirs = {r["features_dir"] for r in dyn_results}
     assert len(fdirs) == 1
     assert Path(dyn_results[0]["features_dir"]).exists()
+
+
+def test_stale_lock_from_crashed_child_does_not_block_next_run(tmp_path: Path) -> None:
+    """Abruptly killing a lock-holding child process leaves a .lock file on disk that must not block the next run."""
+    import subprocess
+    import sys
+
+    target = tmp_path / "features" / "retail" / "features_dyn_stale_test"
+    lock_file = target.parent / f".{target.name}.lock"
+    child_script = tmp_path / "hold_and_hang.py"
+    repo_root = Path(__file__).resolve().parents[2]
+    child_script.write_text(
+        "import sys, time\n"
+        f"sys.path.insert(0, {repr(str(repo_root))})\n"
+        "from ml_engine.features.artifacts import feature_dir_lock\n"
+        f"with feature_dir_lock({repr(str(target))}, timeout=10.0):\n"
+        "    print('LOCKED', flush=True)\n"
+        "    time.sleep(30)\n",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.Popen(
+        [sys.executable, str(child_script)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        ready = proc.stdout.readline().strip() if proc.stdout else ""
+        assert ready == "LOCKED"
+        proc.kill()
+        proc.wait(timeout=5)
+        assert lock_file.exists()
+
+        start = time.monotonic()
+        with feature_dir_lock(target, timeout=2.0):
+            target.mkdir(parents=True, exist_ok=True)
+            (target / "metadata.json").write_text('{"ok": true}', encoding="utf-8")
+        elapsed = time.monotonic() - start
+        assert elapsed < 2.0
+        assert (target / "metadata.json").exists()
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait(timeout=5)

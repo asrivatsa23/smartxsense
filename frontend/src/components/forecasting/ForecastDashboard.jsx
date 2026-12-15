@@ -1559,6 +1559,11 @@ export default function ForecastDashboard({
         customHolidayFileName={customHolidayFileName}
         setCustomHolidayFileName={setCustomHolidayFileName}
         initialCalendarEffects={forecastData?.calendar_effects || null}
+        activeModelKey={activeModelKey}
+        forecastData={forecastData}
+        explainData={explainData}
+        explainLoading={explainLoading}
+        isExplainableModel={isExplainableModel}
       />
 
       <ForecastHistoryPanel

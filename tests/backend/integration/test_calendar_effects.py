@@ -97,18 +97,63 @@ def test_compute_calendar_effects_real_data_and_low_or_zero_samples():
     assert res_uk["available"] is True
     assert res_uk["total_rows"] == 35
     assert res_uk["segments"]["holiday"]["count"] == 2
+    assert res_uk["segments"]["holiday"]["distinct_dates"] == 2
     assert res_uk["segments"]["holiday"]["mean"] == pytest.approx(200.0)
+    assert res_uk["segments"]["holiday"]["uplift_vs_weekday_pct"] == pytest.approx(100.0)
     assert res_uk["segments"]["weekend"]["mean"] == pytest.approx(140.0)
+    assert res_uk["segments"]["weekend"]["uplift_vs_weekday_pct"] == pytest.approx(40.0)
     assert res_uk["segments"]["weekday"]["mean"] == pytest.approx(100.0)
     assert res_uk["reliability"] == "low"
-    assert "n=2" in res_uk["reliability_note"]
+    assert "2 rows on 2 distinct dates" in res_uk["reliability_note"]
+    assert res_uk["month_coverage"]["available"] is True
+    assert res_uk["season_coverage"]["available"] is False
+    assert "Not enough data" in res_uk["season_coverage"]["message"]
 
-    # When region=other and no holiday column exists -> explicit n=0
+    # 6 rows on only 1 distinct holiday date must still be flagged as low sample (< 5 distinct dates)
+    single_date_multi_store = pd.DataFrame({
+        "timestamp": ["2028-05-01"] * 6 + ["2028-05-02", "2028-05-03", "2028-05-04"],
+        "sales": [200.0] * 6 + [100.0, 100.0, 100.0],
+    })
+    res_multi = compute_calendar_effects_breakdown(single_date_multi_store, target_column="sales", region="uk")
+    assert res_multi["segments"]["holiday"]["count"] == 6
+    assert res_multi["segments"]["holiday"]["distinct_dates"] == 1
+    assert res_multi["reliability"] == "low"
+    assert "6 rows on 1 distinct dates" in res_multi["reliability_note"]
+    assert res_multi["month_coverage"]["available"] is False
+    assert "Not enough data" in res_multi["month_coverage"]["message"]
+
+    # When region=other and no holiday column exists -> explicit 0 rows on 0 distinct dates
     res_none = compute_calendar_effects_breakdown(df, target_column="sales", region="other")
     assert res_none["segments"]["holiday"]["count"] == 0
+    assert res_none["segments"]["holiday"]["distinct_dates"] == 0
     assert res_none["segments"]["holiday"]["mean"] is None
     assert res_none["reliability"] == "none"
-    assert "n=0" in res_none["reliability_note"]
+    assert "0 distinct dates" in res_none["reliability_note"]
+
+
+def test_compute_calendar_effects_noisy_planted_uplift_within_5_pct():
+    rng = np.random.default_rng(2026)
+    dates = pd.date_range("2026-01-01", periods=250, freq="D", tz="UTC")
+    # Plant baseline=200, weekend=+25% (250), UK holidays=+60% (320) across 6 distinct UK holidays
+    uk_2026 = {"2026-01-01", "2026-04-03", "2026-04-06", "2026-05-04", "2026-05-25", "2026-08-31"}
+    sales = []
+    for d in dates:
+        if d.date().isoformat() in uk_2026:
+            base = 320.0
+        elif d.dayofweek >= 5:
+            base = 250.0
+        else:
+            base = 200.0
+        sales.append(base + float(rng.normal(0.0, 5.0)))
+
+    df = pd.DataFrame({"timestamp": dates, "sales": sales})
+    res = compute_calendar_effects_breakdown(df, target_column="sales", region="uk")
+    assert res["reliability"] == "ok"
+    assert res["segments"]["holiday"]["distinct_dates"] == 6
+    assert res["month_coverage"]["available"] is True
+    assert res["season_coverage"]["available"] is True
+    assert abs(res["segments"]["weekend"]["uplift_vs_weekday_pct"] - 25.0) <= 5.0
+    assert abs(res["segments"]["holiday"]["uplift_vs_weekday_pct"] - 60.0) <= 5.0
 
 
 def test_whatif_editable_features_expose_dropdown_and_toggle_specs():
@@ -254,10 +299,18 @@ def test_calendar_api_endpoints_and_grounded_claim_checks(tmp_path):
         bad_zero = verify_spot_claims(
             "Holidays averaged 150 units across the series.",
             "calendar_summary",
-            {"region": "other", "holiday_count": 0, "matched_holiday_names": []},
+            {"region": "other", "holiday_count": 0, "holiday_distinct_dates": 0, "matched_holiday_names": []},
         )
         assert not bad_zero["passed"]
         assert "claimed_holiday_effect_when_zero" in bad_zero["violations"]
+
+        bad_distinct = verify_spot_claims(
+            "Holidays covered 9 distinct dates with Christmas Day leading.",
+            "calendar_summary",
+            {"region": "uk", "holiday_count": 2, "holiday_distinct_dates": 2, "matched_holiday_names": ["Christmas Day"]},
+        )
+        assert not bad_distinct["passed"]
+        assert "wrong_distinct_holiday_count" in bad_distinct["violations"]
 
         bad_region = verify_spot_claims(
             "Under the India calendar, weekends averaged 150 units.",

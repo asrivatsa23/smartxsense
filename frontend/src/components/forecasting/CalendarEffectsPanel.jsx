@@ -3,7 +3,73 @@ import { fetchCalendarEffects, uploadHolidayCalendar } from '../../services/mlAp
 import { COLORS, alpha } from '../../styles/theme';
 import { RunningLabel } from '../common/Spinner';
 import AiSpotSummary from '../llm/AiSpotSummary';
-import { formatNumber } from './forecastFormatters';
+import { formatFeatureName, formatNumber } from './forecastFormatters';
+
+const CALENDAR_MODEL_FEATURES = new Set([
+  'day_of_week',
+  'is_weekend',
+  'month',
+  'day',
+  'quarter',
+  'week_of_month',
+  'hour',
+  'year',
+  'payday_week',
+  'season',
+  'is_holiday',
+  'holiday',
+  'holiday_flag',
+  'is_festival',
+  'festival_flag',
+  'festival_period',
+]);
+
+function isCalendarFeatureKey(name) {
+  const low = String(name || '').toLowerCase().trim();
+  return (
+    CALENDAR_MODEL_FEATURES.has(low) ||
+    low.includes('holiday') ||
+    low.includes('festival')
+  );
+}
+
+function extractCalendarShapBreakdown(explainData) {
+  if (!explainData) return null;
+  const rawImp = explainData.feature_importance || explainData.global_feature_importance || explainData.local_attributions;
+  const listImp = explainData.features || explainData.feature_importances;
+  const entries = rawImp
+    ? Object.entries(rawImp).map(([feature, importance]) => ({
+        rawFeature: feature,
+        label: formatFeatureName(feature),
+        importance: Math.abs(Number(importance) || 0),
+      }))
+    : Array.isArray(listImp)
+      ? listImp.map((item) => ({
+          rawFeature: item.feature,
+          label: formatFeatureName(item.feature),
+          importance: Math.abs(Number(item.importance) || 0),
+        }))
+      : [];
+
+  if (entries.length === 0) return null;
+  const totalImportance = entries.reduce((sum, item) => sum + item.importance, 0);
+  const calendarFeatures = entries
+    .filter((item) => isCalendarFeatureKey(item.rawFeature))
+    .sort((a, b) => b.importance - a.importance)
+    .map((item) => ({
+      ...item,
+      sharePct: totalImportance > 0 ? (item.importance / totalImportance) * 100 : 0,
+    }));
+  const calendarTotal = calendarFeatures.reduce((sum, item) => sum + item.importance, 0);
+  return {
+    model: explainData.model,
+    isNative: Boolean(explainData.is_native),
+    totalFeatures: entries.length,
+    calendarFeatures,
+    calendarTotal,
+    calendarSharePct: totalImportance > 0 ? (calendarTotal / totalImportance) * 100 : 0,
+  };
+}
 
 const DEFAULT_REGIONS = [
   { id: 'auto', label: 'Auto (Detect from Dataset)' },
@@ -16,11 +82,16 @@ const DEFAULT_REGIONS = [
 
 function SegmentCard({ title, stat, isBaseline = false }) {
   const count = Number(stat?.count ?? 0);
+  const distinctDates = stat?.distinct_dates;
   const pct = stat?.uplift_vs_weekday_pct;
   const pctPositive = (pct ?? 0) >= 0;
   const pctColor = pct == null
     ? COLORS.text.muted
     : (pctPositive ? COLORS.success : COLORS.accent);
+
+  const sampleBadge = distinctDates != null
+    ? `${count} rows · ${distinctDates} dates`
+    : `n=${count}${stat?.share_pct != null ? ` (${stat.share_pct}%)` : ''}`;
 
   return (
     <div
@@ -37,7 +108,7 @@ function SegmentCard({ title, stat, isBaseline = false }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
         <span style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase' }}>{title}</span>
         <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: COLORS.text.secondary }}>
-          n={count}{stat?.share_pct != null ? ` (${stat.share_pct}%)` : ''}
+          {sampleBadge}
         </span>
       </div>
       <div style={{ fontSize: 20, fontWeight: 800, color: count > 0 ? COLORS.text.primary : COLORS.text.muted }}>
@@ -45,7 +116,7 @@ function SegmentCard({ title, stat, isBaseline = false }) {
       </div>
       <div style={{ fontSize: 11.5, color: pctColor, fontWeight: 600 }}>
         {count === 0
-          ? 'No rows matched (n=0)'
+          ? (distinctDates != null ? '0 rows on 0 distinct dates' : 'No rows matched (n=0)')
           : isBaseline
             ? 'Baseline reference'
             : pct != null
@@ -80,6 +151,11 @@ export default function CalendarEffectsPanel({
   customHolidayFileName,
   setCustomHolidayFileName,
   initialCalendarEffects = null,
+  activeModelKey = null,
+  forecastData = null,
+  explainData = null,
+  explainLoading = false,
+  isExplainableModel = false,
 }) {
   const [data, setData] = useState(initialCalendarEffects);
   const [loading, setLoading] = useState(false);
@@ -157,8 +233,14 @@ export default function CalendarEffectsPanel({
 
   const segs = data?.segments || {};
   const holidayCount = Number(segs?.holiday?.count ?? 0);
+  const holidayDistinctDates = Number(segs?.holiday?.distinct_dates ?? data?.holidays_matched_total ?? 0);
   const matchedHolidays = data?.holidays_matched || [];
   const byDow = data?.by_day_of_week || [];
+  const byMonth = data?.by_month || [];
+  const monthCoverage = data?.month_coverage || {};
+  const bySeason = data?.by_season || [];
+  const seasonCoverage = data?.season_coverage || {};
+  const calendarShap = extractCalendarShapBreakdown(explainData);
   const regionOptions = data?.supported_regions
     ? [{ id: 'auto', label: 'Auto (Detect from Dataset)' }, ...data.supported_regions.filter((r) => r.id !== 'auto')]
     : DEFAULT_REGIONS;
@@ -246,14 +328,14 @@ export default function CalendarEffectsPanel({
             marginBottom: 14,
             padding: '9px 12px',
             borderRadius: 8,
-            background: holidayCount === 0 || data.reliability === 'low' ? alpha(COLORS.warning, '12') : alpha(COLORS.primary, '10'),
-            border: `1px solid ${holidayCount === 0 || data.reliability === 'low' ? alpha(COLORS.warning, '44') : alpha(COLORS.primary, '33')}`,
+            background: holidayDistinctDates === 0 || data.reliability === 'low' ? alpha(COLORS.warning, '12') : alpha(COLORS.primary, '10'),
+            border: `1px solid ${holidayDistinctDates === 0 || data.reliability === 'low' ? alpha(COLORS.warning, '44') : alpha(COLORS.primary, '33')}`,
             color: COLORS.text.secondary,
             fontSize: 12,
           }}
         >
-          <strong style={{ color: holidayCount === 0 || data.reliability === 'low' ? COLORS.warning : COLORS.primary }}>
-            {holidayCount === 0 ? 'No Matched Holidays:' : data.reliability === 'low' ? 'Small Sample Notice:' : 'Sample Coverage:'}
+          <strong style={{ color: holidayDistinctDates === 0 || data.reliability === 'low' ? COLORS.warning : COLORS.primary }}>
+            {holidayDistinctDates === 0 ? 'No Matched Holidays:' : data.reliability === 'low' ? 'Small Sample Notice:' : 'Sample Coverage:'}
           </strong>{' '}
           {data.reliability_note}
         </div>
@@ -293,7 +375,7 @@ export default function CalendarEffectsPanel({
           {matchedHolidays.length > 0 && (
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               <span style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.muted, textTransform: 'uppercase' }}>
-                Matched Holidays ({data.holidays_matched_total}):
+                Matched Holidays ({holidayCount} rows on {data.holidays_matched_total} distinct dates):
               </span>
               {matchedHolidays.slice(0, 10).map((h) => (
                 <span
@@ -312,6 +394,164 @@ export default function CalendarEffectsPanel({
               ))}
             </div>
           )}
+
+          {/* Month & Season Pattern (Real Observations Only) */}
+          <div
+            data-testid="calendar-month-season"
+            style={{
+              padding: '12px 14px',
+              borderRadius: 10,
+              background: COLORS.bg.dark,
+              border: `1px solid ${COLORS.bg.border}`,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: COLORS.text.primary }}>
+                Month &amp; Season Pattern
+              </span>
+              <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: COLORS.text.muted }}>
+                {monthCoverage.distinct_months ?? byMonth.length} months · {seasonCoverage.distinct_seasons ?? bySeason.length} seasons
+              </span>
+            </div>
+
+            {monthCoverage.available && byMonth.length > 0 ? (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 8 }}>
+                {byMonth.map((m) => (
+                  <div
+                    key={m.month}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      background: COLORS.bg.card,
+                      border: `1px solid ${COLORS.bg.border}`,
+                    }}
+                  >
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted }}>
+                      {m.short_label || m.label.slice(0, 3)} · n={m.count}
+                    </div>
+                    <div style={{ fontSize: 13, fontWeight: 800, color: COLORS.text.primary, marginTop: 2 }}>
+                      {m.mean != null ? formatNumber(m.mean) : '—'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div data-testid="calendar-month-empty" style={{ fontSize: 12, color: COLORS.text.secondary }}>
+                {monthCoverage.message || 'Not enough data to compare months (need at least 2 distinct months).'}
+              </div>
+            )}
+
+            {seasonCoverage.available && bySeason.length > 0 ? (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+                {bySeason.map((s) => (
+                  <div
+                    key={s.season}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      background: alpha(COLORS.primary, '0a'),
+                      border: `1px solid ${alpha(COLORS.primary, '33')}`,
+                    }}
+                  >
+                    <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.primary }}>
+                      {s.label} · n={s.count}
+                    </div>
+                    <div style={{ fontSize: 13.5, fontWeight: 800, color: COLORS.text.primary, marginTop: 2 }}>
+                      {s.mean != null ? formatNumber(s.mean) : '—'}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div data-testid="calendar-season-empty" style={{ fontSize: 12, color: COLORS.text.secondary }}>
+                {seasonCoverage.message || 'Not enough data to group by season (need at least 4 distinct months across 2 seasons).'}
+              </div>
+            )}
+          </div>
+
+          {/* Model View (Existing SHAP Attributions for Calendar Features) */}
+          <div
+            data-testid="calendar-model-shap-view"
+            style={{
+              padding: '12px 14px',
+              borderRadius: 10,
+              background: COLORS.bg.dark,
+              border: `1px solid ${COLORS.bg.border}`,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
+              <span style={{ fontSize: 12, fontWeight: 700, color: COLORS.text.primary }}>
+                Model Calendar Importance ({explainData?.is_native ? 'Model Weights' : 'SHAP View'})
+              </span>
+              {calendarShap && (
+                <span style={{ fontSize: 11, fontFamily: 'var(--font-mono)', color: COLORS.primary, fontWeight: 700 }}>
+                  {calendarShap.calendarSharePct.toFixed(1)}% of total importance ({calendarShap.model || activeModelKey})
+                </span>
+              )}
+            </div>
+
+            {!forecastData ? (
+              <div style={{ fontSize: 12, color: COLORS.text.secondary }}>
+                No fitted model run in this session yet. Run a forecast to inspect how much calendar features matter in the model.
+              </div>
+            ) : explainLoading ? (
+              <div style={{ fontSize: 12, color: COLORS.text.secondary }}>
+                <RunningLabel label="Loading SHAP calendar importance..." />
+              </div>
+            ) : !isExplainableModel ? (
+              <div style={{ fontSize: 12, color: COLORS.text.secondary }}>
+                SHAP feature attributions are unavailable for {String(forecastData?.model || activeModelKey || 'this model').replace(/_/g, ' ')}. Switch to Random Forest, XGBoost, Trend XGBoost, or Hybrid to inspect calendar SHAP weights.
+              </div>
+            ) : !calendarShap ? (
+              <div style={{ fontSize: 12, color: COLORS.text.secondary }}>
+                No SHAP attribution result computed yet for this model. Click &ldquo;Recompute SHAP&rdquo; in Top Forecast Drivers below to populate calendar feature weights.
+              </div>
+            ) : calendarShap.calendarFeatures.length === 0 ? (
+              <div style={{ fontSize: 12, color: COLORS.text.secondary }}>
+                No calendar or holiday features appeared in the SHAP output for {calendarShap.model || activeModelKey}.
+              </div>
+            ) : (
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
+                {calendarShap.calendarFeatures.map((feat) => (
+                  <div
+                    key={feat.rawFeature}
+                    style={{
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      background: COLORS.bg.card,
+                      border: `1px solid ${COLORS.bg.border}`,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 4,
+                    }}
+                  >
+                    <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.primary }}>
+                      {feat.label}
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, fontFamily: 'var(--font-mono)', color: COLORS.text.secondary }}>
+                      <span>{formatNumber(feat.importance, 4)}</span>
+                      <span>{feat.sharePct.toFixed(1)}%</span>
+                    </div>
+                    <div style={{ height: 4, borderRadius: 999, background: COLORS.bg.dark, overflow: 'hidden' }}>
+                      <div
+                        style={{
+                          height: '100%',
+                          width: `${Math.max(4, Math.min(100, feat.sharePct))}%`,
+                          background: COLORS.primary,
+                        }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           <AiSpotSummary
             spot="calendar_summary"

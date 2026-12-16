@@ -449,7 +449,7 @@ export default function CalendarEffectsPanel({
             {monthCoverage.available && byMonth.length > 0 ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 8 }}>
                 {byMonth.map((m) => {
-                  const isLowSample = Boolean(m.low_sample) || Number(m.count ?? 0) < 30;
+                  const isLowSample = m.low_sample != null ? Boolean(m.low_sample) : (m.distinct_days != null ? m.distinct_days < 20 : false);
                   return (
                     <div
                       key={m.month}
@@ -497,7 +497,7 @@ export default function CalendarEffectsPanel({
             {seasonCoverage.available && bySeason.length > 0 ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
                 {bySeason.map((s) => {
-                  const isLowSample = Boolean(s.low_sample) || Number(s.count ?? 0) < 30;
+                  const isLowSample = s.low_sample != null ? Boolean(s.low_sample) : (s.distinct_days != null ? s.distinct_days < 45 : false);
                   return (
                     <div
                       key={s.season}

@@ -59,7 +59,8 @@ US_FEDERAL_HOLIDAYS = {
     2030: {(1, 21): "Martin Luther King Jr. Day", (2, 18): "Presidents' Day", (5, 27): "Memorial Day", (9, 2): "Labor Day", (10, 14): "Columbus Day", (11, 28): "Thanksgiving Day"},
 }
 HOLIDAY_CALENDAR_MAX_YEAR = 2030
-LOW_MONTH_SEASON_SAMPLE_ROWS = 30
+MIN_MONTH_DISTINCT_DAYS = 20
+MIN_SEASON_DISTINCT_DAYS = 45
 REGION_LABELS = {
     "other": "Auto / Global (No Regional Calendar)",
     "india": "India Festivals & National Holidays (2025–2030)",
@@ -288,6 +289,28 @@ def _season_config(region: str) -> tuple[dict[int, str], list[tuple[str, str]]]:
     return season_map, season_meta
 
 
+def _cadence_sample_thresholds(unique_dates: list[_dt.date]) -> tuple[str, int, int]:
+    """Return ``(cadence, min_month_days, min_season_days)`` for month/season low-sample checks.
+
+    On daily or hourly series (median consecutive distinct-date gap < 5 days), months covering
+    fewer than 20 distinct calendar days (or seasons covering fewer than 45 distinct days) are
+    flagged as low sample—preventing false flags on complete 28-day February while catching partial
+    months and short hourly windows. On coarse weekly (5–24 day gap) or monthly (>= 25 day gap)
+    series, timestamps represent full weeks or whole months, so coverage is evaluated by period
+    count (weekly: >= 4 dates/month and >= 9/season; monthly: >= 1 observation/month and
+    >= 3 observations/season) so monthly-cadence data is not flagged on every single month.
+    """
+    if len(unique_dates) < 2:
+        return "daily", MIN_MONTH_DISTINCT_DAYS, MIN_SEASON_DISTINCT_DAYS
+    gaps = [(unique_dates[i] - unique_dates[i - 1]).days for i in range(1, len(unique_dates))]
+    med_gap = float(np.median(gaps)) if gaps else 1.0
+    if med_gap >= 25.0:
+        return "monthly", 1, 3
+    if med_gap >= 5.0:
+        return "weekly", 4, 9
+    return "daily", MIN_MONTH_DISTINCT_DAYS, MIN_SEASON_DISTINCT_DAYS
+
+
 def compute_calendar_effects_breakdown(
     frame: pd.DataFrame,
     *,
@@ -474,20 +497,25 @@ def compute_calendar_effects_breakdown(
     # Monthly & seasonal averages from real observations (compared vs overall series mean)
     overall_mean = float(work["_target"].mean()) if total_n > 0 else None
     month_series = work["_ts"].dt.month
+    unique_dates = sorted(set(dates))
+    cadence_kind, min_month_days, min_season_days = _cadence_sample_thresholds(unique_dates)
     month_names = [
         "January", "February", "March", "April", "May", "June",
         "July", "August", "September", "October", "November", "December",
     ]
     by_month: list[dict[str, Any]] = []
     for m_idx in range(1, 13):
-        sub = work.loc[month_series == m_idx, "_target"]
+        mask_m = month_series == m_idx
+        sub = work.loc[mask_m, "_target"]
         if not sub.empty:
             st = _group_stats(sub, baseline_mean=overall_mean)
+            distinct_days_m = int(dates.loc[mask_m].nunique())
             by_month.append({
                 "month": m_idx,
                 "label": month_names[m_idx - 1],
                 "short_label": month_names[m_idx - 1][:3],
-                "low_sample": st["count"] < LOW_MONTH_SEASON_SAMPLE_ROWS,
+                "distinct_days": distinct_days_m,
+                "low_sample": distinct_days_m < min_month_days,
                 **st,
             })
     distinct_months = len(by_month)
@@ -495,6 +523,8 @@ def compute_calendar_effects_breakdown(
         "available": distinct_months >= 2,
         "distinct_months": distinct_months,
         "min_months_required": 2,
+        "cadence": cadence_kind,
+        "min_distinct_days": min_month_days,
         "message": (
             f"Monthly averages across {distinct_months} distinct months."
             if distinct_months >= 2
@@ -506,13 +536,16 @@ def compute_calendar_effects_breakdown(
     season_series = month_series.map(season_map)
     by_season: list[dict[str, Any]] = []
     for s_key, s_label in season_meta:
-        sub = work.loc[season_series == s_key, "_target"]
+        mask_s = season_series == s_key
+        sub = work.loc[mask_s, "_target"]
         if not sub.empty:
             st = _group_stats(sub, baseline_mean=overall_mean)
+            distinct_days_s = int(dates.loc[mask_s].nunique())
             by_season.append({
                 "season": s_key,
                 "label": s_label,
-                "low_sample": st["count"] < LOW_MONTH_SEASON_SAMPLE_ROWS,
+                "distinct_days": distinct_days_s,
+                "low_sample": distinct_days_s < min_season_days,
                 **st,
             })
     distinct_seasons = len(by_season)
@@ -523,6 +556,8 @@ def compute_calendar_effects_breakdown(
         "distinct_months": distinct_months,
         "min_months_required": 4,
         "min_seasons_required": 2,
+        "cadence": cadence_kind,
+        "min_distinct_days": min_season_days,
         "message": (
             f"Seasonal grouping across {distinct_seasons} seasons ({distinct_months} distinct months)."
             if season_ok

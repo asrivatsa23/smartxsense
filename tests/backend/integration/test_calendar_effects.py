@@ -159,16 +159,54 @@ def test_compute_calendar_effects_noisy_planted_uplift_within_5_pct():
     uk_season_labels = {s["season"]: s["label"] for s in res["by_season"]}
     assert uk_season_labels["spring"] == "Spring (Mar–May)"
     assert uk_season_labels["summer"] == "Summer (Jun–Aug)"
-    # Verify < 30 row months/seasons carry low_sample=True while >= 30 carry low_sample=False
+    # Verify distinct calendar days rule (< 20 days month, < 45 days season)
     by_month = {m["month"]: m for m in res["by_month"]}
-    assert by_month[1]["low_sample"] is False  # Jan has 31 rows
-    assert by_month[2]["low_sample"] is True   # Feb has 28 rows
-    assert by_month[9]["low_sample"] is True   # Sep partial (7 rows)
+    assert by_month[1]["distinct_days"] == 31
+    assert by_month[1]["low_sample"] is False  # Full Jan (>= 20 days)
+    assert by_month[2]["distinct_days"] == 28
+    assert by_month[2]["low_sample"] is False  # Complete February (28 distinct days >= 20) is NOT low sample
+    assert by_month[9]["distinct_days"] == 7
+    assert by_month[9]["low_sample"] is True   # Sep partial (7 distinct days < 20)
     by_season = {s["season"]: s for s in res["by_season"]}
     assert by_season["winter"]["low_sample"] is False
     assert by_season["spring"]["low_sample"] is False
     assert by_season["summer"]["low_sample"] is False
-    assert by_season["autumn"]["low_sample"] is True  # Only 7 Sep rows (< 30)
+    assert by_season["autumn"]["distinct_days"] == 7
+    assert by_season["autumn"]["low_sample"] is True  # Partial Autumn (7 distinct days < 45)
+
+
+def test_month_season_low_sample_handles_partial_hourly_and_monthly_cadences():
+    # Partial 10-day month on daily data -> flagged low_sample
+    daily_10d = pd.DataFrame({
+        "timestamp": pd.date_range("2026-04-01", periods=40, freq="D", tz="UTC"),
+        "sales": [100.0] * 40,
+    })
+    res_partial = compute_calendar_effects_breakdown(daily_10d, target_column="sales", region="uk")
+    by_m_partial = {m["month"]: m for m in res_partial["by_month"]}
+    assert by_m_partial[4]["distinct_days"] == 30
+    assert by_m_partial[4]["low_sample"] is False
+    assert by_m_partial[5]["distinct_days"] == 10
+    assert by_m_partial[5]["low_sample"] is True
+
+    # Hourly data covering 2 days (48 rows) must STILL be flagged low_sample (2 distinct days < 20)
+    hourly_2d = pd.DataFrame({
+        "timestamp": pd.date_range("2026-06-01", periods=48, freq="h", tz="UTC"),
+        "sales": [120.0] * 48,
+    })
+    res_h = compute_calendar_effects_breakdown(hourly_2d, target_column="sales", region="uk")
+    assert res_h["by_month"][0]["count"] == 48
+    assert res_h["by_month"][0]["distinct_days"] == 2
+    assert res_h["by_month"][0]["low_sample"] is True
+
+    # Monthly-cadence data (1 row per month for 12 months) must NOT flag every month
+    monthly_12m = pd.DataFrame({
+        "timestamp": pd.date_range("2026-01-01", periods=12, freq="MS", tz="UTC"),
+        "sales": [200.0 + i * 5.0 for i in range(12)],
+    })
+    res_m = compute_calendar_effects_breakdown(monthly_12m, target_column="sales", region="uk")
+    assert res_m["month_coverage"]["cadence"] == "monthly"
+    assert all(m["count"] == 1 and m["low_sample"] is False for m in res_m["by_month"])
+    assert all(s["low_sample"] is False for s in res_m["by_season"])
 
 
 def test_season_labels_depend_on_region_and_multi_city_flag():

@@ -6,7 +6,7 @@ All notable milestone deliverables for SmartXSense through `v1.3.1`.
 
 ### Region-Aware Season Labels, Sample Badges & Multi-City Notice (`season-labels`)
 - **Region-Dependent Season Labels (`calendar_features.py`, `CalendarEffectsPanel.jsx`):** Preserved `Winter / Summer / Monsoon / Autumn` for `india`, and switched `uk`, `us`, `other`, `custom`, and auto-detected non-India datasets to `Winter (Dec–Feb)`, `Spring (Mar–May)`, `Summer (Jun–Aug)`, and `Autumn (Sep–Nov)` across both seasonal breakdowns and engineered `season` features.
-- **Hemisphere & Low-Sample UI Clarity (`CalendarEffectsPanel.jsx`):** Added the note `"Seasons are grouped by calendar months and do not account for the southern hemisphere."` on the Month & Season card, and added `"low sample"` tags (`< 30` rows) on partial months and seasons.
+- **Hemisphere & Low-Sample UI Clarity (`CalendarEffectsPanel.jsx`, `calendar_features.py`):** Added the note `"Seasons are grouped by calendar months and do not account for the southern hemisphere."` on the Month & Season card, and switched month/season `"low sample"` badges to distinct calendar days covered (`< 20` distinct days for months and `< 45` distinct days for seasons on daily/hourly series, with cadence-aware thresholds for weekly/monthly data) while continuing to display `n` rows.
 - **Multi-City `All Geographies` Caveat:** Added `"Combined across cities with different amounts of data. Pick a single city for a more reliable pattern."` beneath multi-city `All Geographies` scope headers, plus season-label claim checks (`wrong_season_label_for_region`) in `llm_service.py` and resolved the two `v1.3.0` known limitations.
 
 ## [1.3.0] — 2026-12-16

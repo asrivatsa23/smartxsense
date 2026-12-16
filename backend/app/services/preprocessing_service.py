@@ -13,7 +13,11 @@ from sqlalchemy.exc import SQLAlchemyError
 from ml_engine.features.artifacts import materialize_forecasting_features
 from ml_engine.features.common import FeatureEngineeringError
 from ml_engine.preprocessing.cleaner import PreprocessingError
-from ml_engine.preprocessing.calendar_features import SUPPORTED_REGIONS
+from ml_engine.preprocessing.calendar_features import (
+    SUPPORTED_REGIONS,
+    compute_calendar_effects_breakdown,
+    parse_custom_holiday_records,
+)
 from ml_engine.preprocessing.domain import preprocess_frame
 from ml_engine.splitting.time_series import TimeSeriesSplitError
 
@@ -37,6 +41,7 @@ def _options(payload: object) -> dict:
     # Default True: connect upload flow to existing forecasting feature pipeline.
     generate_forecast_features = body.get("generate_forecast_features", True)
     dataset_region = str(body.get("dataset_region", "other")).lower().strip()
+    raw_custom_holidays = body.get("custom_holidays")
     target = body.get("target")
     time_column = body.get("time_column")
     column_mapping = body.get("column_mapping")
@@ -52,13 +57,18 @@ def _options(payload: object) -> dict:
             errors={"generate_forecast_features": ["Must be a boolean."]},
         )
     if dataset_region not in SUPPORTED_REGIONS:
-        raise DatasetError("Invalid preprocessing parameters", errors={"dataset_region": ["Must be India, UK, or Other."]})
+        raise DatasetError("Invalid preprocessing parameters", errors={"dataset_region": ["Must be India, UK, US, Custom, or Other."]})
+    try:
+        custom_holidays = parse_custom_holiday_records(raw_custom_holidays)
+    except (ValueError, TypeError) as exc:
+        raise DatasetError(str(exc), 400, {"custom_holidays": [str(exc)], "reason_code": "INVALID_CUSTOM_HOLIDAYS"}, reason_code="INVALID_CUSTOM_HOLIDAYS") from exc
     return {
         "imputation": imputation,
         "scaler": scaler,
         "outlier_method": outlier_method,
         "generate_forecast_features": generate_forecast_features,
         "dataset_region": dataset_region,
+        "custom_holidays": custom_holidays,
         "target": str(target).strip() if target else None,
         "time_column": str(time_column).strip() if time_column else None,
         "column_mapping": column_mapping if isinstance(column_mapping, dict) else None,
@@ -161,6 +171,7 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
             adapted_frame,
             dataset.domain,
             region=options["dataset_region"],
+            custom_holidays=options["custom_holidays"],
             target=eff_target,
             time_column=eff_time,
         )
@@ -215,6 +226,25 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
                 artifact_id=preprocessing_id,
             )
             features_dir_path = Path(materialized["features_dir"])
+            try:
+                (features_dir_path / "calendar_metadata.json").write_text(
+                    json.dumps(
+                        {
+                            "region": options["dataset_region"],
+                            "custom_holidays": options["custom_holidays"],
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+            except OSError:
+                pass
+            calendar_effects = compute_calendar_effects_breakdown(
+                processed_frame,
+                target_column=schema_res.canonical_target,
+                region=options["dataset_region"],
+                custom_holidays=options["custom_holidays"],
+            )
             relative_features = _safe_relative_path(features_dir_path)
             from ml_engine.models.applicability import assess_model_applicability
             applicability_report = assess_model_applicability(features_dir_path, domain=dataset.domain)
@@ -232,6 +262,9 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
                 "canonical_target": schema_res.canonical_target,
                 "time_column": schema_res.time_column,
                 "column_mapping": schema_res.canonical_mapping,
+                "dataset_region": options["dataset_region"],
+                "custom_holidays": options["custom_holidays"],
+                "calendar_effects": calendar_effects,
             }
             preprocessing_summary = {
                 "raw_rows": raw_rows_count,
@@ -259,6 +292,8 @@ def preprocess_dataset(dataset: Dataset, payload: object) -> tuple[DatasetPrepro
                 "canonical_target": schema_res.canonical_target,
                 "time_column": schema_res.time_column,
                 "column_mapping": schema_res.canonical_mapping,
+                "dataset_region": options["dataset_region"],
+                "custom_holidays": options["custom_holidays"],
                 "summary": preprocessing_summary,
             }
         except (FeatureEngineeringError, TimeSeriesSplitError, ValueError, OSError) as exc:

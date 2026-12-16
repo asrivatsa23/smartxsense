@@ -69,3 +69,7 @@ temp/
 # OS
 .DS_Store
 Thumbs.db
+
+# File locks (local and temporary feature directory locks)
+*.lock
+.*.lock

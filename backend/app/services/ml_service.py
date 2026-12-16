@@ -513,6 +513,17 @@ def resolve_dynamic_features_and_context(payload: dict[str, Any]) -> tuple[Path,
     location = payload.get("location")
     geo_filters = payload.get("geo_filters")
     features_dir_input = payload.get("features_dir")
+    raw_region = payload.get("dataset_region") or payload.get("region")
+    raw_custom_holidays = payload.get("custom_holidays")
+
+    from ml_engine.preprocessing.calendar_features import SUPPORTED_REGIONS, parse_custom_holiday_records
+    req_region = str(raw_region).strip().lower() if raw_region and str(raw_region).strip().lower() != "auto" else None
+    if req_region is not None and req_region not in SUPPORTED_REGIONS:
+        raise MLError("Parameter 'dataset_region' must be one of: india, uk, us, custom, other", code=400)
+    try:
+        req_custom_holidays = parse_custom_holiday_records(raw_custom_holidays) if raw_custom_holidays else None
+    except (ValueError, TypeError) as exc:
+        raise MLError(str(exc), code=400, data={"reason_code": "INVALID_CUSTOM_HOLIDAYS"}) from exc
 
     clean_loc = str(location).strip() if not _is_no_filter_val(location) else None
     valid_filters: dict[str, str] = {}
@@ -532,15 +543,25 @@ def resolve_dynamic_features_and_context(payload: dict[str, Any]) -> tuple[Path,
             ds_obj = None
 
     if ds_obj is not None and not isinstance(ds_obj, dict):
-        if not target and hasattr(ds_obj, "preprocessing_runs") and ds_obj.preprocessing_runs:
+        saved_region = "other"
+        saved_custom_holidays: list[dict[str, str]] = []
+        if hasattr(ds_obj, "preprocessing_runs") and ds_obj.preprocessing_runs:
             try:
                 import json
                 latest_prep = ds_obj.preprocessing_runs[-1]
                 if latest_prep and latest_prep.lags_generated_json:
                     lags_meta = json.loads(latest_prep.lags_generated_json)
-                    target = lags_meta.get("target") or lags_meta.get("canonical_target")
+                    if not target:
+                        target = lags_meta.get("target") or lags_meta.get("canonical_target")
+                    if lags_meta.get("dataset_region") in SUPPORTED_REGIONS:
+                        saved_region = str(lags_meta["dataset_region"])
+                    if isinstance(lags_meta.get("custom_holidays"), list):
+                        saved_custom_holidays = lags_meta["custom_holidays"]
             except (json.JSONDecodeError, TypeError, AttributeError) as err:
                 logger.warning("Failed parsing lags_generated_json for dataset %s: %s", dataset_id, err)
+
+        eff_region = req_region if req_region is not None else saved_region
+        eff_custom_holidays = req_custom_holidays if req_custom_holidays is not None else saved_custom_holidays
 
         path = managed_upload_path(ds_obj)
         frame = _read_dataset(path, _extension(ds_obj.filename))
@@ -563,6 +584,8 @@ def resolve_dynamic_features_and_context(payload: dict[str, Any]) -> tuple[Path,
                 geo_filters=valid_filters if valid_filters else None,
                 location=clean_loc,
                 dataset_id=ds_obj.dataset_id,
+                region=eff_region,
+                custom_holidays=eff_custom_holidays,
             )
         except DynamicPrepError as err:
             if "[INSUFFICIENT_HISTORY]" in str(err) or "too small for time-series split" in str(err):
@@ -606,6 +629,8 @@ def resolve_dynamic_features_and_context(payload: dict[str, Any]) -> tuple[Path,
             "aggregation_disabled_reason": prep_res.get("aggregation_disabled_reason", ""),
             "coverage_meta": prep_res.get("coverage_meta", {}),
             "is_multiseries": prep_res.get("is_multiseries", False),
+            "calendar_region": eff_region,
+            "custom_holidays": eff_custom_holidays,
         }
         return resolved_dir, ctx
 
@@ -681,6 +706,8 @@ def resolve_dynamic_features_and_context(payload: dict[str, Any]) -> tuple[Path,
             "aggregation_disabled_reason": "",
             "coverage_meta": {},
             "is_multiseries": False,
+            "calendar_region": req_region or "india",
+            "custom_holidays": req_custom_holidays or [],
         }
         return resolved_dir, ctx
 
@@ -1068,6 +1095,29 @@ def forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
             res["unit_label"] = dataset_ctx.get("unit_label", "")
         from ml_engine.evaluation.metrics import compute_forecast_confidence
         res["confidence"] = compute_forecast_confidence(res.get("validation_metrics"))
+        try:
+            import pandas as _pd
+            from ml_engine.preprocessing.calendar_features import compute_calendar_effects_breakdown
+
+            split_frames = [
+                _pd.read_parquet(features_dir / fname)
+                for fname in ("train.parquet", "validation.parquet", "test.parquet")
+                if (features_dir / fname).exists()
+            ]
+            combined_cal_df = _pd.concat(split_frames, ignore_index=True) if split_frames else _pd.DataFrame()
+            cal_region = str(
+                payload.get("dataset_region")
+                or dataset_ctx.get("calendar_region")
+                or ("india" if str(dataset_ctx.get("dataset_id") or "").startswith("demo_") else "other")
+            ).lower().strip()
+            res["calendar_effects"] = compute_calendar_effects_breakdown(
+                combined_cal_df,
+                target_column=target,
+                region=cal_region,
+                custom_holidays=payload.get("custom_holidays") or dataset_ctx.get("custom_holidays"),
+            )
+        except Exception as cal_err:
+            logger.debug("Calendar effects attachment skipped: %s", cal_err)
         if "comp_res" in locals() and isinstance(comp_res, dict):
             res["validation_benchmark"] = comp_res
         else:
@@ -1534,12 +1584,22 @@ def future_forecast_service(payload: dict[str, Any]) -> dict[str, Any]:
             force_retrain=force_retrain,
             horizon=horizon,
         )
+        raw_fut_region = payload.get("dataset_region") or payload.get("region")
+        if raw_fut_region and str(raw_fut_region).strip().lower() != "auto":
+            cal_region = str(raw_fut_region).strip().lower()
+        else:
+            cal_region = str(dataset_ctx.get("calendar_region") or "").strip().lower() or None
+        cal_custom = payload.get("custom_holidays")
+        if cal_custom is None:
+            cal_custom = dataset_ctx.get("custom_holidays")
         result = generate_future_forecast(
             model=model,
             model_key=model_name,
             domain=domain,
             features_dir=features_dir,
             horizon=horizon,
+            region=cal_region,
+            custom_holidays=cal_custom,
         )
         # Fit split conformal intervals strictly on validation residuals (never test/training)
         try:
@@ -2484,6 +2544,65 @@ def explain_service(payload: dict[str, Any]) -> dict[str, Any]:
             code=400,
             reason_code="EXPLAINABILITY_FAILED",
         ) from exc
+
+
+def calendar_effects_service(payload: dict[str, Any]) -> dict[str, Any]:
+    """Compute real weekday / weekend / holiday breakdown and sample sizes for the active scope."""
+    import pandas as _pd
+    from ml_engine.preprocessing.calendar_features import (
+        HOLIDAY_CALENDAR_MAX_YEAR,
+        REGION_LABELS,
+        SUPPORTED_REGIONS,
+        compute_calendar_effects_breakdown,
+    )
+
+    if not isinstance(payload, dict):
+        raise MLError("Invalid JSON request body")
+
+    domain = str(payload.get("domain") or "retail").lower().strip()
+    if domain not in DOMAIN_TARGET_MAP:
+        raise MLError(f"Invalid domain '{domain}'. Supported: {list(DOMAIN_TARGET_MAP.keys())}")
+
+    features_dir, dataset_ctx = resolve_dynamic_features_and_context(payload)
+    target = DOMAIN_TARGET_MAP[domain]
+
+    frames = [
+        _pd.read_parquet(features_dir / fname)
+        for fname in ("train.parquet", "validation.parquet", "test.parquet")
+        if (features_dir / fname).exists()
+    ]
+    combined_df = _pd.concat(frames, ignore_index=True) if frames else _pd.DataFrame()
+
+    raw_region = payload.get("dataset_region") or payload.get("region")
+    if raw_region and str(raw_region).strip().lower() != "auto":
+        cal_region = str(raw_region).strip().lower()
+    else:
+        cal_region = str(
+            dataset_ctx.get("calendar_region")
+            or ("india" if str(dataset_ctx.get("dataset_id") or "").startswith("demo_") else "other")
+        ).strip().lower()
+    if cal_region not in SUPPORTED_REGIONS:
+        cal_region = "other"
+
+    custom_holidays = payload.get("custom_holidays")
+    if custom_holidays is None:
+        custom_holidays = dataset_ctx.get("custom_holidays")
+
+    breakdown = compute_calendar_effects_breakdown(
+        combined_df,
+        target_column=target,
+        region=cal_region,
+        custom_holidays=custom_holidays,
+    )
+    breakdown["domain"] = domain
+    breakdown["target"] = dataset_ctx.get("target") or target
+    breakdown["dataset_context"] = dataset_ctx
+    breakdown["max_calendar_year"] = HOLIDAY_CALENDAR_MAX_YEAR
+    breakdown["supported_regions"] = [
+        {"id": key, "label": REGION_LABELS[key]}
+        for key in ("other", "india", "uk", "us", "custom")
+    ]
+    return breakdown
 
 
 def list_history_service(

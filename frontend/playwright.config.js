@@ -21,6 +21,7 @@ const PYTHON_CMD = resolvePythonExecutable();
 export default defineConfig({
   testDir: './e2e',
   timeout: 360_000,
+  globalTimeout: process.env.CI ? 15 * 60_000 : 20 * 60_000,
   expect: {
     timeout: 25_000,
   },

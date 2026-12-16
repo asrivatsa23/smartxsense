@@ -87,6 +87,57 @@ def _resolve_model_feature_names(model_key: str, model: Any, train_df: pd.DataFr
     return names
 
 
+_DAY_LABELS = [
+    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
+]
+_MONTH_LABELS = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+]
+
+
+def _whatif_input_spec(col: str, is_binary: bool) -> tuple[str, list[dict[str, Any]] | None]:
+    """Return UI control metadata (``input_type``, ``options``) for an editable feature."""
+    low = col.lower().strip()
+    if low == "is_weekend":
+        return "toggle", [
+            {"value": 0, "label": "Weekday (0)"},
+            {"value": 1, "label": "Weekend (1)"},
+        ]
+    if low == "payday_week":
+        return "toggle", [
+            {"value": 0, "label": "Regular Week (0)"},
+            {"value": 1, "label": "Payday Week (1)"},
+        ]
+    if low in ("holiday", "holiday_flag", "is_holiday", "festival_flag", "is_festival", "festival_period") or "holiday" in low or "festival" in low:
+        if is_binary:
+            return "toggle", [
+                {"value": 0, "label": "Non-Holiday (0)"},
+                {"value": 1, "label": "Holiday / Festival (1)"},
+            ]
+    if is_binary and ("promo" in low or "promotion" in low):
+        return "toggle", [
+            {"value": 0, "label": "No Promotion (0)"},
+            {"value": 1, "label": "Promotion Active (1)"},
+        ]
+    if is_binary:
+        return "toggle", [
+            {"value": 0, "label": "Off (0)"},
+            {"value": 1, "label": "On (1)"},
+        ]
+    if low == "day_of_week":
+        return "select", [{"value": idx, "label": f"{name} ({idx})"} for idx, name in enumerate(_DAY_LABELS)]
+    if low == "month":
+        return "select", [{"value": idx + 1, "label": f"{name} ({idx + 1})"} for idx, name in enumerate(_MONTH_LABELS)]
+    if low == "quarter":
+        return "select", [{"value": q, "label": f"Q{q} ({q})"} for q in range(1, 5)]
+    if low == "hour":
+        return "select", [{"value": h, "label": f"{h:02d}:00 ({h})"} for h in range(24)]
+    if low == "week_of_month":
+        return "select", [{"value": w, "label": f"Week {w} ({w})"} for w in range(1, 6)]
+    return "number", None
+
+
 def list_editable_whatif_features(
     frame: pd.DataFrame,
     model_feature_names: Sequence[str],
@@ -108,6 +159,7 @@ def list_editable_whatif_features(
         is_binary = len(unique_vals) <= 2 and unique_vals.issubset({0.0, 1.0})
         category = _feature_category(col)
         label = _PLAIN_LABELS.get(col.lower().strip(), col.replace("_", " ").title())
+        input_type, options = _whatif_input_spec(col, bool(is_binary))
         items.append({
             "name": col,
             "label": label,
@@ -116,6 +168,8 @@ def list_editable_whatif_features(
             "min": round(float(series.min()), 4),
             "max": round(float(series.max()), 4),
             "is_binary": bool(is_binary),
+            "input_type": input_type,
+            "options": options,
         })
 
     # Prioritize exogenous -> calendar -> history so interactive pickers show promo/price/weather first

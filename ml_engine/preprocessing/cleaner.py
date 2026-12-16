@@ -29,7 +29,12 @@ def clean_timestamp_and_target(frame: pd.DataFrame, target: str) -> tuple[pd.Dat
     return result, before - len(result)
 
 
-def add_calendar_features(frame: pd.DataFrame, *, region: str = "other") -> tuple[pd.DataFrame, list[str]]:
+def add_calendar_features(
+    frame: pd.DataFrame,
+    *,
+    region: str = "other",
+    custom_holidays=None,
+) -> tuple[pd.DataFrame, list[str]]:
     """Create deterministic calendar features only; no lag or rolling values."""
     result = frame.copy()
     timestamp = result["timestamp"].dt
@@ -43,7 +48,7 @@ def add_calendar_features(frame: pd.DataFrame, *, region: str = "other") -> tupl
     if timestamp.hour.nunique() > 1 or (timestamp.hour != 0).any():
         result["hour"] = timestamp.hour
         features.append("hour")
-    result, region_features = add_region_calendar_features(result, region=region)
+    result, region_features = add_region_calendar_features(result, region=region, custom_holidays=custom_holidays)
     features.extend(region_features)
     # Parquet represents timezone-aware values consistently; retaining UTC
     # eliminates ambiguous local timestamps from mixed source files.

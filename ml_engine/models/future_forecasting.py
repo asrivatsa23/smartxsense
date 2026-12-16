@@ -27,6 +27,7 @@ LOCF is intentional, tested, and disclosed in API metadata under
 from __future__ import annotations
 
 import warnings
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -191,7 +192,13 @@ def load_chronological_history(features_dir, target_column: str) -> pd.DataFrame
     return history
 
 
-def _calendar_features_for_timestamp(ts: pd.Timestamp, domain: str, *, region: str = "other") -> dict[str, Any]:
+def _calendar_features_for_timestamp(
+    ts: pd.Timestamp,
+    domain: str,
+    *,
+    region: str = "other",
+    custom_holidays: Any = None,
+) -> dict[str, Any]:
     ts = pd.Timestamp(ts)
     if ts.tzinfo is None:
         ts = ts.tz_localize("UTC")
@@ -211,8 +218,12 @@ def _calendar_features_for_timestamp(ts: pd.Timestamp, domain: str, *, region: s
     if domain == "retail":
         values["week_of_month"] = int(((ts.day - 1) // 7) + 1)
     # Reuse the preprocessing calendar feature generator so future rows match
-    # the selected dataset's regional calendar without a parallel pipeline.
-    calendar_frame, _ = add_region_calendar_features(pd.DataFrame({"timestamp": [ts]}), region=region)
+    # the selected dataset's regional/custom calendar without a parallel pipeline.
+    calendar_frame, _ = add_region_calendar_features(
+        pd.DataFrame({"timestamp": [ts]}),
+        region=region,
+        custom_holidays=custom_holidays,
+    )
     values.update({key: value for key, value in calendar_frame.iloc[0].to_dict().items() if key != "timestamp"})
     values["calendar_region"] = region
     return values
@@ -247,13 +258,36 @@ def _lag_rolling_from_history(
     return values
 
 
-def _detect_calendar_region(base: dict[str, Any], history_df: pd.DataFrame) -> str:
+def _load_calendar_metadata(features_dir: Any = None) -> dict[str, Any]:
+    if not features_dir:
+        return {"region": "other", "custom_holidays": []}
+    import json as _json
+    meta_path = Path(features_dir) / "calendar_metadata.json"
+    if meta_path.exists():
+        try:
+            data = _json.loads(meta_path.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except (OSError, ValueError):
+            pass
+    return {"region": "other", "custom_holidays": []}
+
+
+def _detect_calendar_region(base: dict[str, Any], history_df: pd.DataFrame, metadata: dict[str, Any] | None = None) -> str:
+    if metadata:
+        meta_region = str(metadata.get("region") or "").strip().lower()
+        if meta_region in ("india", "uk", "us", "custom", "other") and meta_region != "other":
+            return meta_region
     declared = base.get("calendar_region")
-    if declared and str(declared).strip().lower() in ("india", "uk", "other"):
+    if declared and str(declared).strip().lower() in ("india", "uk", "us", "custom", "other"):
         return str(declared).strip().lower()
     country = str(base.get("country") or "").strip().lower()
     if country == "india":
         return "india"
+    if country in ("uk", "united kingdom", "great britain", "england"):
+        return "uk"
+    if country in ("us", "usa", "united states"):
+        return "us"
     state = str(base.get("state") or "").strip().lower()
     if state in {"maharashtra", "delhi", "karnataka", "tamil nadu", "gujarat", "uttar pradesh", "west bengal", "rajasthan"}:
         return "india"
@@ -264,14 +298,24 @@ def _detect_calendar_region(base: dict[str, Any], history_df: pd.DataFrame) -> s
     return "other"
 
 
-def _collect_festival_dates(history_df: pd.DataFrame, region: str) -> tuple[set[Any], dict[tuple[int, int], str]]:
-    """Collect all known historical festival dates and future regional festival dates."""
+def _collect_festival_dates(
+    history_df: pd.DataFrame,
+    region: str,
+    custom_holidays: Any = None,
+) -> tuple[set[Any], dict[tuple[int, int], str], dict[Any, str]]:
+    """Collect all known historical festival dates and future regional/custom holiday dates."""
+    from ml_engine.preprocessing.calendar_features import (
+        normalize_custom_holiday_map,
+        resolve_holidays_for_year,
+    )
+
     fest_dates: set[Any] = set()
     named_festivals: dict[tuple[int, int], str] = {}
+    dataset_holidays: dict[Any, str] = {}
 
-    # 1. Historical festival dates from dataset
+    # 1. Historical holiday/festival dates from dataset
     matched_col = None
-    for cand in ("festival_flag", "is_festival", "holiday_flag", "is_holiday"):
+    for cand in ("festival_flag", "is_festival", "holiday_flag", "is_holiday", "holiday"):
         if cand in history_df.columns:
             matched_col = cand
             break
@@ -279,36 +323,34 @@ def _collect_festival_dates(history_df: pd.DataFrame, region: str) -> tuple[set[
     if matched_col and "timestamp" in history_df.columns:
         ts_series = pd.to_datetime(history_df["timestamp"], errors="coerce", utc=True)
         fest_series = pd.to_numeric(history_df[matched_col], errors="coerce").fillna(0)
+        name_col = next((c for c in ("festival_name", "holiday_name") if c in history_df.columns), None)
+        active_rows = history_df.loc[fest_series == 1]
         active_dates = ts_series.loc[fest_series == 1].dt.date.dropna()
         fest_dates.update(active_dates)
+        if name_col:
+            for dt_v, nm in zip(active_dates, active_rows[name_col].tolist()):
+                if nm is not None and str(nm).strip() and str(nm).lower() != "nan":
+                    dataset_holidays[dt_v] = str(nm).strip()
+                    named_festivals[(dt_v.month, dt_v.day)] = str(nm).strip()
 
-    # 2. Regional calendar dates for future periods if region is known
-    if region == "india":
-        from ml_engine.preprocessing.calendar_features import _INDIA_FIXED, INDIA_FESTIVALS
-        years = {ts.year for ts in pd.to_datetime(history_df["timestamp"], errors="coerce", utc=True).dropna()}
-        if years:
-            max_year = max(years)
-            years.update(range(min(years), max_year + 3))
-        else:
-            years = {2024, 2025, 2026, 2027}
+    # 2. Regional + custom calendar dates for historical and future years (including up to 2030)
+    years = {ts.year for ts in pd.to_datetime(history_df["timestamp"], errors="coerce", utc=True).dropna()}
+    if years:
+        max_year = max(years)
+        years.update(range(min(years), max(max_year + 4, 2031)))
+    else:
+        years = set(range(2025, 2031))
 
-        for y in years:
-            for (m, d), name in _INDIA_FIXED.items():
-                try:
-                    dt = pd.Timestamp(year=y, month=m, day=d).date()
-                    fest_dates.add(dt)
-                    named_festivals[(m, d)] = name
-                except Exception:
-                    pass
-            for (m, d), name in INDIA_FESTIVALS.get(y, {}).items():
-                try:
-                    dt = pd.Timestamp(year=y, month=m, day=d).date()
-                    fest_dates.add(dt)
-                    named_festivals[(m, d)] = name
-                except Exception:
-                    pass
+    for y in years:
+        for dt_val, (name, _src) in resolve_holidays_for_year(y, region=region, custom_holidays=custom_holidays).items():
+            fest_dates.add(dt_val)
+            named_festivals[(dt_val.month, dt_val.day)] = name
 
-    return fest_dates, named_festivals
+    for dt_val, name in normalize_custom_holiday_map(custom_holidays).items():
+        fest_dates.add(dt_val)
+        named_festivals[(dt_val.month, dt_val.day)] = name
+
+    return fest_dates, named_festivals, dataset_holidays
 
 
 def _compute_festival_distance(dt: Any, fest_dates: set[Any]) -> float:
@@ -359,7 +401,7 @@ def build_future_feature_frame(
 
     base = history_df.iloc[-1].to_dict()
     region = _detect_calendar_region(base, history_df)
-    fest_dates, named_festivals = _collect_festival_dates(history_df, region)
+    fest_dates, named_festivals, _ = _collect_festival_dates(history_df, region)
     target_history = [float(v) for v in history_df[target_column].astype(float).tolist()]
 
     has_ewma = "ewma_3" in history_df.columns
@@ -460,6 +502,8 @@ def recursive_tabular_future_forecast(
     domain: str,
     target_column: str,
     horizon: int,
+    region: str | None = None,
+    custom_holidays: Any = None,
 ) -> list[dict[str, Any]]:
     """Recursive one-step-ahead future forecasts for RF / XGBoost."""
     domain = domain.lower().strip()
@@ -468,8 +512,8 @@ def recursive_tabular_future_forecast(
     offset = pd.tseries.frequencies.to_offset(freq)
 
     base = history_df.iloc[-1].to_dict()
-    region = _detect_calendar_region(base, history_df)
-    fest_dates, named_festivals = _collect_festival_dates(history_df, region)
+    eff_region = region if region and str(region).strip().lower() in ("india", "uk", "us", "custom", "other") else _detect_calendar_region(base, history_df)
+    fest_dates, named_festivals, _ = _collect_festival_dates(history_df, eff_region, custom_holidays=custom_holidays)
     target_history = [float(v) for v in history_df[target_column].astype(float).tolist()]
 
     has_ewma = "ewma_3" in history_df.columns
@@ -523,7 +567,7 @@ def recursive_tabular_future_forecast(
         current_date = current_ts.date()
         row = dict(base)
         row["timestamp"] = current_ts
-        row.update(_calendar_features_for_timestamp(current_ts, domain, region=region))
+        row.update(_calendar_features_for_timestamp(current_ts, domain, region=eff_region, custom_holidays=custom_holidays))
         row.update(_lag_rolling_from_history(target_history, domain=domain))
         row[target_column] = np.nan
 
@@ -692,6 +736,8 @@ def hybrid_future_forecast(
     target_column: str,
     horizon: int,
     domain: str = "electricity",
+    region: str | None = None,
+    custom_holidays: Any = None,
 ) -> list[dict[str, Any]]:
     domain_norm = domain.strip().lower() if domain else "electricity"
     if domain_norm not in DOMAIN_FREQUENCY:
@@ -746,6 +792,8 @@ def hybrid_future_forecast(
                 domain=domain_norm,
                 target_column=target_column,
                 horizon=horizon,
+                region=region,
+                custom_holidays=custom_holidays,
             )
         component_future_preds[comp] = preds
 
@@ -791,6 +839,8 @@ def generate_future_forecast(
     domain: str,
     features_dir,
     horizon: int,
+    region: str | None = None,
+    custom_holidays: Any = None,
 ) -> dict[str, Any]:
     """Generate a future forecast payload from a fitted model and feature splits."""
     domain = domain.lower().strip()
@@ -803,6 +853,12 @@ def generate_future_forecast(
     target_column = DOMAIN_TARGET_MAP[domain]
     history_df = load_chronological_history(features_dir, target_column)
     last_historical_timestamp = pd.Timestamp(history_df["timestamp"].iloc[-1]).isoformat()
+    cal_meta = _load_calendar_metadata(features_dir)
+    if region and str(region).strip().lower() in ("india", "uk", "us", "custom", "other"):
+        cal_region = str(region).strip().lower()
+    else:
+        cal_region = _detect_calendar_region(history_df.iloc[-1].to_dict(), history_df, metadata=cal_meta)
+    eff_custom_holidays = custom_holidays if custom_holidays is not None else (cal_meta.get("custom_holidays") or [])
 
     if model_key in ("arima", "sarima"):
         predictions = arima_future_forecast(
@@ -820,6 +876,8 @@ def generate_future_forecast(
             target_column=target_column,
             horizon=horizon,
             domain=domain,
+            region=cal_region,
+            custom_holidays=eff_custom_holidays,
         )
         exogenous_policy = (
             "last_observation_carried_forward"
@@ -833,6 +891,8 @@ def generate_future_forecast(
             domain=domain,
             target_column=target_column,
             horizon=horizon,
+            region=cal_region,
+            custom_holidays=eff_custom_holidays,
         )
         exogenous_policy = (
             "last_observation_carried_forward"
@@ -855,6 +915,26 @@ def generate_future_forecast(
     if not (timestamps[0] > pd.Timestamp(history_df["timestamp"].iloc[-1])):
         raise FutureForecastError("First future timestamp must follow the last historical timestamp")
 
+    from ml_engine.preprocessing.calendar_features import list_holidays_in_range
+
+    _, _, dataset_holidays = _collect_festival_dates(history_df, cal_region, custom_holidays=eff_custom_holidays)
+    raw_upcoming = list_holidays_in_range(
+        timestamps[0],
+        timestamps[-1],
+        region=cal_region,
+        custom_holidays=eff_custom_holidays,
+        dataset_holidays=dataset_holidays,
+    )
+    ts_by_date: dict[str, str] = {}
+    for p in predictions:
+        d_iso = pd.Timestamp(p["timestamp"]).date().isoformat()
+        ts_by_date.setdefault(d_iso, p["timestamp"])
+    upcoming_holidays = [
+        {**h, "timestamp": ts_by_date.get(h["date"], h["date"])}
+        for h in raw_upcoming
+        if h["date"] in ts_by_date
+    ]
+
     return {
         "forecast_type": "future",
         "domain": domain,
@@ -866,4 +946,6 @@ def generate_future_forecast(
         "exogenous_policy": exogenous_policy,
         "predictions": predictions,
         "prediction_count": len(predictions),
+        "calendar_region": cal_region,
+        "upcoming_holidays": upcoming_holidays,
     }

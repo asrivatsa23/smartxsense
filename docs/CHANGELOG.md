@@ -1,6 +1,20 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.2.0`.
+All notable milestone deliverables for SmartXSense through `v1.3.0`.
+
+## [1.3.0] — 2026-12-16
+
+### Calendar & Holiday Effects, Custom Calendars & Feature Locking (`PR #17`)
+- **Calendar & Holiday Effects Panel (`CalendarEffectsPanel.jsx`, `calendar_features.py`):** Added a real-data descriptive breakdown panel covering weekday patterns (Mon–Sun), weekday vs. weekend, holiday vs. normal baseline, monthly & meteorological seasonal averages (`month_coverage` / `season_coverage` with `"Not enough data"` notices on short spans), and an embedded SHAP **Model Calendar Importance** view (`explainData`).
+- **Distinct-Date Sample Rule (Threshold `5`):** Evaluates holiday reliability by distinct holiday dates rather than row count (`0` dates = none, `1–4` distinct dates = low-sample notice, `>= 5` distinct dates = ok), showing both row counts and distinct dates across UI, API, and AI summaries.
+- **Holiday Regions & Custom Holiday Upload (`2025–2030`):** Extended offline deterministic holiday tables (`UK_BANK_HOLIDAYS`, `INDIA_FESTIVALS`, `US_FEDERAL_HOLIDAYS`) through `2030` (`HOLIDAY_CALENDAR_MAX_YEAR = 2030`), added `dataset_region` selection (`india`, `uk`, `us`, `other`, `custom`, `auto`), and added `POST /api/v1/datasets/<dataset_id>/holidays` for custom CSV/JSON holiday calendars.
+- **Upcoming-Holiday Markers on Future Forecasts:** Attached `calendar_region` and `upcoming_holidays` in `generate_future_forecast` and rendered labeled Recharts `ReferenceLine` vertical markers and holiday chips on Future Forecast charts (`ForecastChartsPanel.jsx`).
+- **Calendar What-If Controls & `calendar_summary` AI Spot:** Rendered binary calendar/promo/holiday flags as toggle buttons and discrete calendar slots (`day_of_week`, `month`, `quarter`, `hour`, `week_of_month`) as labeled dropdowns in `whatif.py` and `WhatIfScenarioPanel.jsx`; added grounded `calendar_summary` AI spot with non-causal, unmatched-holiday, wrong-region, zero-holiday, and distinct-date-count claim checks (`llm_service.py`).
+- **Reentrant Feature Lock & Gitignore:** Replaced per-directory lock with cross-platform reentrant `feature_dir_lock` (`RLock` + `filelock.FileLock` + `FeatureLockTimeoutError`) covering stale-lock recovery and multi-thread concurrency, added `pytest-timeout` and Playwright `globalTimeout`, and added `*.lock` / `.*.lock` to `.gitignore`.
+
+#### Known limitations
+- Meteorological season labels (`Winter`, `Summer`, `Monsoon`, `Autumn`) use India-style season groupings for all regions.
+- Selecting `All Geographies` on multi-city datasets (such as `demo_retail`) aggregates across cities that have uneven historical row counts and date spans.
 
 ## [1.2.0] — 2026-12-08
 

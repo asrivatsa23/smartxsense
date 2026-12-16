@@ -25,6 +25,7 @@ from ml_engine.preprocessing.calendar_features import (  # noqa: E402
     INDIA_FESTIVALS,
     UK_BANK_HOLIDAYS,
     US_FEDERAL_HOLIDAYS,
+    add_region_calendar_features,
     compute_calendar_effects_breakdown,
     list_holidays_in_range,
     parse_custom_holiday_records,
@@ -154,6 +155,46 @@ def test_compute_calendar_effects_noisy_planted_uplift_within_5_pct():
     assert res["season_coverage"]["available"] is True
     assert abs(res["segments"]["weekend"]["uplift_vs_weekday_pct"] - 25.0) <= 5.0
     assert abs(res["segments"]["holiday"]["uplift_vs_weekday_pct"] - 60.0) <= 5.0
+    assert res["season_scheme"] == "standard"
+    uk_season_labels = {s["season"]: s["label"] for s in res["by_season"]}
+    assert uk_season_labels["spring"] == "Spring (Mar–May)"
+    assert uk_season_labels["summer"] == "Summer (Jun–Aug)"
+    # Verify < 30 row months/seasons carry low_sample=True while >= 30 carry low_sample=False
+    by_month = {m["month"]: m for m in res["by_month"]}
+    assert by_month[1]["low_sample"] is False  # Jan has 31 rows
+    assert by_month[2]["low_sample"] is True   # Feb has 28 rows
+    assert by_month[9]["low_sample"] is True   # Sep partial (7 rows)
+    by_season = {s["season"]: s for s in res["by_season"]}
+    assert by_season["winter"]["low_sample"] is False
+    assert by_season["spring"]["low_sample"] is False
+    assert by_season["summer"]["low_sample"] is False
+    assert by_season["autumn"]["low_sample"] is True  # Only 7 Sep rows (< 30)
+
+
+def test_season_labels_depend_on_region_and_multi_city_flag():
+    dates = pd.date_range("2026-01-01", periods=250, freq="D", tz="UTC")
+    df_multi = pd.DataFrame({
+        "timestamp": dates,
+        "sales": [200.0 + (i % 9) * 5.0 for i in range(len(dates))],
+        "city": ["Delhi" if i % 2 == 0 else "Mumbai" for i in range(len(dates))],
+    })
+    res_in = compute_calendar_effects_breakdown(df_multi, target_column="sales", region="india")
+    assert res_in["season_scheme"] == "india"
+    assert res_in["is_multi_geography"] is True
+    assert {s["label"] for s in res_in["by_season"]} == {
+        "Winter (Dec–Feb)", "Summer (Mar–May)", "Monsoon (Jun–Aug)", "Autumn (Sep–Nov)"
+    }
+    feat_in, _ = add_region_calendar_features(df_multi, region="india")
+    assert set(feat_in["season"].dropna().unique()) == {"winter", "summer", "monsoon", "autumn"}
+
+    for non_india in ("uk", "us", "other", "custom"):
+        res_std = compute_calendar_effects_breakdown(df_multi, target_column="sales", region=non_india)
+        assert res_std["season_scheme"] == "standard"
+        assert {s["label"] for s in res_std["by_season"]} == {
+            "Winter (Dec–Feb)", "Spring (Mar–May)", "Summer (Jun–Aug)", "Autumn (Sep–Nov)"
+        }
+        feat_std, _ = add_region_calendar_features(df_multi, region=non_india)
+        assert set(feat_std["season"].dropna().unique()) == {"winter", "spring", "summer", "autumn"}
 
 
 def test_whatif_editable_features_expose_dropdown_and_toggle_specs():
@@ -327,6 +368,22 @@ def test_calendar_api_endpoints_and_grounded_claim_checks(tmp_path):
         )
         assert not bad_causal["passed"]
         assert "wrong_causal_claim_calendar" in bad_causal["violations"]
+
+        bad_monsoon_uk = verify_spot_claims(
+            "Monsoon demand averaged 150 units across the series.",
+            "calendar_summary",
+            {"region": "uk", "holiday_count": 1, "matched_holiday_names": ["Christmas Day"]},
+        )
+        assert not bad_monsoon_uk["passed"]
+        assert "wrong_season_label_for_region" in bad_monsoon_uk["violations"]
+
+        bad_spring_india = verify_spot_claims(
+            "Spring demand averaged 150 units across the series.",
+            "calendar_summary",
+            {"region": "india", "holiday_count": 1, "matched_holiday_names": ["Republic Day"]},
+        )
+        assert not bad_spring_india["passed"]
+        assert "wrong_season_label_for_region" in bad_spring_india["violations"]
 
         db.session.remove()
         db.drop_all()

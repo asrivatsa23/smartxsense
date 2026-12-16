@@ -1564,6 +1564,7 @@ export default function ForecastDashboard({
         explainData={explainData}
         explainLoading={explainLoading}
         isExplainableModel={isExplainableModel}
+        isMultiCity={Boolean(geoMeta?.has_geography && ((geoMeta?.levels?.cities?.length || 0) > 1 || (geoMeta?.available_locations?.length || 0) > 1))}
       />
 
       <ForecastHistoryPanel

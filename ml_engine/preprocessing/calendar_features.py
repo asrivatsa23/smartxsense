@@ -59,6 +59,7 @@ US_FEDERAL_HOLIDAYS = {
     2030: {(1, 21): "Martin Luther King Jr. Day", (2, 18): "Presidents' Day", (5, 27): "Memorial Day", (9, 2): "Labor Day", (10, 14): "Columbus Day", (11, 28): "Thanksgiving Day"},
 }
 HOLIDAY_CALENDAR_MAX_YEAR = 2030
+LOW_MONTH_SEASON_SAMPLE_ROWS = 30
 REGION_LABELS = {
     "other": "Auto / Global (No Regional Calendar)",
     "india": "India Festivals & National Holidays (2025–2030)",
@@ -254,6 +255,39 @@ def _group_stats(values: pd.Series, *, baseline_mean: float | None = None) -> di
     }
 
 
+def _season_config(region: str) -> tuple[dict[int, str], list[tuple[str, str]]]:
+    """Return month->season key map and ordered (key, label) pairs for a holiday region."""
+    clean_reg = str(region or "other").strip().lower()
+    if clean_reg == "india":
+        season_map = {
+            12: "winter", 1: "winter", 2: "winter",
+            3: "summer", 4: "summer", 5: "summer",
+            6: "monsoon", 7: "monsoon", 8: "monsoon",
+            9: "autumn", 10: "autumn", 11: "autumn",
+        }
+        season_meta = [
+            ("winter", "Winter (Dec–Feb)"),
+            ("summer", "Summer (Mar–May)"),
+            ("monsoon", "Monsoon (Jun–Aug)"),
+            ("autumn", "Autumn (Sep–Nov)"),
+        ]
+        return season_map, season_meta
+
+    season_map = {
+        12: "winter", 1: "winter", 2: "winter",
+        3: "spring", 4: "spring", 5: "spring",
+        6: "summer", 7: "summer", 8: "summer",
+        9: "autumn", 10: "autumn", 11: "autumn",
+    }
+    season_meta = [
+        ("winter", "Winter (Dec–Feb)"),
+        ("spring", "Spring (Mar–May)"),
+        ("summer", "Summer (Jun–Aug)"),
+        ("autumn", "Autumn (Sep–Nov)"),
+    ]
+    return season_map, season_meta
+
+
 def compute_calendar_effects_breakdown(
     frame: pd.DataFrame,
     *,
@@ -285,6 +319,9 @@ def compute_calendar_effects_breakdown(
             "month_coverage": {"available": False, "distinct_months": 0, "min_months_required": 2, "message": "Not enough data to compare months (0 months available)."},
             "by_season": [],
             "season_coverage": {"available": False, "distinct_seasons": 0, "distinct_months": 0, "min_months_required": 4, "min_seasons_required": 2, "message": "Not enough data for seasonal comparison (0 months available)."},
+            "season_scheme": "india" if clean_region == "india" else "standard",
+            "is_multi_geography": False,
+            "geography_entity_count": 0,
             "holidays_matched": [],
             "holidays_matched_total": 0,
         }
@@ -309,6 +346,9 @@ def compute_calendar_effects_breakdown(
             "month_coverage": {"available": False, "distinct_months": 0, "min_months_required": 2, "message": "Not enough data to compare months (0 months available)."},
             "by_season": [],
             "season_coverage": {"available": False, "distinct_seasons": 0, "distinct_months": 0, "min_months_required": 4, "min_seasons_required": 2, "message": "Not enough data for seasonal comparison (0 months available)."},
+            "season_scheme": "india" if clean_region == "india" else "standard",
+            "is_multi_geography": False,
+            "geography_entity_count": 0,
             "holidays_matched": [],
             "holidays_matched_total": 0,
         }
@@ -447,6 +487,7 @@ def compute_calendar_effects_breakdown(
                 "month": m_idx,
                 "label": month_names[m_idx - 1],
                 "short_label": month_names[m_idx - 1][:3],
+                "low_sample": st["count"] < LOW_MONTH_SEASON_SAMPLE_ROWS,
                 **st,
             })
     distinct_months = len(by_month)
@@ -461,18 +502,7 @@ def compute_calendar_effects_breakdown(
         ),
     }
 
-    season_map = {
-        12: "winter", 1: "winter", 2: "winter",
-        3: "summer", 4: "summer", 5: "summer",
-        6: "monsoon", 7: "monsoon", 8: "monsoon",
-        9: "autumn", 10: "autumn", 11: "autumn",
-    }
-    season_meta = [
-        ("winter", "Winter (Dec–Feb)"),
-        ("summer", "Summer (Mar–May)"),
-        ("monsoon", "Monsoon (Jun–Aug)"),
-        ("autumn", "Autumn (Sep–Nov)"),
-    ]
+    season_map, season_meta = _season_config(clean_region)
     season_series = month_series.map(season_map)
     by_season: list[dict[str, Any]] = []
     for s_key, s_label in season_meta:
@@ -482,6 +512,7 @@ def compute_calendar_effects_breakdown(
             by_season.append({
                 "season": s_key,
                 "label": s_label,
+                "low_sample": st["count"] < LOW_MONTH_SEASON_SAMPLE_ROWS,
                 **st,
             })
     distinct_seasons = len(by_season)
@@ -498,6 +529,13 @@ def compute_calendar_effects_breakdown(
             else f"Not enough data to group by season (spans {distinct_months} distinct month(s) and {distinct_seasons} season(s); need at least 4 months across 2 seasons)."
         ),
     }
+
+    geo_entity_count = 0
+    for gcol in ("city", "location", "store_id", "series_id"):
+        if gcol in work.columns:
+            nunique = int(work[gcol].dropna().nunique())
+            if nunique > geo_entity_count:
+                geo_entity_count = nunique
 
     return {
         "available": True,
@@ -524,6 +562,9 @@ def compute_calendar_effects_breakdown(
         "month_coverage": month_coverage,
         "by_season": by_season,
         "season_coverage": season_coverage,
+        "season_scheme": "india" if clean_region == "india" else "standard",
+        "is_multi_geography": geo_entity_count > 1,
+        "geography_entity_count": geo_entity_count,
         "holidays_matched": matched_list[:25],
         "holidays_matched_total": hol_distinct_dates,
     }
@@ -544,7 +585,7 @@ def add_region_calendar_features(
     month = ts.dt.month
     # Meteorological seasons are deterministic calendar context, not claims
     # about observed demand causes.
-    seasons = {12: "winter", 1: "winter", 2: "winter", 3: "summer", 4: "summer", 5: "summer", 6: "monsoon", 7: "monsoon", 8: "monsoon", 9: "autumn", 10: "autumn", 11: "autumn"}
+    seasons, _ = _season_config(clean_region)
     result["season"] = month.map(seasons).astype("string")
     features = ["season"]
 

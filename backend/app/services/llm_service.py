@@ -1852,6 +1852,10 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
             if r_key != region and re.search(r_pat, pos_text):
                 violations.append("wrong_calendar_region")
                 break
+        if region == "india" and re.search(r"\bspring\b", pos_text):
+            violations.append("wrong_season_label_for_region")
+        elif region != "india" and re.search(r"\bmonsoon\b", pos_text):
+            violations.append("wrong_season_label_for_region")
 
     elif spot == "drift_summary":
         if int(facts.get("evaluated_runs") or 0) == 0 and re.search(r"\b(?:rmse|mae|drift)\b", pos_text):
@@ -2654,9 +2658,16 @@ def _build_spot_calendar_summary(params: dict[str, Any]) -> tuple[dict[str, Any]
         hol_sentence = f"No holiday dates matched in this dataset range (0 rows on 0 distinct dates) under {cal.get('holiday_source', region)}."
 
     det_text = f"{' '.join(parts)}. {hol_sentence}"
+    season_scheme = str(cal.get("season_scheme") or ("india" if region == "india" else "standard"))
+    season_labels_note = (
+        "Winter/Summer/Monsoon/Autumn"
+        if region == "india"
+        else "Winter/Spring/Summer/Autumn"
+    )
     facts = {
         "scope_label": scope_label,
         "region": region,
+        "season_scheme": season_scheme,
         "weekday_count": wkd_n,
         "weekend_count": wke_n,
         "holiday_count": hol_n,
@@ -2666,7 +2677,7 @@ def _build_spot_calendar_summary(params: dict[str, Any]) -> tuple[dict[str, Any]
     }
     context_text = (
         f"CALENDAR & HOLIDAY EFFECTS (DESCRIPTIVE ONLY, NON-CAUSAL):\n"
-        f"- Scope: {scope_label} | Holiday source: {cal.get('holiday_source')}\n"
+        f"- Scope: {scope_label} | Holiday source: {cal.get('holiday_source')} | Season labels: {season_labels_note}\n"
         f"- Weekday: n={wkd_n}, mean={_fmt_num(wkd.get('mean'))}\n"
         f"- Weekend: n={wke_n}, mean={_fmt_num(wke.get('mean'))}, diff={wke.get('uplift_vs_weekday_pct')}%\n"
         f"- Holiday: {hol_n} rows on {hol_dates} distinct dates, mean={_fmt_num(hol.get('mean'))}, diff={hol.get('uplift_vs_weekday_pct')}%\n"

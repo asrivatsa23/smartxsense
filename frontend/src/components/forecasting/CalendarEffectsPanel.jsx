@@ -137,6 +137,23 @@ function SegmentCard({ title, stat, isBaseline = false }) {
  * actual dataset observations with explicit sample sizes, region selection,
  * custom holiday CSV/JSON upload, and grounded AI interpretation.
  */
+function formatSeasonLabel(seasonItem, region) {
+  const cleanReg = String(region || 'other').toLowerCase().trim();
+  const sKey = String(seasonItem?.season || '').toLowerCase().trim();
+  if (cleanReg === 'india') {
+    if (sKey === 'winter') return 'Winter (Dec–Feb)';
+    if (sKey === 'summer') return 'Summer (Mar–May)';
+    if (sKey === 'monsoon') return 'Monsoon (Jun–Aug)';
+    if (sKey === 'autumn') return 'Autumn (Sep–Nov)';
+  } else {
+    if (sKey === 'winter') return 'Winter (Dec–Feb)';
+    if (sKey === 'spring') return 'Spring (Mar–May)';
+    if (sKey === 'summer') return 'Summer (Jun–Aug)';
+    if (sKey === 'autumn') return 'Autumn (Sep–Nov)';
+  }
+  return seasonItem?.label || seasonItem?.season || 'Season';
+}
+
 export default function CalendarEffectsPanel({
   domain,
   datasetId,
@@ -156,6 +173,7 @@ export default function CalendarEffectsPanel({
   explainData = null,
   explainLoading = false,
   isExplainableModel = false,
+  isMultiCity = false,
 }) {
   const [data, setData] = useState(initialCalendarEffects);
   const [loading, setLoading] = useState(false);
@@ -259,9 +277,20 @@ export default function CalendarEffectsPanel({
             Descriptive breakdown across weekday, weekend, and regional/custom holidays through 2030 with exact row counts (non-causal).
           </p>
           {data?.date_range && (
-            <p style={{ fontSize: 11.5, color: COLORS.text.muted, margin: '4px 0 0', fontFamily: 'var(--font-mono)' }}>
-              {data.dataset_context?.dataset_id || datasetId || `demo_${domain}`} · {data.dataset_context?.geography_label || selectedLocation || 'All Geographies'} · {data.total_rows ?? 0} rows ({data.date_range.start} → {data.date_range.end}) · source: {data.holiday_source}
-            </p>
+            <>
+              <p style={{ fontSize: 11.5, color: COLORS.text.muted, margin: '4px 0 0', fontFamily: 'var(--font-mono)' }}>
+                {data.dataset_context?.dataset_id || datasetId || `demo_${domain}`} · {data.dataset_context?.geography_label || selectedLocation || 'All Geographies'} · {data.total_rows ?? 0} rows ({data.date_range.start} → {data.date_range.end}) · source: {data.holiday_source}
+              </p>
+              {(() => {
+                const geoLbl = String(data.dataset_context?.geography_label || selectedLocation || 'All Geographies').trim();
+                const isAllGeo = !selectedLocation && (!data.dataset_context?.location || /^all\b/i.test(geoLbl));
+                return isAllGeo && (isMultiCity || data.is_multi_geography) ? (
+                  <p data-testid="calendar-all-geographies-note" style={{ fontSize: 11.5, color: COLORS.warning, margin: '3px 0 0', fontWeight: 600 }}>
+                    Combined across cities with different amounts of data. Pick a single city for a more reliable pattern.
+                  </p>
+                ) : null;
+              })()}
+            </>
           )}
         </div>
 
@@ -419,24 +448,45 @@ export default function CalendarEffectsPanel({
 
             {monthCoverage.available && byMonth.length > 0 ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(96px, 1fr))', gap: 8 }}>
-                {byMonth.map((m) => (
-                  <div
-                    key={m.month}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 8,
-                      background: COLORS.bg.card,
-                      border: `1px solid ${COLORS.bg.border}`,
-                    }}
-                  >
-                    <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted }}>
-                      {m.short_label || m.label.slice(0, 3)} · n={m.count}
+                {byMonth.map((m) => {
+                  const isLowSample = m.low_sample != null ? Boolean(m.low_sample) : (m.distinct_days != null ? m.distinct_days < 20 : false);
+                  return (
+                    <div
+                      key={m.month}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: COLORS.bg.card,
+                        border: `1px solid ${COLORS.bg.border}`,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.text.muted }}>
+                          {m.short_label || m.label.slice(0, 3)} · n={m.count}
+                        </span>
+                        {isLowSample && (
+                          <span
+                            data-testid="calendar-low-sample-tag"
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                              padding: '1px 5px',
+                              borderRadius: 999,
+                              background: alpha(COLORS.warning, '18'),
+                              color: COLORS.warning,
+                              border: `1px solid ${alpha(COLORS.warning, '44')}`,
+                            }}
+                          >
+                            low sample
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 13, fontWeight: 800, color: COLORS.text.primary, marginTop: 2 }}>
+                        {m.mean != null ? formatNumber(m.mean) : '—'}
+                      </div>
                     </div>
-                    <div style={{ fontSize: 13, fontWeight: 800, color: COLORS.text.primary, marginTop: 2 }}>
-                      {m.mean != null ? formatNumber(m.mean) : '—'}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div data-testid="calendar-month-empty" style={{ fontSize: 12, color: COLORS.text.secondary }}>
@@ -446,30 +496,55 @@ export default function CalendarEffectsPanel({
 
             {seasonCoverage.available && bySeason.length > 0 ? (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
-                {bySeason.map((s) => (
-                  <div
-                    key={s.season}
-                    style={{
-                      padding: '8px 10px',
-                      borderRadius: 8,
-                      background: alpha(COLORS.primary, '0a'),
-                      border: `1px solid ${alpha(COLORS.primary, '33')}`,
-                    }}
-                  >
-                    <div style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.primary }}>
-                      {s.label} · n={s.count}
+                {bySeason.map((s) => {
+                  const isLowSample = s.low_sample != null ? Boolean(s.low_sample) : (s.distinct_days != null ? s.distinct_days < 45 : false);
+                  return (
+                    <div
+                      key={s.season}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: alpha(COLORS.primary, '0a'),
+                        border: `1px solid ${alpha(COLORS.primary, '33')}`,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+                        <span style={{ fontSize: 10.5, fontWeight: 700, color: COLORS.primary }}>
+                          {formatSeasonLabel(s, data?.region)} · n={s.count}
+                        </span>
+                        {isLowSample && (
+                          <span
+                            data-testid="calendar-low-sample-tag"
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: 700,
+                              padding: '1px 5px',
+                              borderRadius: 999,
+                              background: alpha(COLORS.warning, '18'),
+                              color: COLORS.warning,
+                              border: `1px solid ${alpha(COLORS.warning, '44')}`,
+                            }}
+                          >
+                            low sample
+                          </span>
+                        )}
+                      </div>
+                      <div style={{ fontSize: 13.5, fontWeight: 800, color: COLORS.text.primary, marginTop: 2 }}>
+                        {s.mean != null ? formatNumber(s.mean) : '—'}
+                      </div>
                     </div>
-                    <div style={{ fontSize: 13.5, fontWeight: 800, color: COLORS.text.primary, marginTop: 2 }}>
-                      {s.mean != null ? formatNumber(s.mean) : '—'}
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div data-testid="calendar-season-empty" style={{ fontSize: 12, color: COLORS.text.secondary }}>
                 {seasonCoverage.message || 'Not enough data to group by season (need at least 4 distinct months across 2 seasons).'}
               </div>
             )}
+
+            <p data-testid="calendar-hemisphere-note" style={{ fontSize: 11, color: COLORS.text.muted, margin: 0 }}>
+              Seasons are grouped by calendar months and do not account for the southern hemisphere.
+            </p>
           </div>
 
           {/* Model View (Existing SHAP Attributions for Calendar Features) */}

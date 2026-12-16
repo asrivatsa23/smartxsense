@@ -1,6 +1,13 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.3.0`.
+All notable milestone deliverables for SmartXSense through `v1.3.1`.
+
+## [1.3.1] — 2026-12-16
+
+### Region-Aware Season Labels, Sample Badges & Multi-City Notice (`season-labels`)
+- **Region-Dependent Season Labels (`calendar_features.py`, `CalendarEffectsPanel.jsx`):** Preserved `Winter / Summer / Monsoon / Autumn` for `india`, and switched `uk`, `us`, `other`, `custom`, and auto-detected non-India datasets to `Winter (Dec–Feb)`, `Spring (Mar–May)`, `Summer (Jun–Aug)`, and `Autumn (Sep–Nov)` across both seasonal breakdowns and engineered `season` features.
+- **Hemisphere & Low-Sample UI Clarity (`CalendarEffectsPanel.jsx`, `calendar_features.py`):** Added the note `"Seasons are grouped by calendar months and do not account for the southern hemisphere."` on the Month & Season card, and switched month/season `"low sample"` badges to distinct calendar days covered (`< 20` distinct days for months and `< 45` distinct days for seasons on daily/hourly series, with cadence-aware thresholds for weekly/monthly data) while continuing to display `n` rows.
+- **Multi-City `All Geographies` Caveat:** Added `"Combined across cities with different amounts of data. Pick a single city for a more reliable pattern."` beneath multi-city `All Geographies` scope headers, plus season-label claim checks (`wrong_season_label_for_region`) in `llm_service.py` and resolved the two `v1.3.0` known limitations.
 
 ## [1.3.0] — 2026-12-16
 
@@ -11,10 +18,6 @@ All notable milestone deliverables for SmartXSense through `v1.3.0`.
 - **Upcoming-Holiday Markers on Future Forecasts:** Attached `calendar_region` and `upcoming_holidays` in `generate_future_forecast` and rendered labeled Recharts `ReferenceLine` vertical markers and holiday chips on Future Forecast charts (`ForecastChartsPanel.jsx`).
 - **Calendar What-If Controls & `calendar_summary` AI Spot:** Rendered binary calendar/promo/holiday flags as toggle buttons and discrete calendar slots (`day_of_week`, `month`, `quarter`, `hour`, `week_of_month`) as labeled dropdowns in `whatif.py` and `WhatIfScenarioPanel.jsx`; added grounded `calendar_summary` AI spot with non-causal, unmatched-holiday, wrong-region, zero-holiday, and distinct-date-count claim checks (`llm_service.py`).
 - **Reentrant Feature Lock & Gitignore:** Replaced per-directory lock with cross-platform reentrant `feature_dir_lock` (`RLock` + `filelock.FileLock` + `FeatureLockTimeoutError`) covering stale-lock recovery and multi-thread concurrency, added `pytest-timeout` and Playwright `globalTimeout`, and added `*.lock` / `.*.lock` to `.gitignore`.
-
-#### Known limitations
-- Meteorological season labels (`Winter`, `Summer`, `Monsoon`, `Autumn`) use India-style season groupings for all regions.
-- Selecting `All Geographies` on multi-city datasets (such as `demo_retail`) aggregates across cities that have uneven historical row counts and date spans.
 
 ## [1.2.0] — 2026-12-08
 

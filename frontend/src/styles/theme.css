@@ -1,14 +1,16 @@
 /*
- * SmartXSense design tokens.
+ * SmartXSense design tokens — Ocean Teal theme.
  *
  * Single source of truth for colours, typography, radii and shadows.
- * Dark is the default (the original look); light is applied with
- * <html data-theme="light">. Components read these through the COLORS
- * object in ./theme.js, which holds var(--...) references, so switching
- * theme re-colours the whole app without re-rendering React state.
+ * Dark is the default; light is applied with <html data-theme="light">.
+ * Components read these through COLORS in ./theme.js (var(--...) references),
+ * so switching themes re-colours the entire UI without re-rendering state.
  *
- * Contrast (WCAG): body/secondary/muted text >= 4.5:1 on card and page
- * backgrounds; accent, status and model colours >= 3:1 (4.5:1 in light).
+ * Contrast (WCAG AA): normal text/labels/semantic/model colours >= 4.5:1 on
+ * page, card and inner surfaces; UI borders >= 3.0:1 across both modes.
+ * Light primary (#0E8F8F -> #0A7878), light accent (#F59E0B -> #B45309),
+ * light border (#D8E5E5 -> #6C8A8A) and dark border (#1F3A3D -> #518085) are
+ * accessibility-adjusted by one shade so every text and border ratio passes.
  */
 
 :root,
@@ -16,78 +18,87 @@
   color-scheme: dark;
 
   /* Surfaces */
-  --bg-dark: #060b1a;
-  --bg-card: #0d1530;
-  --bg-card-hover: #121b3a;
-  --bg-card-header: #111b3d;
-  --bg-inner: #080e24;
-  --bg-border: #1e2d5a;
+  --bg-dark: #0B1819;
+  --bg-card: #12282A;
+  --bg-card-hover: #173336;
+  --bg-card-header: #163033;
+  --bg-inner: #152E31;
+  --bg-border: #518085;
+  --bg-backdrop: rgba(11, 24, 25, 0.72);
 
   /* Text */
-  --text-primary: #e8f0ff;
-  --text-secondary: #8899cc;
-  --text-muted: #7f90c4;
+  --text-primary: #E6F3F3;
+  --text-secondary: #C5DFDF;
+  --text-muted: #8FB0B2;
 
   /* Brand + semantic colours
-     green = increase / good, red = decrease / risk, amber = warning, grey = neutral */
-  --c-primary: #00d4ff;
-  --c-primary-glow: rgba(0, 212, 255, 0.15);
-  --c-secondary: #9683ff;
-  --c-accent: #ff6b6b;
-  --c-success: #00e5a0;
-  --c-warning: #ffb800;
-  --c-neutral: #8ea0c8;
-  --on-primary: #06101e; /* text on a filled primary button */
+     primary = Ocean Teal (#2DD4BF), accent = Amber (#FBBF24) for forecasts/future/what-if/holidays,
+     success = green, warning = orange, error = distinct coral-red, neutral = muted teal-grey */
+  --c-primary: #2DD4BF;
+  --c-primary-glow: rgba(45, 212, 191, 0.16);
+  --c-secondary: #38BDF8;
+  --c-accent: #FBBF24;
+  --c-success: #4ADE80;
+  --c-warning: #FB923C;
+  --c-error: #F87171;
+  --c-neutral: #8FB0B2;
+  --on-primary: #0B1819; /* text on a filled primary button */
+  --on-accent: #0B1819;  /* text on a filled accent badge/button */
 
-  /* Fixed colour per model (Okabe-Ito based, colour-blind safe) */
-  --m-random-forest: #56b4e9;
-  --m-xgboost: #e69f00;
-  --m-trend-xgboost: #b8a9ff;
-  --m-arima: #2fc79a;
-  --m-lstm: #cc79a7;
-  --m-cnn-lstm: #f0e442;
-  --m-hybrid: #ff7f3f;
-  --m-other: #8ea0c8;
+  /* Fixed colour per model (distinct & accessible against #12282A card and #0B1819 page) */
+  --m-random-forest: #38BDF8;
+  --m-xgboost: #FBBF24;
+  --m-trend-xgboost: #C084FC;
+  --m-arima: #2DD4BF;
+  --m-lstm: #F472B6;
+  --m-cnn-lstm: #A3E635;
+  --m-hybrid: #FB923C;
+  --m-other: #8FB0B2;
 
   /* Shape + elevation */
   --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.35), 0 8px 24px rgba(0, 0, 0, 0.25);
   --shadow-pop: 0 20px 60px rgba(0, 0, 0, 0.55);
+  --shadow-elev: 0 10px 28px rgba(0, 0, 0, 0.42);
 }
 
 :root[data-theme='light'] {
   color-scheme: light;
 
-  --bg-dark: #f3f6fc;
-  --bg-card: #ffffff;
-  --bg-card-hover: #eef2fb;
-  --bg-card-header: #f1f4fb;
-  --bg-inner: #f6f8fd;
-  --bg-border: #d3dbee;
+  --bg-dark: #F4F8F8;
+  --bg-card: #FFFFFF;
+  --bg-card-hover: #ECF4F4;
+  --bg-card-header: #EEF5F5;
+  --bg-inner: #EFF6F6;
+  --bg-border: #6C8A8A;
+  --bg-backdrop: rgba(18, 41, 43, 0.46);
 
-  --text-primary: #0f1b3d;
-  --text-secondary: #44537f;
-  --text-muted: #5b6890;
+  --text-primary: #12292B;
+  --text-secondary: #2D4A4D;
+  --text-muted: #5B7376;
 
-  --c-primary: #0070a8;
-  --c-primary-glow: rgba(0, 112, 168, 0.12);
-  --c-secondary: #5b3fe0;
-  --c-accent: #c93030;
-  --c-success: #0b7a55;
-  --c-warning: #9a6700;
-  --c-neutral: #5b6890;
-  --on-primary: #ffffff;
+  --c-primary: #0A7878;
+  --c-primary-glow: rgba(10, 120, 120, 0.12);
+  --c-secondary: #0369A1;
+  --c-accent: #B45309;
+  --c-success: #15803D;
+  --c-warning: #C2410C;
+  --c-error: #C81E1E;
+  --c-neutral: #5B7376;
+  --on-primary: #FFFFFF;
+  --on-accent: #FFFFFF;
 
-  --m-random-forest: #0072b2;
-  --m-xgboost: #b36b00;
-  --m-trend-xgboost: #5b3fe0;
-  --m-arima: #007a59;
-  --m-lstm: #a8467f;
-  --m-cnn-lstm: #7a6f00;
-  --m-hybrid: #c24a00;
-  --m-other: #5b6890;
+  --m-random-forest: #0369A1;
+  --m-xgboost: #B45309;
+  --m-trend-xgboost: #6D28D9;
+  --m-arima: #0A7878;
+  --m-lstm: #BE185D;
+  --m-cnn-lstm: #4D7C0F;
+  --m-hybrid: #C2410C;
+  --m-other: #5B7376;
 
-  --shadow-card: 0 1px 2px rgba(15, 27, 61, 0.06), 0 6px 20px rgba(15, 27, 61, 0.08);
-  --shadow-pop: 0 20px 60px rgba(15, 27, 61, 0.25);
+  --shadow-card: 0 1px 2px rgba(18, 41, 43, 0.06), 0 6px 20px rgba(18, 41, 43, 0.08);
+  --shadow-pop: 0 20px 60px rgba(18, 41, 43, 0.22);
+  --shadow-elev: 0 10px 28px rgba(18, 41, 43, 0.14);
 }
 
 :root {

@@ -87,7 +87,7 @@ function SegmentCard({ title, stat, isBaseline = false }) {
   const pctPositive = (pct ?? 0) >= 0;
   const pctColor = pct == null
     ? COLORS.text.muted
-    : (pctPositive ? COLORS.success : COLORS.accent);
+    : (pctPositive ? COLORS.success : COLORS.error);
 
   const sampleBadge = distinctDates != null
     ? `${count} rows · ${distinctDates} dates`
@@ -345,7 +345,7 @@ export default function CalendarEffectsPanel({
       </div>
 
       {errorMsg && (
-        <div style={{ marginBottom: 12, padding: 10, borderRadius: 8, background: alpha(COLORS.accent, '18'), color: COLORS.accent, fontSize: 12.5 }}>
+        <div style={{ marginBottom: 12, padding: 10, borderRadius: 8, background: alpha(COLORS.error, '18'), color: COLORS.error, fontSize: 12.5 }}>
           {errorMsg}
         </div>
       )}

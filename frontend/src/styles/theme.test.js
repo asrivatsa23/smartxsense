@@ -50,14 +50,14 @@ test('every model has a distinct colour variable defined in both themes', () => 
 // ─── trendMeta() ──────────────────────────────────────────────────────────────
 test('trendMeta adds an icon, a word and a colour', () => {
   assert.deepEqual(trendMeta(5), { direction: 'up', icon: '▲', label: 'Increase', color: COLORS.success });
-  assert.deepEqual(trendMeta(-5), { direction: 'down', icon: '▼', label: 'Decrease', color: COLORS.accent });
+  assert.deepEqual(trendMeta(-5), { direction: 'down', icon: '▼', label: 'Decrease', color: COLORS.error });
   assert.equal(trendMeta(0).direction, 'flat');
   assert.equal(trendMeta('abc').direction, 'flat');
 });
 
 test('trendMeta flips good/bad when lower is better', () => {
   assert.equal(trendMeta(-3, { higherIsBetter: false }).color, COLORS.success); // error went down
-  assert.equal(trendMeta(3, { higherIsBetter: false }).color, COLORS.accent);
+  assert.equal(trendMeta(3, { higherIsBetter: false }).color, COLORS.error);
 });
 
 // ─── palette contrast (WCAG) read straight from theme.css ─────────────────────
@@ -84,21 +84,34 @@ const themes = {
 };
 
 for (const [name, v] of Object.entries(themes)) {
-  test(`${name} theme: text is readable (>= 4.5:1) on page and card`, () => {
+  test(`${name} theme: text is readable (>= 4.5:1) on page, card and inner boxes`, () => {
     for (const text of ['--text-primary', '--text-secondary', '--text-muted']) {
-      for (const bg of ['--bg-dark', '--bg-card']) {
+      for (const bg of ['--bg-dark', '--bg-card', '--bg-inner', '--bg-card-hover']) {
         const ratio = contrast(v[text], v[bg]);
         assert.ok(ratio >= 4.5, `${name} ${text} on ${bg} is ${ratio.toFixed(2)}:1`);
       }
     }
   });
 
-  test(`${name} theme: status and model colours are visible (>= 3:1) on card`, () => {
-    const keys = Object.keys(v).filter((k) => /^--(c-(primary|secondary|accent|success|warning|neutral)|m-)/.test(k));
-    assert.ok(keys.length >= 10, 'expected brand + status + model colours');
+  test(`${name} theme: borders (>= 3:1) and button foregrounds (>= 4.5:1)`, () => {
+    for (const bg of ['--bg-dark', '--bg-card', '--bg-inner']) {
+      const ratio = contrast(v['--bg-border'], v[bg]);
+      assert.ok(ratio >= 3, `${name} --bg-border on ${bg} is ${ratio.toFixed(2)}:1`);
+    }
+    const onPrimary = contrast(v['--on-primary'], v['--c-primary']);
+    assert.ok(onPrimary >= 4.5, `${name} --on-primary on --c-primary is ${onPrimary.toFixed(2)}:1`);
+    const onAccent = contrast(v['--on-accent'], v['--c-accent']);
+    assert.ok(onAccent >= 4.5, `${name} --on-accent on --c-accent is ${onAccent.toFixed(2)}:1`);
+  });
+
+  test(`${name} theme: status and model colours are readable (>= 4.5:1) on card and page`, () => {
+    const keys = Object.keys(v).filter((k) => /^--(c-(primary|secondary|accent|success|warning|error|neutral)|m-)/.test(k));
+    assert.ok(keys.length >= 12, 'expected brand + status + error + model colours');
     for (const k of keys) {
-      const ratio = contrast(v[k], v['--bg-card']);
-      assert.ok(ratio >= 3, `${name} ${k} on card is ${ratio.toFixed(2)}:1`);
+      for (const bg of ['--bg-card', '--bg-dark', '--bg-inner']) {
+        const ratio = contrast(v[k], v[bg]);
+        assert.ok(ratio >= 4.5, `${name} ${k} on ${bg} is ${ratio.toFixed(2)}:1`);
+      }
     }
   });
 }

@@ -1,33 +1,34 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { COLORS, alpha } from '../../styles/theme';
 
 const ToastContext = createContext(null);
 
 const TONE_META = {
   success: {
-    border: 'var(--c-success)',
-    bg: 'rgba(16, 185, 129, 0.14)',
-    accent: 'var(--c-success)',
+    border: COLORS.success,
+    bg: alpha(COLORS.success, 0.14),
+    accent: COLORS.success,
     badge: '✓',
     label: 'Success',
   },
   error: {
-    border: 'var(--c-accent)',
-    bg: 'rgba(239, 68, 68, 0.14)',
-    accent: 'var(--c-accent)',
+    border: COLORS.error,
+    bg: alpha(COLORS.error, 0.14),
+    accent: COLORS.error,
     badge: '!',
     label: 'Error',
   },
   warning: {
-    border: 'var(--c-warning)',
-    bg: 'rgba(245, 158, 11, 0.14)',
-    accent: 'var(--c-warning)',
+    border: COLORS.warning,
+    bg: alpha(COLORS.warning, 0.14),
+    accent: COLORS.warning,
     badge: '▲',
     label: 'Notice',
   },
   info: {
-    border: 'var(--c-primary)',
-    bg: 'var(--c-primary-glow)',
-    accent: 'var(--c-primary)',
+    border: COLORS.primary,
+    bg: COLORS.primaryGlow,
+    accent: COLORS.primary,
     badge: 'i',
     label: 'Info',
   },

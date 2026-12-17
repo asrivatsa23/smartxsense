@@ -12,11 +12,13 @@ export const COLORS = {
   primary: 'var(--c-primary)',
   primaryGlow: 'var(--c-primary-glow)',
   secondary: 'var(--c-secondary)',
-  accent: 'var(--c-accent)', // red: decrease / risk / error
-  success: 'var(--c-success)', // green: increase / good
-  warning: 'var(--c-warning)', // amber
-  neutral: 'var(--c-neutral)', // grey
+  accent: 'var(--c-accent)', // amber: forecast/future, what-if, holidays, callouts
+  success: 'var(--c-success)', // green: increase / good / positive SHAP
+  warning: 'var(--c-warning)', // orange: caution / notice
+  error: 'var(--c-error)', // red: error / risk / decrease / negative SHAP
+  neutral: 'var(--c-neutral)', // teal-grey
   onPrimary: 'var(--on-primary)',
+  onAccent: 'var(--on-accent)',
   bg: {
     dark: 'var(--bg-dark)',
     card: 'var(--bg-card)',
@@ -24,6 +26,7 @@ export const COLORS = {
     cardHeader: 'var(--bg-card-header)',
     innerBox: 'var(--bg-inner)',
     border: 'var(--bg-border)',
+    backdrop: 'var(--bg-backdrop)',
   },
   text: {
     primary: 'var(--text-primary)',
@@ -40,6 +43,7 @@ export const FONT = {
 export const SHADOW = {
   card: 'var(--shadow-card)',
   pop: 'var(--shadow-pop)',
+  elev: 'var(--shadow-elev)',
 };
 
 /**
@@ -114,6 +118,6 @@ export function trendMeta(delta, { higherIsBetter = true, epsilon = 1e-9 } = {})
     direction: up ? 'up' : 'down',
     icon: up ? '▲' : '▼',
     label: up ? 'Increase' : 'Decrease',
-    color: good ? COLORS.success : COLORS.accent,
+    color: good ? COLORS.success : COLORS.error,
   };
 }

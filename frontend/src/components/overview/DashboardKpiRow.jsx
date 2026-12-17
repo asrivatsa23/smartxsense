@@ -11,7 +11,7 @@ const ACCENTS = {
 };
 
 function retrainColor(urgency) {
-  if (urgency === 'recommended') return COLORS.accent;
+  if (urgency === 'recommended') return COLORS.error;
   if (urgency === 'watch') return COLORS.warning;
   if (urgency === 'none') return COLORS.success;
   return COLORS.text.secondary;

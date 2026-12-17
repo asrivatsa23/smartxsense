@@ -24,7 +24,7 @@ function confidenceBadgeMeta(level) {
   const norm = String(level || 'Unavailable');
   if (norm === 'High') return { label: 'High', color: COLORS.success };
   if (norm === 'Medium') return { label: 'Medium', color: COLORS.warning };
-  if (norm === 'Low') return { label: 'Low', color: COLORS.accent };
+  if (norm === 'Low') return { label: 'Low', color: COLORS.error };
   return { label: 'Unavailable', color: COLORS.text.muted };
 }
 

@@ -4,7 +4,7 @@ import {
   fetchLlmSuggestions,
   sendLlmChat,
 } from '../../services/mlApi';
-import { COLORS, alpha } from '../../styles/theme';
+import { COLORS, SHADOW, alpha } from '../../styles/theme';
 import { RunningLabel } from '../common/Spinner';
 
 const SELECTED_MODEL_STORAGE_KEY = 'smartxsense_ollama_model';
@@ -186,7 +186,7 @@ export default function AskSmartXSenseChat({
             borderRadius: 16,
             background: 'var(--bg-card)',
             border: `1px solid ${alpha(COLORS.primary, '55')}`,
-            boxShadow: '0 20px 48px rgba(0, 0, 0, 0.35)',
+            boxShadow: SHADOW.pop,
             overflow: 'hidden',
           }}
         >
@@ -214,7 +214,7 @@ export default function AskSmartXSenseChat({
                       width: 7,
                       height: 7,
                       borderRadius: '50%',
-                      background: aiChatReady ? COLORS.success : COLORS.accent,
+                      background: aiChatReady ? COLORS.success : COLORS.warning,
                       display: 'inline-block',
                     }}
                   />
@@ -391,10 +391,10 @@ export default function AskSmartXSenseChat({
                 style={{
                   padding: 10,
                   borderRadius: 10,
-                  background: alpha(COLORS.accent, '18'),
-                  border: `1px solid ${alpha(COLORS.accent, '44')}`,
+                  background: alpha(COLORS.error, '18'),
+                  border: `1px solid ${alpha(COLORS.error, '44')}`,
                   fontSize: 12,
-                  color: COLORS.accent,
+                  color: COLORS.error,
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 6,
@@ -470,7 +470,7 @@ export default function AskSmartXSenseChat({
           marginLeft: 'auto',
           borderRadius: 999,
           padding: '10px 16px',
-          boxShadow: '0 10px 28px rgba(0, 0, 0, 0.28)',
+          boxShadow: SHADOW.elev,
           fontWeight: 800,
           gap: 8,
         }}

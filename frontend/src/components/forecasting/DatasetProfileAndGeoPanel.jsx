@@ -47,19 +47,19 @@ export default function DatasetProfileAndGeoPanel({
                         ? alpha(COLORS.success, '22')
                         : datasetProfile.confidence_label === 'Medium'
                         ? alpha(COLORS.warning, '22')
-                        : alpha(COLORS.accent, '22'),
+                        : alpha(COLORS.error, '22'),
                     color:
                       datasetProfile.confidence_label === 'High'
                         ? COLORS.success
                         : datasetProfile.confidence_label === 'Medium'
                         ? COLORS.warning
-                        : COLORS.accent,
+                        : COLORS.error,
                     border: `1px solid ${alpha(
                       datasetProfile.confidence_label === 'High'
                         ? COLORS.success
                         : datasetProfile.confidence_label === 'Medium'
                         ? COLORS.warning
-                        : COLORS.accent,
+                        : COLORS.error,
                       '44',
                     )}`,
                     borderRadius: 6,
@@ -80,7 +80,7 @@ export default function DatasetProfileAndGeoPanel({
               Analyzing dataset schema and profiling features...
             </div>
           ) : profileError ? (
-            <div style={{ fontSize: 13, color: COLORS.accent, padding: '6px 0' }}>{profileError}</div>
+            <div style={{ fontSize: 13, color: COLORS.error, padding: '6px 0' }}>{profileError}</div>
           ) : datasetProfile ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
@@ -186,7 +186,7 @@ export default function DatasetProfileAndGeoPanel({
                       color:
                         (datasetProfile.suitability?.classification || (datasetProfile.suitable ? 'SUITABLE' : 'UNSUITABLE')) === 'SUITABLE'
                           ? COLORS.success
-                          : (datasetProfile.suitability?.classification === 'SUITABLE_WITH_WARNINGS' ? COLORS.warning : COLORS.accent),
+                          : (datasetProfile.suitability?.classification === 'SUITABLE_WITH_WARNINGS' ? COLORS.warning : COLORS.error),
                       marginTop: 2,
                     }}
                   >
@@ -205,7 +205,7 @@ export default function DatasetProfileAndGeoPanel({
                   </div>
                 )}
                 {datasetProfile.suitability?.reasons?.length > 0 && (
-                  <div style={{ color: COLORS.accent, marginTop: 4 }}>
+                  <div style={{ color: COLORS.error, marginTop: 4 }}>
                     ⛔ <strong>Unsuitability Reasons:</strong> {datasetProfile.suitability.reasons.join(' | ')}
                   </div>
                 )}
@@ -279,7 +279,7 @@ export default function DatasetProfileAndGeoPanel({
                         style={{
                           background: 'transparent',
                           border: 'none',
-                          color: COLORS.accent,
+                          color: COLORS.primary,
                           fontSize: 11,
                           fontWeight: 700,
                           cursor: 'pointer',

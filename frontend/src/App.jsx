@@ -92,7 +92,7 @@ const Sidebar = ({ active, onSelectPage, collapsed, setCollapsed, mobileOpen, se
               alignItems: "center",
               justifyContent: "center",
               fontSize: 16,
-              color: "#fff",
+              color: COLORS.onPrimary,
               fontWeight: 800,
               flexShrink: 0,
             }}

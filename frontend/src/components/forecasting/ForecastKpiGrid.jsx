@@ -59,7 +59,7 @@ export default function ForecastKpiGrid({
       : confidenceInfo.level === 'Medium'
       ? COLORS.warning
       : confidenceInfo.level === 'Low'
-      ? COLORS.accent
+      ? COLORS.error
       : COLORS.text.muted;
 
   return (
@@ -218,7 +218,7 @@ export default function ForecastKpiGrid({
             desc: hasRealFuture
               ? 'Percent change from last observed test step to future h+1 forecast.'
               : 'Percent change across final two held-out test predictions.',
-            color: periodChangePct == null ? COLORS.text.muted : (periodChangePct >= 0 ? COLORS.success : COLORS.accent),
+            color: periodChangePct == null ? COLORS.text.muted : (periodChangePct >= 0 ? COLORS.success : COLORS.error),
           },
           {
             label: (
@@ -265,7 +265,7 @@ export default function ForecastKpiGrid({
               ? `Held-out test · SMAPE ${formatMape(forecastData.test_metrics.smape)} · WAPE ${formatMape(forecastData.test_metrics.wape)}`
               : null,
             desc: 'Held-out variance explained (1.0 = perfect fit) with SMAPE/WAPE.',
-            color: (forecastData?.test_metrics?.r2 ?? 0) < 0 ? COLORS.accent : COLORS.warning,
+            color: (forecastData?.test_metrics?.r2 ?? 0) < 0 ? COLORS.error : COLORS.warning,
           },
         ].map((m, idx) => (
           <div key={idx} className="sx-card" style={{ padding: 16, display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>

@@ -510,9 +510,9 @@ export default function ExplainabilityPage({
                   fontWeight: 700,
                   padding: '3px 9px',
                   borderRadius: 999,
-                  color: COLORS.accent,
-                  background: alpha(COLORS.accent, '16'),
-                  border: `1px solid ${alpha(COLORS.accent, '44')}`,
+                  color: COLORS.error,
+                  background: alpha(COLORS.error, '16'),
+                  border: `1px solid ${alpha(COLORS.error, '44')}`,
                 }}
               >
                 ▼ {d.feature}: {formatNumber(d.value, 4)}
@@ -804,6 +804,17 @@ export default function ExplainabilityPage({
             </div>
           )}
 
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', fontSize: 11.5 }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: COLORS.success, fontWeight: 700 }}>
+              <span style={{ width: 10, height: 10, borderRadius: 2, background: COLORS.success, display: 'inline-block' }} />
+              Positive contribution (+ raises prediction)
+            </span>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: COLORS.error, fontWeight: 700 }}>
+              <span style={{ width: 10, height: 10, borderRadius: 2, background: COLORS.error, display: 'inline-block' }} />
+              Negative contribution (− lowers prediction)
+            </span>
+          </div>
+
           <div className="sx-grid-2">
             <div style={{ background: COLORS.bg.dark, borderRadius: 12, padding: 14, border: `1px solid ${COLORS.bg.border}` }}>
               <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.text.primary, marginBottom: 8 }}>
@@ -818,7 +829,7 @@ export default function ExplainabilityPage({
                   <ReferenceLine x={0} stroke={COLORS.text.muted} />
                   <Bar dataKey="value" radius={4}>
                     {topShapCmp.map((entry, idx) => (
-                      <Cell key={idx} fill={entry.value >= 0 ? COLORS.success : COLORS.accent} />
+                      <Cell key={idx} fill={entry.value >= 0 ? COLORS.success : COLORS.error} />
                     ))}
                   </Bar>
                 </BarChart>
@@ -838,7 +849,7 @@ export default function ExplainabilityPage({
                   <ReferenceLine x={0} stroke={COLORS.text.muted} />
                   <Bar dataKey="value" radius={4}>
                     {topLimeCmp.map((entry, idx) => (
-                      <Cell key={idx} fill={entry.value >= 0 ? COLORS.success : COLORS.accent} />
+                      <Cell key={idx} fill={entry.value >= 0 ? COLORS.success : COLORS.error} />
                     ))}
                   </Bar>
                 </BarChart>
@@ -1019,6 +1030,18 @@ export default function ExplainabilityPage({
             </div>
           ) : (
             <>
+              {hasSignedValues && (
+                <div style={{ display: 'flex', alignItems: 'center', gap: 14, flexWrap: 'wrap', fontSize: 11.5 }}>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: COLORS.success, fontWeight: 700 }}>
+                    <span style={{ width: 10, height: 10, borderRadius: 2, background: COLORS.success, display: 'inline-block' }} />
+                    Positive contribution (+ raises prediction)
+                  </span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: COLORS.error, fontWeight: 700 }}>
+                    <span style={{ width: 10, height: 10, borderRadius: 2, background: COLORS.error, display: 'inline-block' }} />
+                    Negative contribution (− lowers prediction)
+                  </span>
+                </div>
+              )}
               <ResponsiveContainer width="100%" height={Math.max(280, top.length * 30)}>
                 <BarChart layout="vertical" data={top} margin={{ top: 8, right: 24, left: 130, bottom: 8 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
@@ -1053,7 +1076,7 @@ export default function ExplainabilityPage({
                   >
                     {top.map((entry, i) => {
                       const barColor = hasSignedValues
-                        ? (entry.value >= 0 ? COLORS.success : COLORS.accent)
+                        ? (entry.value >= 0 ? COLORS.success : COLORS.error)
                         : modelColor(data.model || model);
                       return <Cell key={i} fill={barColor} fillOpacity={i < 3 || hasSignedValues ? 0.92 : 0.72} />;
                     })}
@@ -1083,10 +1106,10 @@ export default function ExplainabilityPage({
                                 : '—'}
                             </td>
                           )}
-                          <td style={{ padding: '8px 10px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: item.value >= 0 ? COLORS.success : COLORS.accent }}>
+                          <td style={{ padding: '8px 10px', fontFamily: 'var(--font-mono)', fontWeight: 700, color: item.value >= 0 ? COLORS.success : COLORS.error }}>
                             {item.value >= 0 ? `+${formatNumber(item.value, 4)}` : formatNumber(item.value, 4)}
                           </td>
-                          <td style={{ padding: '8px 10px', color: item.value >= 0 ? COLORS.success : COLORS.accent }}>
+                          <td style={{ padding: '8px 10px', color: item.value >= 0 ? COLORS.success : COLORS.error }}>
                             {item.value >= 0 ? '▲ Pushes Higher' : '▼ Pushes Lower'}
                           </td>
                         </tr>

@@ -690,7 +690,7 @@ export default function ReportsPage({ initialRunId = null } = {}) {
                                 <td
                                   style={{
                                     padding: '5px 10px',
-                                    color: (pt.residual ?? 0) >= 0 ? COLORS.success : COLORS.accent,
+                                    color: (pt.residual ?? 0) >= 0 ? COLORS.success : COLORS.error,
                                   }}
                                 >
                                   {formatNumber(pt.residual)}

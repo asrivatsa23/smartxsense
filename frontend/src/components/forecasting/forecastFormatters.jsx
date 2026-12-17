@@ -29,7 +29,7 @@ export const customTooltipStyle = {
   color: 'var(--text-primary)',
   fontSize: 13,
   padding: '12px 16px',
-  boxShadow: '0 8px 24px rgba(0,0,0,0.5)',
+  boxShadow: 'var(--shadow-pop)',
 };
 
 export const formatTimestamp = (ts) => {
@@ -135,7 +135,8 @@ function renderInlineMarkdown(text, keyPrefix = 'inline') {
           key={key}
           style={{
             fontFamily: 'var(--font-mono)',
-            background: 'rgba(255, 255, 255, 0.08)',
+            background: 'var(--bg-inner)',
+            border: '1px solid var(--bg-border)',
             padding: '1px 5px',
             borderRadius: 4,
             fontSize: '0.9em',

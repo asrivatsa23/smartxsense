@@ -89,7 +89,7 @@ export default function DatasetUploadPanel({
             style={{
               width: '100%',
               background: COLORS.bg.card,
-              border: `1px solid ${COLORS.bg.border}`,
+              border: `1px solid ${COLORS.bg.controlBorder}`,
               borderRadius: 8,
               padding: '8px 10px',
               color: COLORS.text.primary,
@@ -110,7 +110,7 @@ export default function DatasetUploadPanel({
             style={{
               width: '100%',
               background: COLORS.bg.card,
-              border: `1px solid ${COLORS.bg.border}`,
+              border: `1px solid ${COLORS.bg.controlBorder}`,
               borderRadius: 8,
               padding: '8px 10px',
               color: COLORS.text.primary,
@@ -213,7 +213,7 @@ export default function DatasetUploadPanel({
             padding: 14,
             borderRadius: 10,
             background: COLORS.bg.card,
-            border: `1px solid ${alpha(uploadValidation.is_valid ? COLORS.primary : COLORS.accent, '44')}`,
+            border: `1px solid ${alpha(uploadValidation.is_valid ? COLORS.primary : COLORS.error, '44')}`,
             display: 'flex',
             flexDirection: 'column',
             gap: 10,
@@ -228,7 +228,7 @@ export default function DatasetUploadPanel({
                 fontSize: 11,
                 fontFamily: 'var(--font-mono)',
                 fontWeight: 700,
-                color: uploadValidation.is_valid ? COLORS.success : COLORS.accent,
+                color: uploadValidation.is_valid ? COLORS.success : COLORS.error,
               }}
             >
               {uploadValidation.is_valid ? 'Validation Passed' : 'Validation Failed'}
@@ -237,7 +237,7 @@ export default function DatasetUploadPanel({
 
           {Array.isArray(uploadValidation.column_audit?.missing_required) && uploadValidation.column_audit.missing_required.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.accent, textTransform: 'uppercase' }}>
+              <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.error, textTransform: 'uppercase' }}>
                 Missing Required Columns
               </div>
               {uploadValidation.column_audit.missing_required.map((item) => (
@@ -245,9 +245,9 @@ export default function DatasetUploadPanel({
                   key={item.role}
                   style={{
                     fontSize: 12,
-                    color: COLORS.accent,
-                    background: alpha(COLORS.accent, '12'),
-                    border: `1px solid ${alpha(COLORS.accent, '33')}`,
+                    color: COLORS.error,
+                    background: alpha(COLORS.error, '12'),
+                    border: `1px solid ${alpha(COLORS.error, '33')}`,
                     borderRadius: 8,
                     padding: '6px 10px',
                   }}
@@ -402,7 +402,7 @@ export default function DatasetUploadPanel({
                     padding: '2px 8px',
                     borderRadius: 6,
                     background: COLORS.bg.dark,
-                    border: `1px solid ${COLORS.bg.border}`,
+                    border: `1px solid ${COLORS.bg.controlBorder}`,
                     color: COLORS.text.secondary,
                   }}
                 >

@@ -92,7 +92,7 @@ const Sidebar = ({ active, onSelectPage, collapsed, setCollapsed, mobileOpen, se
               alignItems: "center",
               justifyContent: "center",
               fontSize: 16,
-              color: "#fff",
+              color: COLORS.onPrimary,
               fontWeight: 800,
               flexShrink: 0,
             }}
@@ -294,7 +294,7 @@ const TopBar = ({
           style={{
             width: "100%",
             background: COLORS.bg.dark,
-            border: `1px solid ${COLORS.bg.border}`,
+            border: `1px solid ${COLORS.bg.controlBorder}`,
             borderRadius: 10,
             padding: "8px 32px 8px 32px",
             color: COLORS.text.primary,

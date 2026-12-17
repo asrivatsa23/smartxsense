@@ -1290,7 +1290,7 @@ export default function ForecastDashboard({
               style={{
                 width: '100%',
                 background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
+                border: `1px solid ${COLORS.bg.controlBorder}`,
                 borderRadius: 10,
                 padding: '10px 14px',
                 color: COLORS.text.primary,
@@ -1471,7 +1471,7 @@ export default function ForecastDashboard({
 
       {/* Presentation-Safe Error Alert */}
       {forecastError && (
-        <div style={{ background: alpha(COLORS.accent, '18'), border: `1px solid ${alpha(COLORS.accent, '44')}`, borderRadius: 12, padding: '16px 20px', color: COLORS.accent, fontSize: 14, fontWeight: 600 }}>
+        <div style={{ background: alpha(COLORS.error, '18'), border: `1px solid ${alpha(COLORS.error, '44')}`, borderRadius: 12, padding: '16px 20px', color: COLORS.error, fontSize: 14, fontWeight: 600 }}>
           ⚠️ {formatUserFacingError(forecastError, geoMeta, selectedLocation)}
         </div>
       )}

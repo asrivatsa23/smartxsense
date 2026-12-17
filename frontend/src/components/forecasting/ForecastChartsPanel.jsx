@@ -162,24 +162,24 @@ export default function ForecastChartsPanel({
                     type="monotone"
                     dataKey="intervalBand"
                     name={`Prediction Interval (${activeLvlPct}%)`}
-                    stroke="none"
-                    fill={alpha(modelColor(activeModelKey), '24')}
+                    stroke={alpha(COLORS.accent, '44')}
+                    fill={alpha(COLORS.accent, '24')}
                   />
                 )}
                 {lastActualPoint && (
                   <ReferenceLine
                     x={lastActualPoint.timestamp}
-                    stroke={COLORS.warning}
+                    stroke={COLORS.secondary}
                     strokeDasharray="4 4"
-                    label={{ value: 'Actuals end', position: 'insideTopRight', fill: COLORS.warning, fontSize: 11 }}
+                    label={{ value: 'Actuals end', position: 'insideTopRight', fill: COLORS.secondary, fontSize: 11 }}
                   />
                 )}
                 <Line
                   type="monotone"
                   dataKey="actual"
                   name="Actual Ground Truth"
-                  stroke={COLORS.text.primary}
-                  strokeWidth={2}
+                  stroke={COLORS.primary}
+                  strokeWidth={2.2}
                   dot={false}
                   activeDot={{ r: 5 }}
                 />
@@ -187,9 +187,9 @@ export default function ForecastChartsPanel({
                   type="monotone"
                   dataKey="predicted"
                   name="Predicted Forecast"
-                  stroke={modelColor(activeModelKey)}
-                  strokeWidth={2.5}
-                  strokeDasharray="4 4"
+                  stroke={COLORS.accent}
+                  strokeWidth={3}
+                  strokeDasharray="7 3"
                   dot={false}
                   activeDot={{ r: 5 }}
                 />
@@ -198,10 +198,11 @@ export default function ForecastChartsPanel({
                     type="monotone"
                     dataKey="futurePredicted"
                     name="Future Forecast"
-                    stroke={modelColor(futureModel)}
+                    stroke={COLORS.secondary}
                     strokeWidth={2.5}
-                    dot={{ r: 2.5 }}
-                    activeDot={{ r: 5 }}
+                    strokeDasharray="2 3"
+                    dot={{ r: 2.5, fill: COLORS.secondary, strokeWidth: 0 }}
+                    activeDot={{ r: 5, fill: COLORS.secondary, stroke: COLORS.bg.card, strokeWidth: 1.5 }}
                   />
                 )}
                 <Brush
@@ -228,7 +229,7 @@ export default function ForecastChartsPanel({
                   padding: '12px 14px',
                   borderRadius: 10,
                   background: COLORS.bg.dark,
-                  border: `1px solid ${COLORS.bg.border}`,
+                  border: `1px solid ${COLORS.bg.controlBorder}`,
                   display: 'flex',
                   flexDirection: 'column',
                   gap: 10,
@@ -352,7 +353,7 @@ export default function ForecastChartsPanel({
               disabled={!futureData}
               style={{
                 background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
+                border: `1px solid ${COLORS.bg.controlBorder}`,
                 color: futureData ? COLORS.text.primary : COLORS.text.muted,
                 borderRadius: 8,
                 padding: '6px 12px',
@@ -369,7 +370,7 @@ export default function ForecastChartsPanel({
               disabled={!futureData}
               style={{
                 background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
+                border: `1px solid ${COLORS.bg.controlBorder}`,
                 color: futureData ? COLORS.primary : COLORS.text.muted,
                 borderRadius: 8,
                 padding: '6px 12px',
@@ -398,7 +399,7 @@ export default function ForecastChartsPanel({
               style={{
                 width: '100%',
                 background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
+                border: `1px solid ${COLORS.bg.controlBorder}`,
                 borderRadius: 10,
                 padding: '10px 12px',
                 color: COLORS.text.primary,
@@ -431,7 +432,7 @@ export default function ForecastChartsPanel({
                   style={{
                     padding: '8px 14px',
                     borderRadius: 8,
-                    border: `1px solid ${futureHorizon === h ? COLORS.primary : COLORS.bg.border}`,
+                    border: `1px solid ${futureHorizon === h ? COLORS.primary : COLORS.bg.controlBorder}`,
                     background: futureHorizon === h ? alpha(COLORS.primary, '22') : COLORS.bg.dark,
                     color: futureHorizon === h ? COLORS.primary : COLORS.text.secondary,
                     cursor: 'pointer',
@@ -485,7 +486,7 @@ export default function ForecastChartsPanel({
             <div data-testid="future-upcoming-holidays" style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               {upcomingHolidays.length > 0 ? (
                 <>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: COLORS.warning }}>
+                  <span style={{ fontSize: 11, fontWeight: 700, color: COLORS.accentText }}>
                     Upcoming Holidays ({futureData.calendar_region || 'calendar'}):
                   </span>
                   {upcomingHolidays.map((h) => (
@@ -495,8 +496,8 @@ export default function ForecastChartsPanel({
                         fontSize: 11,
                         padding: '2px 8px',
                         borderRadius: 999,
-                        background: alpha(COLORS.warning, '16'),
-                        border: `1px solid ${alpha(COLORS.warning, '44')}`,
+                        background: alpha(COLORS.accent, '16'),
+                        border: `1px solid ${alpha(COLORS.accent, '44')}`,
                         color: COLORS.text.primary,
                       }}
                     >
@@ -536,20 +537,21 @@ export default function ForecastChartsPanel({
                   type="monotone"
                   dataKey="intervalBand"
                   name={`Future Interval (${activeLvlPct}%)`}
-                  stroke="none"
-                  fill={alpha(modelColor(futureModel), '24')}
+                  stroke={alpha(COLORS.accent, '44')}
+                  fill={alpha(COLORS.accent, '20')}
                 />
               )}
               {upcomingChartMarkers.map((h) => (
                 <ReferenceLine
                   key={`${h.date}-${h.name}`}
                   x={h.xLabel}
-                  stroke={COLORS.warning}
-                  strokeDasharray="3 3"
+                  stroke={COLORS.accent}
+                  strokeWidth={1.8}
+                  strokeDasharray="4 4"
                   label={{
                     value: h.name,
                     position: 'top',
-                    fill: COLORS.warning,
+                    fill: COLORS.accentText,
                     fontSize: 10,
                     fontWeight: 700,
                   }}
@@ -559,10 +561,11 @@ export default function ForecastChartsPanel({
                 type="monotone"
                 dataKey="predicted"
                 name="Future Predicted"
-                stroke={modelColor(futureModel)}
-                strokeWidth={2.5}
-                dot={{ r: 3 }}
-                activeDot={{ r: 5 }}
+                stroke={COLORS.accent}
+                strokeWidth={3}
+                strokeDasharray="7 3"
+                dot={{ r: 3, fill: COLORS.accent, strokeWidth: 0 }}
+                activeDot={{ r: 5, fill: COLORS.accent, stroke: COLORS.bg.card, strokeWidth: 1.5 }}
               />
             </ComposedChart>
           </ResponsiveContainer>

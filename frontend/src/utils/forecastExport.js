@@ -282,7 +282,7 @@ export async function exportChartContainerPng(containerEl, filename = 'smartxsen
   clone.setAttribute('height', String(height));
 
   const bgColor =
-    getComputedStyle(document.documentElement).getPropertyValue('--bg-card').trim() || '#0d1530';
+    getComputedStyle(document.documentElement).getPropertyValue('--bg-card').trim() || '#12282A';
   const serialized = new XMLSerializer().serializeToString(clone);
   const svgBlob = new Blob([serialized], { type: 'image/svg+xml;charset=utf-8' });
   const svgUrl = URL.createObjectURL(svgBlob);

@@ -24,7 +24,7 @@ function confidenceBadgeMeta(level) {
   const norm = String(level || 'Unavailable');
   if (norm === 'High') return { label: 'High', color: COLORS.success };
   if (norm === 'Medium') return { label: 'Medium', color: COLORS.warning };
-  if (norm === 'Low') return { label: 'Low', color: COLORS.accent };
+  if (norm === 'Low') return { label: 'Low', color: COLORS.error };
   return { label: 'Unavailable', color: COLORS.text.muted };
 }
 
@@ -229,7 +229,7 @@ export default function MostRecentRunsSection({
             placeholder="Search model, dataset, scope..."
             style={{
               background: COLORS.bg.dark,
-              border: `1px solid ${COLORS.bg.border}`,
+              border: `1px solid ${COLORS.bg.controlBorder}`,
               borderRadius: 8,
               padding: '6px 10px',
               fontSize: 12,
@@ -482,7 +482,7 @@ export default function MostRecentRunsSection({
                         gap: 5,
                         padding: '4px 8px',
                         borderRadius: 7,
-                        border: `1px solid ${isChecked ? COLORS.primary : COLORS.bg.border}`,
+                        border: `1px solid ${isChecked ? COLORS.primary : COLORS.bg.controlBorder}`,
                         background: isChecked ? alpha(COLORS.primary, '16') : COLORS.bg.dark,
                         fontSize: 11.5,
                         fontWeight: 700,

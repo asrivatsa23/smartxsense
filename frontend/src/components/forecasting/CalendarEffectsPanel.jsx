@@ -87,7 +87,7 @@ function SegmentCard({ title, stat, isBaseline = false }) {
   const pctPositive = (pct ?? 0) >= 0;
   const pctColor = pct == null
     ? COLORS.text.muted
-    : (pctPositive ? COLORS.success : COLORS.accent);
+    : (pctPositive ? COLORS.success : COLORS.error);
 
   const sampleBadge = distinctDates != null
     ? `${count} rows · ${distinctDates} dates`
@@ -300,7 +300,7 @@ export default function CalendarEffectsPanel({
             value={datasetRegion}
             onChange={(e) => handleRegionChange(e.target.value)}
             disabled={loading || uploading}
-            style={{ background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 8, padding: '7px 10px', color: COLORS.text.primary, fontSize: 12.5, fontWeight: 600 }}
+            style={{ background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.controlBorder}`, borderRadius: 8, padding: '7px 10px', color: COLORS.text.primary, fontSize: 12.5, fontWeight: 600 }}
           >
             {regionOptions.map((opt) => (
               <option key={opt.id} value={opt.id}>{opt.label}</option>
@@ -314,7 +314,7 @@ export default function CalendarEffectsPanel({
               gap: 6,
               padding: '7px 11px',
               borderRadius: 8,
-              border: `1px solid ${COLORS.bg.border}`,
+              border: `1px solid ${COLORS.bg.controlBorder}`,
               background: COLORS.bg.dark,
               color: COLORS.text.secondary,
               fontSize: 12,
@@ -345,7 +345,7 @@ export default function CalendarEffectsPanel({
       </div>
 
       {errorMsg && (
-        <div style={{ marginBottom: 12, padding: 10, borderRadius: 8, background: alpha(COLORS.accent, '18'), color: COLORS.accent, fontSize: 12.5 }}>
+        <div style={{ marginBottom: 12, padding: 10, borderRadius: 8, background: alpha(COLORS.error, '18'), color: COLORS.error, fontSize: 12.5 }}>
           {errorMsg}
         </div>
       )}

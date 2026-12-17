@@ -197,7 +197,7 @@ export default function ReportsPage({ initialRunId = null } = {}) {
                     flex: 1,
                     background: domainFilter === d ? COLORS.primary : 'transparent',
                     color: domainFilter === d ? COLORS.bg.dark : COLORS.text.secondary,
-                    border: `1px solid ${domainFilter === d ? COLORS.primary : COLORS.bg.border}`,
+                    border: `1px solid ${domainFilter === d ? COLORS.primary : COLORS.bg.controlBorder}`,
                     borderRadius: 8,
                     padding: '5px 8px',
                     fontSize: 11,
@@ -231,7 +231,7 @@ export default function ReportsPage({ initialRunId = null } = {}) {
                     flex: 1,
                     background: typeFilter === key ? alpha(COLORS.primary, '22') : 'transparent',
                     color: typeFilter === key ? COLORS.primary : COLORS.text.secondary,
-                    border: `1px solid ${typeFilter === key ? COLORS.primary : COLORS.bg.border}`,
+                    border: `1px solid ${typeFilter === key ? COLORS.primary : COLORS.bg.controlBorder}`,
                     borderRadius: 8,
                     padding: '5px 8px',
                     fontSize: 11,
@@ -690,7 +690,7 @@ export default function ReportsPage({ initialRunId = null } = {}) {
                                 <td
                                   style={{
                                     padding: '5px 10px',
-                                    color: (pt.residual ?? 0) >= 0 ? COLORS.success : COLORS.accent,
+                                    color: (pt.residual ?? 0) >= 0 ? COLORS.success : COLORS.error,
                                   }}
                                 >
                                   {formatNumber(pt.residual)}
@@ -740,7 +740,7 @@ export default function ReportsPage({ initialRunId = null } = {}) {
 
               {/* Backward compatibility check banner */}
               {'predictions' in detail && (
-                <div style={{ marginTop: 10, color: COLORS.accent, fontSize: 12 }}>
+                <div style={{ marginTop: 10, color: COLORS.accentText, fontSize: 12 }}>
                   Notice: Legacy prediction list detected in payload.
                 </div>
               )}

@@ -15,6 +15,10 @@ export function readStoredTheme() {
 
 export function applyTheme(theme) {
   document.documentElement.setAttribute('data-theme', theme);
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', theme === 'light' ? '#F4F8F8' : '#0B1819');
+  }
 }
 
 /** Light/dark theme with the choice remembered in localStorage. */

@@ -54,7 +54,7 @@ export default function WorkflowStepperGuide({ steps = [], onNavigate }) {
               maxWidth: 260,
               height: 6,
               borderRadius: 999,
-              background: COLORS.bg.inner,
+              background: COLORS.bg.innerBox,
               border: `1px solid ${COLORS.bg.border}`,
               overflow: 'hidden',
             }}
@@ -101,7 +101,7 @@ export default function WorkflowStepperGuide({ steps = [], onNavigate }) {
                 style={{
                   padding: 12,
                   borderRadius: 12,
-                  background: COLORS.bg.inner,
+                  background: COLORS.bg.innerBox,
                   border: `1px solid ${step.done ? alpha(COLORS.primary, '55') : COLORS.bg.border}`,
                   display: 'flex',
                   flexDirection: 'column',

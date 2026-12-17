@@ -38,9 +38,9 @@ export default function DashboardFooterStrip({ healthStatus, llmStatus, onNaviga
             gap: 6,
             padding: '4px 10px',
             borderRadius: 999,
-            background: alpha(apiOnline ? COLORS.success : COLORS.accent, '1A'),
-            color: apiOnline ? COLORS.success : COLORS.accent,
-            border: `1px solid ${alpha(apiOnline ? COLORS.success : COLORS.accent, '44')}`,
+            background: alpha(apiOnline ? COLORS.success : COLORS.error, '1A'),
+            color: apiOnline ? COLORS.success : COLORS.error,
+            border: `1px solid ${alpha(apiOnline ? COLORS.success : COLORS.error, '44')}`,
             fontWeight: 700,
           }}
         >

@@ -25,7 +25,7 @@ const shortTime = (ts) => {
 };
 
 const URGENCY_META = {
-  recommended: { label: 'Retrain Recommended', color: COLORS.accent },
+  recommended: { label: 'Retrain Recommended', color: COLORS.error },
   watch: { label: 'Watch Closely', color: COLORS.warning },
   none: { label: 'Stable — No Retrain Needed', color: COLORS.success },
 };
@@ -145,7 +145,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
               onChange={(e) => setSelectedGroupKey(e.target.value)}
               style={{
                 background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
+                border: `1px solid ${COLORS.bg.controlBorder}`,
                 borderRadius: 8,
                 padding: '6px 10px',
                 color: COLORS.text.primary,
@@ -171,7 +171,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
             onChange={(e) => setWindowSize(Number(e.target.value))}
             style={{
               background: COLORS.bg.dark,
-              border: `1px solid ${COLORS.bg.border}`,
+              border: `1px solid ${COLORS.bg.controlBorder}`,
               borderRadius: 8,
               padding: '6px 10px',
               color: COLORS.text.primary,
@@ -218,7 +218,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
       {loading && !drift && <CardSkeleton height={180} />}
 
       {!loading && errorMsg && (
-        <div style={{ padding: 12, borderRadius: 10, background: alpha(COLORS.accent, '16'), color: COLORS.accent, fontSize: 13 }}>
+        <div style={{ padding: 12, borderRadius: 10, background: alpha(COLORS.error, '16'), color: COLORS.error, fontSize: 13 }}>
           {errorMsg}
         </div>
       )}
@@ -262,7 +262,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
                   formatter={(val, name) => [fmt(val), name]}
                 />
                 <Legend wrapperStyle={{ fontSize: 12, color: COLORS.text.secondary }} />
-                <Line type="monotone" dataKey="rmse" name="Run RMSE (different settings)" stroke={COLORS.text.secondary} strokeWidth={1.8} dot={{ r: 3 }} />
+                <Line type="monotone" dataKey="rmse" name="Run RMSE (different settings)" stroke={COLORS.text.secondary} strokeWidth={1.8} dot={{ r: 3, fill: COLORS.text.secondary, strokeWidth: 0 }} />
               </ComposedChart>
             </ResponsiveContainer>
           )}
@@ -279,7 +279,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
               {
                 label: 'Rolling Drift',
                 value: summary.rolling_drift_pct != null ? `${summary.rolling_drift_pct >= 0 ? '+' : ''}${summary.rolling_drift_pct.toFixed(1)}%` : '—',
-                color: (summary.rolling_drift_pct || 0) >= 20 ? COLORS.accent : ((summary.rolling_drift_pct || 0) >= 10 ? COLORS.warning : COLORS.success),
+                color: (summary.rolling_drift_pct || 0) >= 20 ? COLORS.error : ((summary.rolling_drift_pct || 0) >= 10 ? COLORS.warning : COLORS.success),
               },
               {
                 label: 'Flagged Anomalies',
@@ -305,7 +305,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
                   formatter={(val, name) => [fmt(val), name]}
                 />
                 <Legend wrapperStyle={{ fontSize: 12, color: COLORS.text.secondary }} />
-                <Line type="monotone" dataKey="rmse" name="Run RMSE" stroke={COLORS.text.secondary} strokeWidth={1.8} dot={{ r: 3 }} />
+                <Line type="monotone" dataKey="rmse" name="Run RMSE" stroke={COLORS.accent} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 3, fill: COLORS.accent, strokeWidth: 0 }} />
                 <Line type="monotone" dataKey="rollingRmse" name="Rolling Mean RMSE" stroke={COLORS.primary} strokeWidth={2.5} dot={false} />
               </ComposedChart>
             </ResponsiveContainer>

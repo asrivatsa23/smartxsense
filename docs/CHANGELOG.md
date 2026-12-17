@@ -1,6 +1,16 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.3.1`.
+All notable milestone deliverables for SmartXSense through `v1.4.0`.
+
+## [1.4.0] — 2026-12-17
+
+### Ocean Teal Theme Across Frontend, Contrast Audit & Scan (`PR #19`)
+- **Ocean Teal Palette Across All Pages (Light & Dark):** Switched all 9 frontend routes (`home`, `dashboard`, `retail`, `electricity`, `forecast`, `xai`, `models`, `reports`, `settings`), charts, modals (`ActivityPanel`, `AskSmartXSenseChat`), dropdowns (TopBar quick search, Report export menus), tooltips, toasts, skeleton loaders, and empty states to the Ocean Teal palette (`#F4F8F8` / `#FFFFFF` / `#12292B` light; `#0B1819` / `#12282A` / `#E6F3F3` dark), replacing every leftover hardcoded hex/rgb/rgba color in `frontend/src` and UA defaults in `index.css`.
+- **Single Theme Source (`theme.css`, `theme.js`, `layout.css`):** Centralized all surfaces, text, brand, semantic (`--c-error` distinct from `--c-accent` and `--c-primary`), model (`--m-*`), shadows (`--shadow-card`, `--shadow-pop`, `--shadow-elev`), and backdrop (`--bg-backdrop`) tokens in one source of truth.
+- **Split Border Tokens (`--bg-border` vs. `--control-border`):** Preserved soft decorative card, divider, and gridline borders (`--bg-border`: `#D8E5E5` light, `#1F3A3D` dark) while applying high-contrast interactive control borders (`--control-border`: `#6C8A8A` light `3.40:1–3.72:1`, `#518085` dark `3.26:1–4.12:1`) to inputs, selects, buttons, pills, tabs, and menus.
+- **Split Amber Accent (`--c-accent` vs. `--c-accent-text`) & Chart Readability:** Split accent into `--c-accent` (`#D97706` light, `#FBBF24` dark) for chart lines, holiday markers, and fills, and `--c-accent-text` (`#B45309` light `4.59:1–5.02:1`, `#FBBF24` dark `8.57:1–10.85:1`) for small text; rendered amber forecast, future, and What-If lines as thicker dashed strokes (`3px`, `7 3`) clearly distinct from solid teal ground-truth lines (`--c-primary`: `#0A7878` light `5.29:1`, `#2DD4BF` dark `8.28:1`), and added explicit Positive (`COLORS.success`) / Negative (`COLORS.error`) SHAP/LIME legends in `ExplainabilityPage.jsx`.
+- **Verified WCAG Contrast & Computed-Colour Scan (`0` Unexplained Colours):** Audited **32** route, populated result (`demo_retail` forecast, Future rollout, What-If scenario, Calendar Month & Season + SHAP view, SHAP vs LIME comparison, Drift monitoring, open Report), and modal/dropdown × theme states via automated Playwright DOM/SVG scanning with **0 unexplained colours**, plus WCAG contrast checks in `theme.test.js` and live DOM probes covering buttons (default, hover, disabled, focus), N/A pills, tabs, KPI cards, toasts, and chart labels, documented with screenshots in `docs/screenshots/theme-ocean-teal/`.
+- **Browser Chrome & Theme Persistence (`index.html`, `useTheme.js`):** Replaced `/vite.svg` with an inline Ocean Teal SVG favicon and added `<meta name="theme-color">` (`#0B1819` dark / `#F4F8F8` light) synced before first paint and on theme toggle.
 
 ## [1.3.1] — 2026-12-16
 

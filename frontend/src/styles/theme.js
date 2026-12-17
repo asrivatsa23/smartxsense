@@ -12,7 +12,8 @@ export const COLORS = {
   primary: 'var(--c-primary)',
   primaryGlow: 'var(--c-primary-glow)',
   secondary: 'var(--c-secondary)',
-  accent: 'var(--c-accent)', // amber: forecast/future, what-if, holidays, callouts
+  accent: 'var(--c-accent)', // amber: forecast/future lines, what-if line, holiday markers, fills
+  accentText: 'var(--c-accent-text)', // dark amber in light mode for small text >= 4.5:1
   success: 'var(--c-success)', // green: increase / good / positive SHAP
   warning: 'var(--c-warning)', // orange: caution / notice
   error: 'var(--c-error)', // red: error / risk / decrease / negative SHAP
@@ -26,6 +27,7 @@ export const COLORS = {
     cardHeader: 'var(--bg-card-header)',
     innerBox: 'var(--bg-inner)',
     border: 'var(--bg-border)',
+    controlBorder: 'var(--control-border)',
     backdrop: 'var(--bg-backdrop)',
   },
   text: {

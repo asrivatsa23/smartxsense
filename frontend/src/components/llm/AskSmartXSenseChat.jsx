@@ -440,7 +440,7 @@ export default function AskSmartXSenseChat({
                   flex: 1,
                   minWidth: 0,
                   background: 'var(--bg-card)',
-                  border: '1px solid var(--bg-border)',
+                  border: '1px solid var(--control-border)',
                   borderRadius: 10,
                   padding: '8px 10px',
                   fontSize: 12.5,

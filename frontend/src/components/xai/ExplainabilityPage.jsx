@@ -571,7 +571,7 @@ export default function ExplainabilityPage({
               style={{
                 width: '100%',
                 background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
+                border: `1px solid ${COLORS.bg.controlBorder}`,
                 borderRadius: 10,
                 padding: '9px 12px',
                 color: COLORS.text.primary,
@@ -647,7 +647,7 @@ export default function ExplainabilityPage({
                     width: 64,
                     textAlign: 'center',
                     background: COLORS.bg.dark,
-                    border: `1px solid ${COLORS.bg.border}`,
+                    border: `1px solid ${COLORS.bg.controlBorder}`,
                     borderRadius: 8,
                     padding: '6px 8px',
                     color: COLORS.text.primary,
@@ -672,7 +672,7 @@ export default function ExplainabilityPage({
                     onChange={(e) => setSampleIndex(Number.parseInt(e.target.value, 10) || 0)}
                     style={{
                       background: COLORS.bg.dark,
-                      border: `1px solid ${COLORS.bg.border}`,
+                      border: `1px solid ${COLORS.bg.controlBorder}`,
                       borderRadius: 8,
                       padding: '6px 10px',
                       color: COLORS.text.primary,

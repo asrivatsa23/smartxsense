@@ -216,7 +216,7 @@ export default function WhatIfScenarioPanel({
                 value={selectedFeature}
                 onChange={(e) => handleFeatureSelect(e.target.value)}
                 disabled={loading || editableFeatures.length === 0}
-                style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
+                style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.controlBorder}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
               >
                 {editableFeatures.length === 0 ? (
                   <option value="">Loading features...</option>
@@ -240,7 +240,7 @@ export default function WhatIfScenarioPanel({
                 value={changeMode}
                 onChange={(e) => setChangeMode(e.target.value)}
                 disabled={loading || currentInputType === 'toggle' || currentInputType === 'select'}
-                style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
+                style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.controlBorder}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
               >
                 <option value="set">Set exact value</option>
                 <option value="pct_delta">% Change (e.g. +15 / -15)</option>
@@ -267,7 +267,7 @@ export default function WhatIfScenarioPanel({
                           flex: 1,
                           padding: '9px 10px',
                           borderRadius: 10,
-                          border: `1px solid ${active ? COLORS.primary : COLORS.bg.border}`,
+                          border: `1px solid ${active ? COLORS.primary : COLORS.bg.controlBorder}`,
                           background: active ? alpha(COLORS.primary, '22') : COLORS.bg.dark,
                           color: active ? COLORS.primary : COLORS.text.secondary,
                           fontSize: 12.5,
@@ -287,7 +287,7 @@ export default function WhatIfScenarioPanel({
                   value={changeValue}
                   onChange={(e) => setChangeValue(e.target.value)}
                   disabled={loading}
-                  style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
+                  style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.controlBorder}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
                 >
                   {currentOptions.map((opt) => (
                     <option key={opt.value} value={String(opt.value)}>
@@ -304,7 +304,7 @@ export default function WhatIfScenarioPanel({
                   value={changeValue}
                   onChange={(e) => setChangeValue(e.target.value)}
                   disabled={loading}
-                  style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
+                  style={{ width: '100%', background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.controlBorder}`, borderRadius: 10, padding: '9px 12px', color: COLORS.text.primary, fontSize: 13, fontWeight: 600 }}
                 />
               )}
             </div>
@@ -345,7 +345,7 @@ export default function WhatIfScenarioPanel({
                 </div>
                 <div style={{ padding: '10px 12px', borderRadius: 10, background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}` }}>
                   <div style={{ fontSize: 10.5, color: COLORS.text.muted, textTransform: 'uppercase', fontWeight: 700 }}>Scenario Mean</div>
-                  <div style={{ fontSize: 18, fontWeight: 800, color: COLORS.accent, marginTop: 2 }}>{formatNumber(summary.scenario_mean)}</div>
+                  <div style={{ fontSize: 18, fontWeight: 800, color: COLORS.accentText, marginTop: 2 }}>{formatNumber(summary.scenario_mean)}</div>
                 </div>
                 <div style={{ padding: '10px 12px', borderRadius: 10, background: COLORS.bg.dark, border: `1px solid ${COLORS.bg.border}` }}>
                   <div style={{ fontSize: 10.5, color: COLORS.text.muted, textTransform: 'uppercase', fontWeight: 700 }}>Mean Difference</div>
@@ -364,7 +364,7 @@ export default function WhatIfScenarioPanel({
                     <Tooltip contentStyle={customTooltipStyle} formatter={(val, name) => [formatNumber(val), name]} />
                     <Legend wrapperStyle={{ fontSize: 12, color: COLORS.text.secondary }} />
                     <Line type="monotone" dataKey="base" name="Base Forecast" stroke={COLORS.primary} strokeWidth={2.2} dot={false} />
-                    <Line type="monotone" dataKey="scenario" name="Scenario Forecast" stroke={COLORS.accent} strokeWidth={2.6} strokeDasharray="6 3" dot={{ r: 2.5, fill: COLORS.accent, strokeWidth: 0 }} />
+                    <Line type="monotone" dataKey="scenario" name="Scenario Forecast" stroke={COLORS.accent} strokeWidth={3} strokeDasharray="7 3" dot={{ r: 2.5, fill: COLORS.accent, strokeWidth: 0 }} />
                   </LineChart>
                 </ResponsiveContainer>
               )}

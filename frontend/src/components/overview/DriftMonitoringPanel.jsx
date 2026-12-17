@@ -145,7 +145,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
               onChange={(e) => setSelectedGroupKey(e.target.value)}
               style={{
                 background: COLORS.bg.dark,
-                border: `1px solid ${COLORS.bg.border}`,
+                border: `1px solid ${COLORS.bg.controlBorder}`,
                 borderRadius: 8,
                 padding: '6px 10px',
                 color: COLORS.text.primary,
@@ -171,7 +171,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
             onChange={(e) => setWindowSize(Number(e.target.value))}
             style={{
               background: COLORS.bg.dark,
-              border: `1px solid ${COLORS.bg.border}`,
+              border: `1px solid ${COLORS.bg.controlBorder}`,
               borderRadius: 8,
               padding: '6px 10px',
               color: COLORS.text.primary,
@@ -305,7 +305,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
                   formatter={(val, name) => [fmt(val), name]}
                 />
                 <Legend wrapperStyle={{ fontSize: 12, color: COLORS.text.secondary }} />
-                <Line type="monotone" dataKey="rmse" name="Run RMSE" stroke={COLORS.accent} strokeWidth={1.8} strokeDasharray="4 4" dot={{ r: 3, fill: COLORS.accent, strokeWidth: 0 }} />
+                <Line type="monotone" dataKey="rmse" name="Run RMSE" stroke={COLORS.accent} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 3, fill: COLORS.accent, strokeWidth: 0 }} />
                 <Line type="monotone" dataKey="rollingRmse" name="Rolling Mean RMSE" stroke={COLORS.primary} strokeWidth={2.5} dot={false} />
               </ComposedChart>
             </ResponsiveContainer>

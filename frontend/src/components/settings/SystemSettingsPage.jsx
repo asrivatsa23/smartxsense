@@ -195,7 +195,7 @@ export default function SystemSettingsPage() {
                   style={{
                     minWidth: 210,
                     background: 'var(--bg-dark)',
-                    border: '1px solid var(--bg-border)',
+                    border: '1px solid var(--control-border)',
                     borderRadius: 8,
                     padding: '6px 10px',
                     fontSize: 13,

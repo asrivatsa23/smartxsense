@@ -89,7 +89,7 @@ export default function DatasetUploadPanel({
             style={{
               width: '100%',
               background: COLORS.bg.card,
-              border: `1px solid ${COLORS.bg.border}`,
+              border: `1px solid ${COLORS.bg.controlBorder}`,
               borderRadius: 8,
               padding: '8px 10px',
               color: COLORS.text.primary,
@@ -110,7 +110,7 @@ export default function DatasetUploadPanel({
             style={{
               width: '100%',
               background: COLORS.bg.card,
-              border: `1px solid ${COLORS.bg.border}`,
+              border: `1px solid ${COLORS.bg.controlBorder}`,
               borderRadius: 8,
               padding: '8px 10px',
               color: COLORS.text.primary,
@@ -402,7 +402,7 @@ export default function DatasetUploadPanel({
                     padding: '2px 8px',
                     borderRadius: 6,
                     background: COLORS.bg.dark,
-                    border: `1px solid ${COLORS.bg.border}`,
+                    border: `1px solid ${COLORS.bg.controlBorder}`,
                     color: COLORS.text.secondary,
                   }}
                 >

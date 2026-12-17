@@ -93,20 +93,21 @@ for (const [name, v] of Object.entries(themes)) {
     }
   });
 
-  test(`${name} theme: borders (>= 3:1) and button foregrounds (>= 4.5:1)`, () => {
+  test(`${name} theme: control borders (>= 3:1) and button foregrounds (>= 4.5:1)`, () => {
     for (const bg of ['--bg-dark', '--bg-card', '--bg-inner']) {
-      const ratio = contrast(v['--bg-border'], v[bg]);
-      assert.ok(ratio >= 3, `${name} --bg-border on ${bg} is ${ratio.toFixed(2)}:1`);
+      const ratio = contrast(v['--control-border'], v[bg]);
+      assert.ok(ratio >= 3, `${name} --control-border on ${bg} is ${ratio.toFixed(2)}:1`);
     }
     const onPrimary = contrast(v['--on-primary'], v['--c-primary']);
     assert.ok(onPrimary >= 4.5, `${name} --on-primary on --c-primary is ${onPrimary.toFixed(2)}:1`);
-    const onAccent = contrast(v['--on-accent'], v['--c-accent']);
-    assert.ok(onAccent >= 4.5, `${name} --on-accent on --c-accent is ${onAccent.toFixed(2)}:1`);
+    const onAccentText = contrast(v['--on-accent'], v['--c-accent-text']);
+    assert.ok(onAccentText >= 4.5, `${name} --on-accent on --c-accent-text is ${onAccentText.toFixed(2)}:1`);
+    assert.ok(contrast(v['--c-accent'], v['--bg-card']) >= 3, `${name} --c-accent on card must be >= 3:1`);
   });
 
-  test(`${name} theme: status and model colours are readable (>= 4.5:1) on card and page`, () => {
-    const keys = Object.keys(v).filter((k) => /^--(c-(primary|secondary|accent|success|warning|error|neutral)|m-)/.test(k));
-    assert.ok(keys.length >= 12, 'expected brand + status + error + model colours');
+  test(`${name} theme: text, status and model colours are readable (>= 4.5:1) on card and page`, () => {
+    const keys = Object.keys(v).filter((k) => /^--(c-(primary|secondary|accent-text|success|warning|error|neutral)|m-)/.test(k));
+    assert.ok(keys.length >= 12, 'expected brand + status + accent-text + error + model colours');
     for (const k of keys) {
       for (const bg of ['--bg-card', '--bg-dark', '--bg-inner']) {
         const ratio = contrast(v[k], v[bg]);

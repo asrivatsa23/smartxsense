@@ -7,10 +7,13 @@
  * so switching themes re-colours the entire UI without re-rendering state.
  *
  * Contrast (WCAG AA): normal text/labels/semantic/model colours >= 4.5:1 on
- * page, card and inner surfaces; UI borders >= 3.0:1 across both modes.
- * Light primary (#0E8F8F -> #0A7878), light accent (#F59E0B -> #B45309),
- * light border (#D8E5E5 -> #6C8A8A) and dark border (#1F3A3D -> #518085) are
- * accessibility-adjusted by one shade so every text and border ratio passes.
+ * page, card and inner surfaces; interactive control borders (--control-border)
+ * >= 3.0:1 across both modes, while decorative card/panel borders (--bg-border)
+ * keep soft Ocean Teal tones (#D8E5E5 light / #1F3A3D dark).
+ * Light primary (#0E8F8F -> #0A7878) preserves >= 4.5:1 button/text contrast.
+ * Accent is split between --c-accent (#D97706 light / #FBBF24 dark for lines,
+ * markers and highlights) and --c-accent-text (#B45309 light / #FBBF24 dark
+ * for small text on light backgrounds).
  */
 
 :root,
@@ -23,7 +26,8 @@
   --bg-card-hover: #173336;
   --bg-card-header: #163033;
   --bg-inner: #152E31;
-  --bg-border: #518085;
+  --bg-border: #1F3A3D;
+  --control-border: #518085;
   --bg-backdrop: rgba(11, 24, 25, 0.72);
 
   /* Text */
@@ -38,6 +42,7 @@
   --c-primary-glow: rgba(45, 212, 191, 0.16);
   --c-secondary: #38BDF8;
   --c-accent: #FBBF24;
+  --c-accent-text: #FBBF24;
   --c-success: #4ADE80;
   --c-warning: #FB923C;
   --c-error: #F87171;
@@ -69,7 +74,8 @@
   --bg-card-hover: #ECF4F4;
   --bg-card-header: #EEF5F5;
   --bg-inner: #EFF6F6;
-  --bg-border: #6C8A8A;
+  --bg-border: #D8E5E5;
+  --control-border: #6C8A8A;
   --bg-backdrop: rgba(18, 41, 43, 0.46);
 
   --text-primary: #12292B;
@@ -79,7 +85,8 @@
   --c-primary: #0A7878;
   --c-primary-glow: rgba(10, 120, 120, 0.12);
   --c-secondary: #0369A1;
-  --c-accent: #B45309;
+  --c-accent: #D97706;
+  --c-accent-text: #B45309;
   --c-success: #15803D;
   --c-warning: #C2410C;
   --c-error: #C81E1E;

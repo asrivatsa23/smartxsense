@@ -244,7 +244,7 @@ export default function DatasetProfileAndGeoPanel({
                   </span>
                 )}
                 {geoMeta.coverage_meta?.coverage_pct !== undefined && (
-                  <span style={{ fontSize: 12, fontWeight: 700, color: COLORS.accent, background: alpha(COLORS.accent, '18'), padding: '2px 8px', borderRadius: 6, border: `1px solid ${alpha(COLORS.accent, '44')}` }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: COLORS.accentText, background: alpha(COLORS.accent, '16'), padding: '2px 8px', borderRadius: 6, border: `1px solid ${alpha(COLORS.accent, '44')}` }}>
                     📈 {geoMeta.coverage_meta.coverage_pct}% Coverage ({geoMeta.coverage_meta.included_count} series)
                   </span>
                 )}
@@ -304,7 +304,7 @@ export default function DatasetProfileAndGeoPanel({
                     style={{
                       width: '100%',
                       background: COLORS.bg.dark,
-                      border: `1px solid ${selectedLocation ? COLORS.primary : COLORS.bg.border}`,
+                      border: `1px solid ${selectedLocation ? COLORS.primary : COLORS.bg.controlBorder}`,
                       borderRadius: 8,
                       padding: '8px 12px',
                       color: COLORS.text.primary,
@@ -344,7 +344,7 @@ export default function DatasetProfileAndGeoPanel({
                         style={{
                           width: '100%',
                           background: COLORS.bg.card,
-                          border: `1px solid ${COLORS.bg.border}`,
+                          border: `1px solid ${COLORS.bg.controlBorder}`,
                           borderRadius: 8,
                           padding: '6px 10px',
                           color: COLORS.text.primary,
@@ -372,7 +372,7 @@ export default function DatasetProfileAndGeoPanel({
                           const next = { country: val, state: '', district: '', region: '', city: '', location: '' };
                           handleLocationChange(next, val);
                         }}
-                        style={{ width: '100%', background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 8, padding: '6px 10px', color: COLORS.text.primary, fontSize: 12 }}
+                        style={{ width: '100%', background: COLORS.bg.card, border: `1px solid ${COLORS.bg.controlBorder}`, borderRadius: 8, padding: '6px 10px', color: COLORS.text.primary, fontSize: 12 }}
                       >
                         <option value="">All Countries</option>
                         {geoMeta.levels.countries.map((c) => (<option key={c} value={c}>{c}</option>))}
@@ -390,7 +390,7 @@ export default function DatasetProfileAndGeoPanel({
                           const next = { ...geoFilters, state: val, district: '', region: '', city: '', location: '' };
                           handleLocationChange(next, val || geoFilters.country || '');
                         }}
-                        style={{ width: '100%', background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 8, padding: '6px 10px', color: COLORS.text.primary, fontSize: 12 }}
+                        style={{ width: '100%', background: COLORS.bg.card, border: `1px solid ${COLORS.bg.controlBorder}`, borderRadius: 8, padding: '6px 10px', color: COLORS.text.primary, fontSize: 12 }}
                       >
                         <option value="">All States</option>
                         {geoMeta.levels.states.map((s) => (<option key={s} value={s}>{s}</option>))}
@@ -408,7 +408,7 @@ export default function DatasetProfileAndGeoPanel({
                           const next = { ...geoFilters, district: val, city: '', location: '' };
                           handleLocationChange(next, val || geoFilters.state || '');
                         }}
-                        style={{ width: '100%', background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 8, padding: '6px 10px', color: COLORS.text.primary, fontSize: 12 }}
+                        style={{ width: '100%', background: COLORS.bg.card, border: `1px solid ${COLORS.bg.controlBorder}`, borderRadius: 8, padding: '6px 10px', color: COLORS.text.primary, fontSize: 12 }}
                       >
                         <option value="">All Districts</option>
                         {geoMeta.levels.districts.map((d) => (<option key={d} value={d}>{d}</option>))}
@@ -426,7 +426,7 @@ export default function DatasetProfileAndGeoPanel({
                           const next = { ...geoFilters, region: val, city: '', location: '' };
                           handleLocationChange(next, val || geoFilters.state || '');
                         }}
-                        style={{ width: '100%', background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 8, padding: '6px 10px', color: COLORS.text.primary, fontSize: 12 }}
+                        style={{ width: '100%', background: COLORS.bg.card, border: `1px solid ${COLORS.bg.controlBorder}`, borderRadius: 8, padding: '6px 10px', color: COLORS.text.primary, fontSize: 12 }}
                       >
                         <option value="">All Regions</option>
                         {geoMeta.levels.regions.map((r) => (<option key={r} value={r}>{r}</option>))}
@@ -444,7 +444,7 @@ export default function DatasetProfileAndGeoPanel({
                           const next = { ...geoFilters, city: val, location: '' };
                           handleLocationChange(next, val || geoFilters.district || geoFilters.state || '');
                         }}
-                        style={{ width: '100%', background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 8, padding: '6px 10px', color: COLORS.text.primary, fontSize: 12 }}
+                        style={{ width: '100%', background: COLORS.bg.card, border: `1px solid ${COLORS.bg.controlBorder}`, borderRadius: 8, padding: '6px 10px', color: COLORS.text.primary, fontSize: 12 }}
                       >
                         <option value="">All Cities</option>
                         {geoMeta.levels.cities.map((ci) => (<option key={ci} value={ci}>{ci}</option>))}

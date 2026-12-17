@@ -294,7 +294,7 @@ const TopBar = ({
           style={{
             width: "100%",
             background: COLORS.bg.dark,
-            border: `1px solid ${COLORS.bg.border}`,
+            border: `1px solid ${COLORS.bg.controlBorder}`,
             borderRadius: 10,
             padding: "8px 32px 8px 32px",
             color: COLORS.text.primary,

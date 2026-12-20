@@ -14,21 +14,13 @@ export default function WorkflowStepperGuide({ steps = [], onNavigate }) {
   return (
     <section className="sx-card sx-fade-up" aria-label="How SmartXSense works" style={{ padding: expanded ? 18 : '10px 16px' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        <button
-          type="button"
-          onClick={() => setExpanded((prev) => !prev)}
-          aria-expanded={expanded}
+        <div
           style={{
-            background: 'transparent',
-            border: 'none',
-            padding: 0,
-            cursor: 'pointer',
             display: 'flex',
             alignItems: 'center',
             gap: 12,
             flex: '1 1 320px',
             minWidth: 0,
-            textAlign: 'left',
           }}
         >
           <span
@@ -72,7 +64,7 @@ export default function WorkflowStepperGuide({ steps = [], onNavigate }) {
           <span style={{ fontSize: 12.5, fontWeight: 700, color: COLORS.text.secondary, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             How SmartXSense works
           </span>
-        </button>
+        </div>
 
         <button
           type="button"

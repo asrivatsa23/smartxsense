@@ -20,7 +20,6 @@ export default function ForecastChartsPanel({
   sectionForecastRef,
   forecastChartWrapRef,
   domain,
-  model,
   activeModelKey,
   datasetId,
   featuresDir,
@@ -38,7 +37,6 @@ export default function ForecastChartsPanel({
   brushWindow,
   setBrushWindow,
   forecastLoading,
-  handleRunForecast,
   futureModel,
   setFutureModel,
   futureHorizon,
@@ -320,15 +318,6 @@ export default function ForecastChartsPanel({
             icon="↗"
             title="No test forecast plotted yet"
             description="Choose a domain, dataset, and model above, then click Run Forecast to generate held-out evaluation predictions."
-            action={
-              <button
-                type="button"
-                className="sx-btn sx-btn-primary sx-btn-sm"
-                onClick={() => handleRunForecast(model, domain)}
-              >
-                ⚡ Run Forecast
-              </button>
-            }
           />
         )}
       </div>

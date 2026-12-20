@@ -1499,7 +1499,6 @@ export default function ForecastDashboard({
         sectionForecastRef={sectionForecastRef}
         forecastChartWrapRef={forecastChartWrapRef}
         domain={domain}
-        model={model}
         activeModelKey={activeModelKey}
         datasetId={selectedDatasetId}
         featuresDir={getActiveFeaturesDir()}
@@ -1520,7 +1519,6 @@ export default function ForecastDashboard({
         brushWindow={brushWindow}
         setBrushWindow={setBrushWindow}
         forecastLoading={forecastLoading}
-        handleRunForecast={handleRunForecast}
         futureModel={futureModel}
         setFutureModel={setFutureModel}
         futureHorizon={futureHorizon}

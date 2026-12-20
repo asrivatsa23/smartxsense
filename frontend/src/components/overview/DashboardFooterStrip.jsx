@@ -3,9 +3,9 @@ import { COLORS, alpha } from '../../styles/theme';
 import { getApiDocsUrl } from '../../services/mlApi';
 
 /**
- * Operational footer strip showing live API & LLM status plus direct Settings / API Docs / Reports links.
+ * Operational footer strip showing live API & LLM status plus the API Docs link.
  */
-export default function DashboardFooterStrip({ healthStatus, llmStatus, onNavigate }) {
+export default function DashboardFooterStrip({ healthStatus, llmStatus }) {
   const apiOnline = Boolean(
     healthStatus &&
       (healthStatus.overall === 'ok' ||
@@ -65,11 +65,6 @@ export default function DashboardFooterStrip({ healthStatus, llmStatus, onNaviga
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        {typeof onNavigate === 'function' && (
-          <button type="button" className="sx-btn sx-btn-sm" onClick={() => onNavigate('settings')}>
-            Settings
-          </button>
-        )}
         <a
           className="sx-btn sx-btn-sm"
           href={getApiDocsUrl()}
@@ -79,11 +74,6 @@ export default function DashboardFooterStrip({ healthStatus, llmStatus, onNaviga
         >
           API Docs (/api/docs) ↗
         </a>
-        {typeof onNavigate === 'function' && (
-          <button type="button" className="sx-btn sx-btn-sm" onClick={() => onNavigate('reports')}>
-            Reports
-          </button>
-        )}
       </div>
     </footer>
   );

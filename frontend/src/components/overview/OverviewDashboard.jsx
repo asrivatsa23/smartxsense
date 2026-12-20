@@ -184,7 +184,6 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onExplainR
         loading={loading}
         onRefresh={() => load({ announce: true })}
         onStartForecast={() => onNavigate?.('retail')}
-        onTryDemo={() => onNavigate?.('retail')}
       />
 
       <WorkflowStepperGuide steps={workflowSteps} onNavigate={onNavigate} />
@@ -247,7 +246,6 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onExplainR
       <DashboardFooterStrip
         healthStatus={healthStatus}
         llmStatus={llmStatus}
-        onNavigate={onNavigate}
       />
     </div>
   );

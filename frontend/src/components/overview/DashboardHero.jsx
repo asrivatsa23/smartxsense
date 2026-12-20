@@ -3,9 +3,9 @@ import { COLORS, alpha } from '../../styles/theme';
 import { RunningLabel } from '../common/Spinner';
 
 /**
- * Slim top banner (~80px) keeping primary forecast & demo entry buttons plus manual refresh.
+ * Slim top banner (~80px) keeping the primary forecast entry button and manual refresh.
  */
-export default function DashboardHero({ loading, onRefresh, onStartForecast, onTryDemo }) {
+export default function DashboardHero({ loading, onRefresh, onStartForecast }) {
   return (
     <section
       aria-label="Overview hero"
@@ -48,13 +48,6 @@ export default function DashboardHero({ loading, onRefresh, onStartForecast, onT
           onClick={onStartForecast}
         >
           Start a forecast →
-        </button>
-        <button
-          type="button"
-          className="sx-btn sx-btn-sm"
-          onClick={onTryDemo}
-        >
-          Try the demo dataset
         </button>
         <button
           type="button"

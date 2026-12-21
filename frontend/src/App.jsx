@@ -454,7 +454,7 @@ const TopBar = ({
   );
 };
 
-const ActivityPanel = ({ runs, healthState, loading, onRefresh, onClose, onSelectRun, onSelectPage }) => (
+const ActivityPanel = ({ runs, healthState, loading, onRefresh, onClose, onSelectRun }) => (
   <div
     role="dialog"
     aria-label="Live Activity and System Health"
@@ -506,16 +506,6 @@ const ActivityPanel = ({ runs, healthState, loading, onRefresh, onClose, onSelec
 
     <div style={{ padding: "10px 16px", borderBottom: `1px solid ${COLORS.bg.border}`, fontSize: 12, color: COLORS.text.secondary, display: "flex", justifyContent: "space-between", alignItems: "center" }}>
       <span>Backend API: <strong style={{ color: COLORS.success }}>{healthState?.overall || healthState?.backend || healthState?.status || "checking…"}</strong></span>
-      <button
-        type="button"
-        className="sx-btn sx-btn-sm"
-        onClick={() => {
-          onClose();
-          onSelectPage("settings");
-        }}
-      >
-        Settings
-      </button>
     </div>
 
     <div style={{ maxHeight: 310, overflowY: "auto" }}>
@@ -866,7 +856,6 @@ function AppShell() {
             onRefresh={() => loadShellTelemetry({ announce: true })}
             onClose={() => setShowActivity(false)}
             onSelectRun={handleOpenReport}
-            onSelectPage={handleSelectPage}
           />
         )}
 

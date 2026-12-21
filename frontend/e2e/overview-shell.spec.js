@@ -49,10 +49,7 @@ test('Overview Dashboard redesign v2: Slim hero, collapsible 8-step bar, 5 KPIs,
   await main.getByRole('button', { name: /Start a forecast/i }).click();
   await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
   await navigateSidebar(page, 'dashboard');
-
-  await main.getByRole('button', { name: 'Try the demo dataset' }).click();
-  await expect(main.getByRole('heading', { name: 'SmartXSense Forecast Intelligence' })).toBeVisible();
-  await navigateSidebar(page, 'dashboard');
+  await expect(main.getByRole('button', { name: 'Try the demo dataset' })).toHaveCount(0);
 
   // 2. Exact 5 KPI tiles (Best RMSE shows per-domain split values, Avg MAPE states count + test split)
   await expect(main.locator('[data-kpi-id="total_runs"]')).toBeVisible({ timeout: 45_000 });
@@ -161,18 +158,12 @@ test('Overview Dashboard redesign v2: Slim hero, collapsible 8-step bar, 5 KPIs,
     await expect(main.locator('[data-kpi-id="total_runs"]')).toBeVisible({ timeout: 45_000 });
   }
 
-  // 6. Operational Footer strip links
+  // 6. Operational Footer strip links (duplicate Settings/Reports buttons removed; API Docs link preserved)
   const footer = main.getByLabel('Dashboard operational status footer');
   await expect(footer.getByText(/API Online/i)).toBeVisible();
   await expect(footer.getByRole('link', { name: /API Docs/i })).toHaveAttribute('href', /\/api\/docs$/);
-
-  await footer.getByRole('button', { name: 'Settings' }).click();
-  await expect(main.getByRole('heading', { name: 'Settings' })).toBeVisible();
-  await navigateSidebar(page, 'dashboard');
-
-  await main.getByLabel('Dashboard operational status footer').getByRole('button', { name: 'Reports' }).click();
-  await expect(main.getByRole('heading', { name: /Forecast Reports/i })).toBeVisible();
-  await navigateSidebar(page, 'dashboard');
+  await expect(footer.getByRole('button', { name: 'Settings' })).toHaveCount(0);
+  await expect(footer.getByRole('button', { name: 'Reports' })).toHaveCount(0);
 
   // 7. Tablet & Phone responsive overflow checks in dark + light themes
   for (const vp of [

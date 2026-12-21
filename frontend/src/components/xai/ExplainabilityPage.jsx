@@ -758,11 +758,6 @@ export default function ExplainabilityPage({
           icon="◎"
           title="No explanation computed yet"
           description="Select a domain, dataset, explainable model, and method (Global SHAP, Local SHAP Waterfall, LIME, or SHAP vs LIME) above, then click Run Explanation."
-          action={
-            <button type="button" className="sx-btn sx-btn-primary" onClick={() => runExplain(sampleIndex)}>
-              Run Explanation
-            </button>
-          }
         />
       )}
 

@@ -1123,7 +1123,6 @@ export default function ForecastDashboard({
       label: 'Upload',
       done: Boolean(uploadInfo || selectedDatasetId),
       detail: uploadInfo?.filename || (selectedDatasetId ? 'Demo / Active' : 'Select file'),
-      action: () => sectionUploadRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }),
     },
     {
       id: 'validate',
@@ -1131,7 +1130,6 @@ export default function ForecastDashboard({
       label: 'Validate',
       done: Boolean(uploadValidation?.is_valid || datasetProfile),
       detail: uploadValidation ? (uploadValidation.is_valid ? 'Passed' : 'Warnings') : (datasetProfile ? 'Profiled' : 'Pending'),
-      action: () => sectionUploadRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }),
     },
     {
       id: 'model',
@@ -1139,7 +1137,6 @@ export default function ForecastDashboard({
       label: 'Choose model',
       done: Boolean(model),
       detail: activeModelDisplay,
-      action: () => sectionModelRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }),
     },
     {
       id: 'forecast',
@@ -1147,7 +1144,6 @@ export default function ForecastDashboard({
       label: 'Forecast',
       done: Boolean(forecastData),
       detail: forecastData ? `${forecastData.prediction_count ?? chartData.length} pts` : 'Not run',
-      action: () => sectionForecastRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }),
     },
     {
       id: 'explain',
@@ -1155,14 +1151,13 @@ export default function ForecastDashboard({
       label: 'Explain',
       done: Boolean(explainData),
       detail: isExplainableModel ? (explainData ? 'SHAP ready' : 'Pending') : 'Not TreeSHAP',
-      action: () => sectionExplainRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }),
     },
   ];
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22, minWidth: 0, maxWidth: '100%' }}>
-      {/* ─── Workflow Stepper ─── */}
-      <div className="sx-stepper" role="navigation" aria-label="Forecasting workflow steps">
+      {/* ─── Workflow Progress Strip ─── */}
+      <div className="sx-stepper" aria-label="Forecasting workflow progress">
         {workflowSteps.map((step) => {
           const isCurrent =
             (step.id === 'forecast' && forecastLoading)
@@ -1170,10 +1165,9 @@ export default function ForecastDashboard({
             || (step.id === 'upload' && uploadStepBusy === 'upload')
             || (step.id === 'validate' && uploadStepBusy === 'validate');
           return (
-            <button
+            <div
               key={step.id}
-              type="button"
-              onClick={step.action}
+              data-workflow-step={step.id}
               className={`sx-step-btn ${isCurrent ? 'is-current' : step.done ? 'is-done' : ''}`}
             >
               <span
@@ -1199,7 +1193,7 @@ export default function ForecastDashboard({
                   {step.detail}
                 </div>
               </div>
-            </button>
+            </div>
           );
         })}
       </div>
@@ -1587,7 +1581,6 @@ export default function ForecastDashboard({
         domain={domain}
         compareData={compareData}
         compareLoading={compareLoading}
-        handleCompareModels={handleCompareModels}
         setModel={setModel}
         handleRunForecast={handleRunForecast}
       />

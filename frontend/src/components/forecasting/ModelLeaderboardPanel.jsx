@@ -3,7 +3,6 @@ import {
   BarChart, Bar, Cell, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer,
 } from 'recharts';
 import { COLORS, alpha, modelColor } from '../../styles/theme';
-import { RunningLabel } from '../common/Spinner';
 import { CardSkeleton } from '../common/Skeleton';
 import { customTooltipStyle, formatMape, formatNumber } from './forecastFormatters';
 
@@ -14,7 +13,6 @@ export default function ModelLeaderboardPanel({
   domain,
   compareData,
   compareLoading,
-  handleCompareModels,
   setModel,
   handleRunForecast,
 }) {
@@ -50,14 +48,9 @@ export default function ModelLeaderboardPanel({
             Model recommendation is determined strictly by validation performance to ensure unbiased evaluation.
           </p>
         </div>
-        <button
-          type="button"
-          className="sx-btn sx-btn-sm"
-          onClick={handleCompareModels}
-          disabled={compareLoading}
-        >
-          {compareLoading ? <RunningLabel label="Running..." /> : '↻ Refresh Benchmark'}
-        </button>
+        <span style={{ fontSize: 12, color: COLORS.text.muted }}>
+          Use &quot;Compare Models&quot; in the header above to run or refresh the benchmark.
+        </span>
       </div>
 
       {compareLoading && !compareData && <CardSkeleton height={240} />}

@@ -45,8 +45,12 @@ test('Forecasting Model Pills (all 11 on Retail + Trend XGBoost on Electricity +
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 60_000 });
   await expect(main.locator('svg.recharts-surface').first()).toBeVisible();
 
+  const progressStrip = main.getByLabel('Forecasting workflow progress');
+  await expect(progressStrip).toBeVisible();
+  await expect(progressStrip.locator('button')).toHaveCount(0);
+  await expect(progressStrip.locator('[tabindex]')).toHaveCount(0);
   for (const stepName of ['Upload', 'Validate', 'Choose model', 'Forecast', 'Explain']) {
-    await main.getByRole('navigation', { name: 'Forecasting workflow steps' }).getByRole('button', { name: new RegExp(stepName, 'i') }).click();
+    await expect(progressStrip.getByText(stepName, { exact: true })).toBeVisible();
   }
 
   assertCleanGuards(guards);

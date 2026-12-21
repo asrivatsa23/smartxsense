@@ -1,6 +1,13 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.4.0`.
+All notable milestone deliverables for SmartXSense through `v1.4.1`.
+
+## [1.4.1] — 2026-12-21
+
+### UI Control Audit & Duplicate Button Cleanup (`PR #21`, `cleanup-buttons`)
+- **Removed Duplicate & Low-Value Shortcut Buttons:** Removed Dashboard hero `"Try the demo dataset"` (`DashboardHero.jsx`), duplicate header summary toggle button in `WorkflowStepperGuide.jsx` (keeping `"Show guide ▾"` / `"Hide guide ▴"`), Dashboard footer `"Settings"` and `"Reports"` shortcuts (`DashboardFooterStrip.jsx`, preserving `API Docs (/api/docs) ↗`), Activity-panel `"Settings"` button (`App.jsx`), duplicate empty-state `"⚡ Run Forecast"` (`ForecastChartsPanel.jsx`) and `"Run Explanation"` (`ExplainabilityPage.jsx`) buttons while retaining clear one-line instructions, and Leaderboard `"↻ Refresh Benchmark"` (`ModelLeaderboardPanel.jsx`, adding a one-line hint pointing to `"Compare Models"` above).
+- **Non-Clickable Forecast Progress Strip:** Converted the 5 scroll-only Forecast step buttons (`Upload`, `Validate`, `Choose model`, `Forecast`, `Explain`) in `ForecastDashboard.jsx` and `layout.css` into a non-clickable progress strip (no `button` role or keyboard focus stop, preserving `.is-current` / `.is-done` highlights).
+- **Audit Evidence, Tests & Captures:** Documented full control classifications (`ESSENTIAL`, `DUPLICATE`, `DECORATIVE / LOW VALUE`, `BORDERLINE`), saved before/after light+dark desktop+phone screenshots in `docs/screenshots/cleanup-buttons/`, and updated `overview-shell.spec.js` and `forecasting-pills.spec.js`.
 
 ## [1.4.0] — 2026-12-17
 

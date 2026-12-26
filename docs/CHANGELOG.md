@@ -1,6 +1,14 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.4.1`.
+All notable milestone deliverables for SmartXSense through `v1.5.0`.
+
+## [1.5.0] — 2026-12-26
+
+### Gemini-Only Ask SmartXSense Chat & Help Mode (`PR #22`, `help-bot-gemini`)
+- **Gemini-Only Chat Architecture (`backend/app/services/helpbot/`, `backend/app/api/helpbot/`):** Switched the Ask SmartXSense chat drawer (`AskSmartXSenseChat.jsx`, `frontend/src/components/llm/helpbot/`) to new `/api/v1/helpbot/*` endpoints backed strictly by Google's Gemini REST API (`v1beta/models/{model}:generateContent` with `x-goog-api-key`, `GEMINI_API_KEY`, `GEMINI_MODEL` defaulting to `gemini-3.5-flash-lite`, timeouts, `429`/`5xx` exponential backoff retries, and secret redaction), with zero calls or fallback to Ollama or Groq. The 12 existing AI spots continue using Ollama/Groq/deterministic templates unchanged.
+- **Auto / Help / Data Modes & Verification:** Added automatic and manual `Auto` / `Help` / `Data` mode switching; **Help mode** (`docs_retriever.py`) retrieves read-only excerpts from `README.md`, `RUN_ME.md`, `docs/DATASET_COMPATIBILITY.md`, `docs/MODEL_CAPABILITY_MATRIX.md`, `docs/ML_API_CONTRACT.md`, and `docs/HELP_BOT.md`, cites source documents and sections, refuses out-of-scope questions, and rejects unverified button/feature/route/number statements (`verify_help_reply`); **Data mode** reuses grounded run summaries (never raw CSV rows or local paths) and rejects ungrounded numbers.
+- **Privacy Consent, Missing-Key Fallback & Docs (`docs/HELP_BOT.md`):** Added one-time acknowledgment for *"This help bot sends summaries (not your raw data) to Google's Gemini API."* persisted to `ml_engine/artifacts/helpbot_preferences.json`, clear `"Help bot needs a Gemini API key: see docs/HELP_BOT.md"` notices with deterministic fallbacks, and new unit + Playwright E2E coverage (`test_helpbot_service.py`, `helpbot-chat.spec.js`).
+- **Verification Note:** Live Gemini cloud calls were verified with mocked HTTP responses (`requests.post` / Playwright route mocks) only, as no `GEMINI_API_KEY` was present in `backend/.env`; missing-key deterministic fallbacks ran end-to-end against local docs and forecast history.
 
 ## [1.4.1] — 2026-12-21
 

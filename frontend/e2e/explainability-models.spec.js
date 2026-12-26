@@ -114,10 +114,12 @@ test('AI Models catalog: filter pills, Refresh, and Forecast with Random Forest'
   assertCleanGuards(guards);
 });
 
-test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + stopped fallback)', async ({ page }) => {
+test('Ask SmartXSense chat drawer & Settings LLM status (mocked Gemini chat + Ollama Settings)', async ({ page }) => {
   const guards = attachErrorGuards(page);
   activeGuards = guards;
   let llmOnline = true;
+  let helpbotConfigured = true;
+  let helpbotConsent = false;
 
   await page.route('**/api/v1/llm/status**', async (route) => {
     const body = llmOnline
@@ -185,7 +187,43 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   });
 
-  await page.route('**/api/v1/llm/suggestions**', async (route) => {
+  await page.route('**/api/v1/helpbot/status**', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'success',
+        code: 200,
+        data: {
+          provider: 'gemini',
+          configured: helpbotConfigured,
+          model: 'gemini-3.5-flash-lite',
+          consent_confirmed: helpbotConsent,
+          notice_text: "This help bot sends summaries (not your raw data) to Google's Gemini API.",
+          no_key_message: helpbotConfigured ? null : 'Help bot needs a Gemini API key: see docs/HELP_BOT.md',
+          docs_indexed: 6,
+          modes: ['auto', 'help', 'data'],
+          default_mode: 'auto',
+          message: helpbotConfigured ? 'Gemini (gemini-3.5-flash-lite) ready.' : 'Help bot needs a Gemini API key: see docs/HELP_BOT.md',
+        },
+      }),
+    });
+  });
+
+  await page.route('**/api/v1/helpbot/consent**', async (route) => {
+    helpbotConsent = true;
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        status: 'success',
+        code: 200,
+        data: { cloud_notice_confirmed: true },
+      }),
+    });
+  });
+
+  await page.route('**/api/v1/helpbot/suggestions**', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -200,7 +238,7 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
     });
   });
 
-  await page.route('**/api/v1/llm/chat', async (route) => {
+  await page.route('**/api/v1/helpbot/chat**', async (route) => {
     await new Promise((r) => setTimeout(r, 250));
     await route.fulfill({
       status: 200,
@@ -210,10 +248,14 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
         code: 200,
         data: {
           reply: 'Random Forest scored RMSE 38.89 and MAPE 7.98% on the retail dataset.',
-          provider: 'ollama',
-          model: 'qwen3.5:4b',
+          mode: 'data',
+          provider: helpbotConfigured ? 'gemini' : 'fallback',
+          provider_label: helpbotConfigured ? 'Gemini (cloud)' : 'Deterministic fallback',
+          model: 'gemini-3.5-flash-lite',
+          sources: [],
+          fallback_used: !helpbotConfigured,
           response_time_ms: 210,
-          grounding_check: { passed: true, flagged: false, checked_count: 2, ungrounded_numbers: [] },
+          grounding_check: { passed: true, flagged: false, rejected: false, ungrounded_numbers: [] },
           suggested_questions: ['How accurate was the latest Random Forest retail forecast?'],
           context_summary: { domain: 'retail', model: 'random_forest', has_forecast_data: true },
         },
@@ -261,10 +303,14 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
   await page.getByRole('button', { name: 'Ask SmartXSense' }).click();
   const dialog = page.getByRole('dialog', { name: 'Ask SmartXSense Assistant' });
   await expect(dialog).toBeVisible();
+  await expect(dialog.getByTestId('helpbot-cloud-notice')).toContainText("This help bot sends summaries (not your raw data) to Google's Gemini API.");
+  await dialog.getByRole('button', { name: 'Confirm & Continue' }).click();
+  await expect(dialog.getByTestId('helpbot-mode-label')).toContainText('Mode:');
   await dialog.getByLabel('Ask SmartXSense a question').fill('What was the RMSE?');
   await dialog.getByRole('button', { name: 'Send' }).click();
   await expect(dialog.getByText(/Thinking\.\.\./i).first()).toBeVisible();
   await expect(dialog.getByText(/Random Forest scored RMSE 38\.89 and MAPE 7\.98%/i)).toBeVisible();
+  await expect(dialog.getByText(/Gemini \(cloud\)/i).first()).toBeVisible();
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, 'chat-desktop-dark.png') });
 
   await dialog.getByRole('button', { name: 'Clear chat' }).click();
@@ -272,13 +318,14 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Ollama online + 
   await dialog.getByRole('button', { name: 'Close Ask SmartXSense' }).click();
 
   llmOnline = false;
+  helpbotConfigured = false;
   await main.getByRole('button', { name: /Refresh/i }).click();
   await expect(main.getByLabel('LLM provider settings')).toContainText(/Offline \/ Unavailable/i);
   await expect(main.getByText('Local Ollama Setup Steps')).toBeVisible();
 
   await page.getByRole('button', { name: 'Ask SmartXSense' }).click();
-  await expect(dialog.getByText(/AI chat unavailable \(provider: none\)/i)).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Send' })).toHaveCount(0);
+  await expect(dialog.getByTestId('helpbot-nokey-banner')).toContainText('Help bot needs a Gemini API key: see docs/HELP_BOT.md');
+  await expect(dialog.getByRole('button', { name: 'Send' })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await setTheme(page, 'light');
   await page.waitForTimeout(150);

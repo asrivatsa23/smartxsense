@@ -1,6 +1,13 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.7.1`.
+All notable milestone deliverables for SmartXSense through `v1.7.2`.
+
+## [1.7.2] — 2026-12-26
+
+### Shared Chart Theme: Themed Hover Cursor & Tooltips Across All Charts (`PR #26`, `fix-chart-hover`)
+- **Centralized Ocean Teal Chart Helpers (`chartTokens.js`, `chartTheme.jsx`, `theme.css`, `index.css`):** Added shared `<ChartTooltip />` and `getChartTooltipProps(...)` helpers using Ocean Teal CSS tokens across all 12 Recharts `<Tooltip>` call sites (`AutoSelectExplanationCard.jsx`, `ModelLeaderboardPanel.jsx`, `ForecastChartsPanel.jsx`, `ShapDriversPanel.jsx`, `RunComparisonView.jsx`, `DriftMonitoringPanel.jsx`, `ExplainabilityPage.jsx`, and `forecastFormatters.jsx`).
+- **Themed Cursors, Contrast (`>= 4.5:1`), & Clear Bar Placement:** Replaced Recharts' solid light-gray `#ccc` hover cursor with translucent Ocean Teal washes on bar charts (`rgba(45, 212, 191, 0.10)` dark / `rgba(10, 120, 120, 0.08)` light) and dashed border crosshairs on line/composed charts (`#518085` dark / `#6C8A8A` light, `4px 4px`); set explicit `contentStyle`, `labelStyle`, and `itemStyle` (title & bold mono values in `--text-primary` `13.56:1` dark / `15.24:1` light, muted labels `6.62:1` dark / `5.05:1` light), aligned legend and axis tick tokens, kept best-model outlines and neighbouring bars intact, and positioned vertical bar tooltips clear of X-axis ticks.
+- **Verification & Visual Proof (`chartTheme.test.js`, `chart-hover.spec.js`, `docs/screenshots/fix-chart-hover/`):** Added unit contrast/token checks, a live Playwright hover & WCAG contrast spec (`dark` and `light`), and 72 Before/After desktop & phone screenshots covering every chart surface.
 
 ## [1.7.1] — 2026-12-26
 

@@ -265,6 +265,18 @@ def build_openapi_spec(server_url: str = "") -> dict[str, Any]:
                     "responses": {"200": json_ok, "400": std_err},
                 }
             },
+            "/api/v1/helpbot/status": {
+                "get": {"tags": ["Help Bot"], "summary": "Inspect Gemini-only Ask SmartXSense status and cloud consent state", "responses": {"200": json_ok}},
+            },
+            "/api/v1/helpbot/consent": {
+                "post": {"tags": ["Help Bot"], "summary": "Persist one-time acknowledgment for Gemini cloud summary notice", "responses": {"200": json_ok, "400": std_err}},
+            },
+            "/api/v1/helpbot/suggestions": {
+                "get": {"tags": ["Help Bot"], "summary": "Fetch Help-mode and Data-mode suggested questions", "responses": {"200": json_ok}},
+            },
+            "/api/v1/helpbot/chat": {
+                "post": {"tags": ["Help Bot"], "summary": "Ask SmartXSense Help (docs-only) or Data (run-metrics) chat backed only by Gemini or deterministic fallback", "responses": {"200": json_ok, "400": std_err, "403": std_err}},
+            },
             "/api/v1/settings": {
                 "get": {"tags": ["Settings"], "summary": "Read live runtime system info and capability flags", "responses": {"200": json_ok}},
             },

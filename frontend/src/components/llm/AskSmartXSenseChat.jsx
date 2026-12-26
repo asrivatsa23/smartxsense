@@ -1,31 +1,32 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  fetchLlmStatus,
-  fetchLlmSuggestions,
-  sendLlmChat,
-} from '../../services/mlApi';
-import { COLORS, SHADOW, alpha } from '../../styles/theme';
+import { COLORS, SHADOW } from '../../styles/theme';
 import { RunningLabel } from '../common/Spinner';
+import HelpBotPrivacyNotice from './helpbot/HelpBotPrivacyNotice';
+import {
+  confirmHelpbotConsent,
+  fetchHelpbotStatus,
+  fetchHelpbotSuggestions,
+  sendHelpbotChat,
+} from './helpbot/helpbotApi';
+import './helpbot/helpbot.css';
 
-const SELECTED_MODEL_STORAGE_KEY = 'smartxsense_ollama_model';
-
-function readStoredOllamaModel() {
-  try {
-    return typeof window !== 'undefined' ? window.localStorage.getItem(SELECTED_MODEL_STORAGE_KEY) || '' : '';
-  } catch {
-    return '';
-  }
-}
+const MODE_LABELS = {
+  auto: 'Auto',
+  help: 'Help',
+  data: 'Data',
+};
 
 export default function AskSmartXSenseChat({
   activePage = 'dashboard',
   domain = 'retail',
   recentRuns = [],
-  onOpenSettings,
 }) {
   const [open, setOpen] = useState(false);
   const [statusLoading, setStatusLoading] = useState(false);
-  const [llmStatus, setLlmStatus] = useState(null);
+  const [helpbotStatus, setHelpbotStatus] = useState(null);
+  const [mode, setMode] = useState('auto');
+  const [lastResolvedMode, setLastResolvedMode] = useState(null);
+  const [confirmingConsent, setConfirmingConsent] = useState(false);
   const [suggestions, setSuggestions] = useState([]);
   const [messages, setMessages] = useState([]);
   const [draft, setDraft] = useState('');
@@ -40,22 +41,24 @@ export default function AskSmartXSenseChat({
   const loadChatState = useCallback(async () => {
     setStatusLoading(true);
     setChatError(null);
-    const preferredModel = readStoredOllamaModel();
     try {
       const [statusRes, sugRes] = await Promise.allSettled([
-        fetchLlmStatus({ model: preferredModel || undefined }),
-        fetchLlmSuggestions({
+        fetchHelpbotStatus(),
+        fetchHelpbotSuggestions({
           domain,
           runId: latestRun?.run_id,
         }),
       ]);
       if (statusRes.status === 'fulfilled') {
-        setLlmStatus(statusRes.value);
+        setHelpbotStatus(statusRes.value);
       } else {
-        setLlmStatus({
-          provider: 'none',
-          reachable: false,
-          message: statusRes.reason?.message || 'Unable to inspect LLM provider status.',
+        setHelpbotStatus({
+          provider: 'gemini',
+          configured: false,
+          consent_confirmed: false,
+          no_key_message: 'Help bot needs a Gemini API key: see docs/HELP_BOT.md',
+          notice_text: "This help bot sends summaries (not your raw data) to Google's Gemini API.",
+          message: statusRes.reason?.message || 'Unable to inspect Help Bot status.',
         });
       }
       if (sugRes.status === 'fulfilled') {
@@ -66,7 +69,6 @@ export default function AskSmartXSenseChat({
     }
   }, [domain, latestRun?.run_id]);
 
-  // Preload status once on shell mount so provider state & offline notices stay accurate
   useEffect(() => {
     loadChatState();
   }, [loadChatState]);
@@ -95,24 +97,36 @@ export default function AskSmartXSenseChat({
     }
   }, [messages, sending, open]);
 
-  const provider = llmStatus?.provider || 'none';
-  const reachable = Boolean(llmStatus?.reachable);
-  const aiChatReady = provider !== 'none' && reachable;
+  const geminiConfigured = Boolean(helpbotStatus?.configured);
+  const consentConfirmed = Boolean(helpbotStatus?.consent_confirmed);
 
   const fallbackSuggested = latestRun
     ? [
+        'How do I upload my own CSV and which columns are required?',
         `How accurate was the latest ${String(latestRun.model || 'model').replace(/_/g, ' ')} ${latestRun.domain || domain} forecast?`,
-        'Which SHAP drivers mattered most in the latest run?',
       ]
     : [
-        'Why are no forecast metrics available yet?',
-        'What datasets are ready to forecast?',
+        'How do I upload my own CSV and which columns are required?',
+        'How does Auto Select choose a model and when are prediction intervals hidden?',
       ];
   const visibleSuggestions = suggestions.length > 0 ? suggestions : fallbackSuggested;
 
+  const handleConfirmConsent = async () => {
+    setConfirmingConsent(true);
+    setChatError(null);
+    try {
+      await confirmHelpbotConsent(true);
+      setHelpbotStatus((prev) => ({ ...(prev || {}), consent_confirmed: true }));
+    } catch (err) {
+      setChatError({ message: err?.message || 'Unable to save confirmation right now.' });
+    } finally {
+      setConfirmingConsent(false);
+    }
+  };
+
   const handleSend = async (rawText = draft) => {
     const text = String(rawText || '').trim();
-    if (!text || sending || !aiChatReady) return;
+    if (!text || sending || !consentConfirmed) return;
 
     setChatError(null);
     const userMsg = { id: `u-${Date.now()}`, role: 'user', content: text };
@@ -123,27 +137,30 @@ export default function AskSmartXSenseChat({
     setSending(true);
 
     try {
-      const preferredModel = llmStatus?.provider === 'ollama'
-        ? (llmStatus?.model || readStoredOllamaModel() || undefined)
-        : undefined;
-      const res = await sendLlmChat({
+      const res = await sendHelpbotChat({
         message: text,
+        mode,
         history: nextHistory,
-        model: preferredModel,
         contextRef: {
           domain,
           run_id: latestRun?.run_id || undefined,
           page: activePage,
         },
       });
+      setLastResolvedMode(res.mode || (mode === 'auto' ? 'help' : mode));
       setMessages((prev) => [
         ...prev,
         {
           id: `a-${Date.now()}`,
           role: 'assistant',
           content: res.reply,
+          mode: res.mode,
           provider: res.provider,
+          providerLabel: res.provider_label || (res.provider === 'gemini' ? 'Gemini (cloud)' : 'Deterministic fallback'),
           model: res.model,
+          sources: Array.isArray(res.sources) ? res.sources : [],
+          notice: res.notice,
+          rejected: Boolean(res.rejected || res.help_verification?.rejected),
           responseTimeMs: res.response_time_ms,
           groundingCheck: res.grounding_check,
         },
@@ -152,11 +169,9 @@ export default function AskSmartXSenseChat({
         setSuggestions(res.suggested_questions);
       }
     } catch (err) {
-      const suggestedCmd = err?.raw?.suggested_command;
-      const errMsg = err?.raw?.message || err?.message || 'Chat request failed.';
-      setChatError({ message: errMsg, suggestedCommand: suggestedCmd });
-      // Refresh status automatically if provider became unreachable / model missing
-      if (err?.status === 503 || err?.status === 404 || err?.status === 504) {
+      const errMsg = err?.raw?.message || err?.message || 'Help bot request failed.';
+      setChatError({ message: errMsg });
+      if (err?.reasonCode === 'cloud_consent_required') {
         loadChatState();
       }
     } finally {
@@ -166,42 +181,26 @@ export default function AskSmartXSenseChat({
 
   const handleClear = () => {
     setMessages([]);
+    setLastResolvedMode(null);
     setChatError(null);
     inputRef.current?.focus?.();
   };
 
+  const displayedMode = mode === 'auto'
+    ? `Auto${lastResolvedMode ? ` → ${MODE_LABELS[lastResolvedMode] || lastResolvedMode}` : ''}`
+    : MODE_LABELS[mode] || 'Auto';
+
   return (
-    <div style={{ position: 'fixed', right: 18, bottom: 18, zIndex: 1200 }}>
+    <div className="sx-helpbot-wrap">
       {open && (
         <div
+          className="sx-helpbot-drawer"
           role="dialog"
           aria-modal="false"
           aria-label="Ask SmartXSense Assistant"
-          style={{
-            width: 'min(400px, calc(100vw - 24px))',
-            maxHeight: 'min(580px, calc(100vh - 96px))',
-            display: 'flex',
-            flexDirection: 'column',
-            marginBottom: 12,
-            borderRadius: 16,
-            background: 'var(--bg-card)',
-            border: `1px solid ${alpha(COLORS.primary, '55')}`,
-            boxShadow: SHADOW.pop,
-            overflow: 'hidden',
-          }}
         >
           {/* Header */}
-          <div
-            style={{
-              padding: '12px 14px',
-              borderBottom: '1px solid var(--bg-border)',
-              background: 'var(--bg-dark)',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: 8,
-            }}
-          >
+          <div className="sx-helpbot-header">
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
               <span aria-hidden="true" style={{ fontSize: 18 }}>💬</span>
               <div style={{ minWidth: 0 }}>
@@ -214,16 +213,16 @@ export default function AskSmartXSenseChat({
                       width: 7,
                       height: 7,
                       borderRadius: '50%',
-                      background: aiChatReady ? COLORS.success : COLORS.warning,
+                      background: geminiConfigured ? COLORS.success : COLORS.warning,
                       display: 'inline-block',
                     }}
                   />
                   <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {statusLoading
-                      ? 'Checking LLM...'
-                      : aiChatReady
-                        ? `${provider} · ${llmStatus?.model || 'ready'}`
-                        : `Offline (${provider})`}
+                      ? 'Checking Gemini...'
+                      : geminiConfigured
+                        ? `Gemini (cloud) · ${helpbotStatus?.model || 'gemini'}`
+                        : 'Gemini key missing · Fallback ready'}
                   </span>
                 </div>
               </div>
@@ -235,8 +234,8 @@ export default function AskSmartXSenseChat({
                 className="sx-btn sx-btn-sm"
                 onClick={loadChatState}
                 disabled={statusLoading}
-                aria-label="Refresh LLM status"
-                title="Refresh LLM status"
+                aria-label="Refresh Help Bot status"
+                title="Refresh Help Bot status"
               >
                 ↻
               </button>
@@ -261,54 +260,56 @@ export default function AskSmartXSenseChat({
             </div>
           </div>
 
-          {/* Body */}
-          <div style={{ flex: 1, overflowY: 'auto', padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {!aiChatReady && !statusLoading && (
-              <div
-                style={{
-                  padding: 12,
-                  borderRadius: 10,
-                  background: alpha(COLORS.warning, '14'),
-                  border: `1px solid ${alpha(COLORS.warning, '44')}`,
-                  fontSize: 12.5,
-                  color: 'var(--text-primary)',
-                  lineHeight: 1.5,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 8,
-                }}
-              >
-                <div style={{ fontWeight: 700, color: COLORS.warning }}>
-                  AI chat unavailable (provider: {provider})
-                </div>
-                <div style={{ color: 'var(--text-secondary)' }}>
-                  {llmStatus?.message || 'Start Ollama or set GROQ_API_KEY to enable chat. Explanations across the app still use deterministic templates.'}
-                </div>
-                {llmStatus?.suggested_command && (
-                  <code style={{ padding: '5px 8px', borderRadius: 6, background: 'var(--bg-dark)', fontSize: 11.5, color: COLORS.primary }}>
-                    {llmStatus.suggested_command}
-                  </code>
-                )}
-                {onOpenSettings && (
-                  <button
-                    type="button"
-                    className="sx-btn sx-btn-sm"
-                    onClick={() => {
-                      setOpen(false);
-                      onOpenSettings();
-                    }}
-                    style={{ alignSelf: 'flex-start' }}
-                  >
-                    ⚙ Check LLM Setup in Settings
-                  </button>
-                )}
+          {/* Mode Strip (Help / Data / Auto) */}
+          <div className="sx-helpbot-modebar">
+            <span className="sx-helpbot-chip" data-testid="helpbot-mode-label">
+              Mode: {displayedMode}
+            </span>
+            <div className="sx-segmented" role="group" aria-label="Chat mode selector">
+              {(['auto', 'help', 'data']).map((mKey) => (
+                <button
+                  key={mKey}
+                  type="button"
+                  className={`sx-seg-btn ${mode === mKey ? 'is-active' : ''}`}
+                  aria-pressed={mode === mKey}
+                  onClick={() => setMode(mKey)}
+                >
+                  {MODE_LABELS[mKey]}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Pinned No-Key Notice Banner (stays visible even when message list scrolls) */}
+          {!statusLoading && !geminiConfigured && (
+            <div
+              className="sx-helpbot-banner is-warn sx-helpbot-pinned-banner"
+              role="status"
+              data-testid="helpbot-nokey-banner"
+            >
+              <div style={{ fontWeight: 700, color: COLORS.warning }}>
+                {helpbotStatus?.no_key_message || 'Help bot needs a Gemini API key: see docs/HELP_BOT.md'}
               </div>
+              <div style={{ color: 'var(--text-secondary)' }}>
+                Documentation fallback and grounded summary replies still work without calling Ollama.
+              </div>
+            </div>
+          )}
+
+          {/* Body */}
+          <div className="sx-helpbot-body">
+            {!statusLoading && !consentConfirmed && (
+              <HelpBotPrivacyNotice
+                noticeText={helpbotStatus?.notice_text}
+                confirming={confirmingConsent}
+                onConfirm={handleConfirmConsent}
+              />
             )}
 
-            {aiChatReady && messages.length === 0 && (
+            {consentConfirmed && messages.length === 0 && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
-                  Grounded in live SmartXSense metrics, preprocessing summary, leaderboard, SHAP drivers, and history.
+                  Ask how SmartXSense works (<strong>Help mode</strong> from project docs) or inspect your current forecast run (<strong>Data mode</strong>).
                 </div>
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase' }}>
                   Suggested Questions
@@ -340,24 +341,21 @@ export default function AskSmartXSenseChat({
               return (
                 <div
                   key={msg.id}
-                  style={{
-                    alignSelf: isUser ? 'flex-end' : 'flex-start',
-                    maxWidth: '88%',
-                    padding: '9px 12px',
-                    borderRadius: 12,
-                    fontSize: 12.8,
-                    lineHeight: 1.5,
-                    whiteSpace: 'pre-wrap',
-                    background: isUser ? alpha(COLORS.primary, '22') : 'var(--bg-dark)',
-                    border: `1px solid ${isUser ? alpha(COLORS.primary, '55') : 'var(--bg-border)'}`,
-                    color: 'var(--text-primary)',
-                  }}
+                  className={`sx-helpbot-msg ${isUser ? 'is-user' : 'is-assistant'}`}
                 >
                   <div>{msg.content}</div>
-                  {!isUser && (msg.model || msg.responseTimeMs != null) && (
-                    <div style={{ marginTop: 6, fontSize: 10.5, color: 'var(--text-muted)', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                      {msg.model && <span>{msg.provider} · {msg.model}</span>}
-                      {msg.responseTimeMs != null && <span>{Math.round(msg.responseTimeMs)} ms</span>}
+                  {!isUser && (
+                    <div className="sx-helpbot-meta">
+                      {msg.mode && (
+                        <span className={`sx-helpbot-chip ${msg.mode === 'help' ? 'is-help' : 'is-data'}`}>
+                          {MODE_LABELS[msg.mode] || msg.mode}
+                        </span>
+                      )}
+                      <span>
+                        {msg.providerLabel || (msg.provider === 'gemini' ? 'Gemini (cloud)' : 'Deterministic fallback')}
+                        {msg.model && msg.provider === 'gemini' ? ` · ${msg.model}` : ''}
+                      </span>
+                      {msg.responseTimeMs > 0 && <span>{Math.round(msg.responseTimeMs)} ms</span>}
                       {msg.groundingCheck?.flagged && (
                         <span style={{ color: COLORS.warning, fontWeight: 700 }}>
                           ⚠ Unverified number(s): {(msg.groundingCheck.ungrounded_numbers || []).join(', ')}
@@ -365,87 +363,54 @@ export default function AskSmartXSenseChat({
                       )}
                     </div>
                   )}
+                  {!isUser && msg.notice && (
+                    <div style={{ marginTop: 4, fontSize: 10.5, color: COLORS.warning }}>
+                      {msg.notice}
+                    </div>
+                  )}
+                  {!isUser && Array.isArray(msg.sources) && msg.sources.length > 0 && (
+                    <div className="sx-helpbot-sources">
+                      Sources: {msg.sources.map((s) => `${s.doc} (${s.section})`).join(' · ')}
+                    </div>
+                  )}
                 </div>
               );
             })}
 
             {sending && (
-              <div
-                style={{
-                  alignSelf: 'flex-start',
-                  padding: '8px 12px',
-                  borderRadius: 12,
-                  background: 'var(--bg-dark)',
-                  border: '1px solid var(--bg-border)',
-                  fontSize: 12.5,
-                  color: 'var(--text-secondary)',
-                }}
-              >
+              <div className="sx-helpbot-msg is-assistant" style={{ color: 'var(--text-secondary)' }}>
                 <RunningLabel label="Thinking..." />
               </div>
             )}
 
             {chatError && (
-              <div
-                role="alert"
-                style={{
-                  padding: 10,
-                  borderRadius: 10,
-                  background: alpha(COLORS.error, '18'),
-                  border: `1px solid ${alpha(COLORS.error, '44')}`,
-                  fontSize: 12,
-                  color: COLORS.error,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 6,
-                }}
-              >
+              <div className="sx-helpbot-banner is-error" role="alert">
                 <div>{chatError.message}</div>
-                {chatError.suggestedCommand && (
-                  <code style={{ padding: '4px 6px', borderRadius: 6, background: 'var(--bg-dark)', color: COLORS.primary }}>
-                    {chatError.suggestedCommand}
-                  </code>
-                )}
               </div>
             )}
 
             <div ref={endRef} />
           </div>
 
-          {/* Input footer — shown only when active LLM provider is reachable */}
-          {aiChatReady && (
+          {/* Input footer — always active once cloud privacy notice is confirmed (supports Gemini + fallback) */}
+          {consentConfirmed && (
             <form
+              className="sx-helpbot-footer"
               onSubmit={(e) => {
                 e.preventDefault();
                 handleSend();
-              }}
-              style={{
-                padding: 10,
-                borderTop: '1px solid var(--bg-border)',
-                background: 'var(--bg-dark)',
-                display: 'flex',
-                gap: 8,
               }}
             >
               <input
                 ref={inputRef}
                 type="text"
+                className="sx-helpbot-input"
                 aria-label="Ask SmartXSense a question"
-                placeholder="Ask about RMSE, drivers, history..."
+                placeholder="Ask how to use the app or about your forecast..."
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 disabled={sending}
                 maxLength={2000}
-                style={{
-                  flex: 1,
-                  minWidth: 0,
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--control-border)',
-                  borderRadius: 10,
-                  padding: '8px 10px',
-                  fontSize: 12.5,
-                  color: 'var(--text-primary)',
-                }}
               />
               <button
                 type="submit"

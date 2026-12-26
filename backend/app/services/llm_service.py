@@ -2745,11 +2745,12 @@ def classify_geographic_columns_llm(
             logger.warning("Failed to parse LLM geographic classification response: %s", err)
 
     TOTAL_KEYWORDS = {"total", "sum", "all", "overall", "aggregate", "national", "grand_total", "all_india", "us_total", "world_total"}
-    EXCLUDED_METRIC_KEYWORDS = {
-        "index", "id", "unnamed", "temp", "temperature", "humidity", "wind", "pressure", "rainfall",
-        "price", "cost", "date", "time", "hour", "day", "month", "year", "holiday", "promo", "discount",
-        "load_mw", "demand_mw", "sales", "revenue", "qty", "quantity", "units", "target",
-    }
+    from ml_engine.preprocessing.feature_discovery import is_business_measure_or_driver, is_genuine_wide_geo_column
+
+    # Filter LLM predictions so business measures/targets/calendar columns are never kept as locations
+    for col_key in list(results.keys()):
+        if is_business_measure_or_driver(col_key) and results[col_key].get("geographic_level") != "aggregate_total":
+            results.pop(col_key, None)
 
     for col in columns:
         clean = re.sub(r"[^a-zA-Z0-9]+", "_", str(col)).lower().strip("_")
@@ -2765,27 +2766,16 @@ def classify_geographic_columns_llm(
             }
             continue
 
-        if any(clean == k or clean.startswith(f"{k}_") or clean.endswith(f"_{k}") for k in EXCLUDED_METRIC_KEYWORDS):
+        if is_business_measure_or_driver(col):
             continue
 
-        if any(marker in clean for marker in ("state", "prov")):
-            results[col] = {"is_geographic": True, "geographic_level": "state", "confidence": 0.90, "method": "rule_heuristic"}
-        elif any(marker in clean for marker in ("region", "zone", "territory")):
-            results[col] = {"is_geographic": True, "geographic_level": "region", "confidence": 0.88, "method": "rule_heuristic"}
-        elif any(marker in clean for marker in ("city", "town", "metro", "area")):
-            results[col] = {"is_geographic": True, "geographic_level": "city", "confidence": 0.88, "method": "rule_heuristic"}
-        elif any(marker in clean for marker in ("district", "county")):
-            results[col] = {"is_geographic": True, "geographic_level": "district", "confidence": 0.88, "method": "rule_heuristic"}
-        elif any(marker in clean for marker in ("country", "nation")):
-            results[col] = {"is_geographic": True, "geographic_level": "country", "confidence": 0.90, "method": "rule_heuristic"}
-        else:
-            geo_morphemes = ("land", "stan", "burg", "ville", "shire", "ton", "bad", "pur", "nagar", "garh", "wood", "field", "port", "bay", "ford", "berg")
-            if any(clean.endswith(m) for m in geo_morphemes) or (len(str(col)) >= 2 and str(col)[0].isupper() and not any(char.isdigit() for char in str(col))):
-                results[col] = {
-                    "is_geographic": True,
-                    "geographic_level": "state",
-                    "confidence": 0.75,
-                    "method": "linguistic_heuristic",
-                }
+        is_geo, inferred_lvl = is_genuine_wide_geo_column(col)
+        if is_geo:
+            results[col] = {
+                "is_geographic": True,
+                "geographic_level": inferred_lvl,
+                "confidence": 0.90,
+                "method": "rule_heuristic",
+            }
 
     return results

@@ -501,20 +501,22 @@ def _build_column_audit(frame: pd.DataFrame, schema_res: Any, domain: str) -> di
         })
 
     def _matching_cols(keywords: tuple[str, ...]) -> list[str]:
+        from ml_engine.preprocessing.feature_discovery import matches_token_keywords
+
         matched = []
         for orig, low in cols_low.items():
             if orig in (time_col, target_col):
                 continue
-            if any(k in low for k in keywords) or roles.get(orig) in keywords:
+            if matches_token_keywords(low, keywords) or roles.get(orig) in keywords:
                 matched.append(orig)
         return matched
 
-    promo_cols = _matching_cols(("promo", "promotion", "discount", "offer", "coupon"))
-    holiday_cols = _matching_cols(("holiday", "festival", "fest_"))
-    price_cols = _matching_cols(("price", "cost", "mrp", "tariff", "rate"))
-    weather_cols = _matching_cols(("temp", "temperature", "humidity", "rain", "wind", "weather"))
+    promo_cols = _matching_cols(("promo", "promotion", "discount", "offer", "coupon", "is_promo"))
+    holiday_cols = _matching_cols(("holiday", "festival", "is_holiday", "is_festival", "holiday_flag", "festival_flag"))
+    price_cols = _matching_cols(("price", "cost", "mrp", "tariff", "rate", "unit_price", "unit_cost"))
+    weather_cols = _matching_cols(("temp", "temperature", "humidity", "rain", "rainfall", "wind", "weather", "temperature_c"))
     series_cols = list(dict.fromkeys([c for c in geo_cols if c not in (time_col, target_col)])) or _matching_cols(
-        ("store", "category", "region", "city", "state", "country", "district", "location", "substation", "series")
+        ("store_city", "store_location", "category", "region", "city", "state", "country", "district", "location", "substation")
     )
 
     helper_specs = [
@@ -749,13 +751,18 @@ def profile_dataset_service(dataset: Dataset | dict, domain: str | None = None, 
     return profile
 
 
-def get_dataset_geography_service(dataset: Dataset | dict | str, geo_filters: dict[str, str] | None = None) -> dict:
+def get_dataset_geography_service(
+    dataset: Dataset | dict | str,
+    geo_filters: dict[str, str] | None = None,
+    domain: str | None = None,
+) -> dict:
     from ml_engine.preprocessing.intelligence import get_geographic_hierarchy
 
     if isinstance(dataset, str):
         dataset = owned_dataset(dataset)
 
     if isinstance(dataset, dict):
+        eff_domain = domain or dataset.get("domain")
         features_dir_rel = dataset.get("features_dir")
         if not features_dir_rel:
             raise DatasetError("Dataset feature path is unavailable", 404)
@@ -764,14 +771,15 @@ def get_dataset_geography_service(dataset: Dataset | dict | str, geo_filters: di
         if not train_path.exists():
             raise DatasetError("Demo dataset artifact file is unavailable", 404)
         frame = pd.read_parquet(train_path)
-        geo_meta = get_geographic_hierarchy(frame, geo_filters)
+        geo_meta = get_geographic_hierarchy(frame, geo_filters, domain=eff_domain)
         geo_meta["dataset_id"] = dataset["dataset_id"]
         geo_meta["filename"] = dataset["filename"]
         return geo_meta
 
+    eff_domain = domain or getattr(dataset, "domain", None)
     path = managed_upload_path(dataset)
     frame = _read_dataset(path, _extension(dataset.filename))
-    geo_meta = get_geographic_hierarchy(frame, geo_filters)
+    geo_meta = get_geographic_hierarchy(frame, geo_filters, domain=eff_domain)
     geo_meta["dataset_id"] = dataset.dataset_id
     geo_meta["filename"] = dataset.filename
     return geo_meta

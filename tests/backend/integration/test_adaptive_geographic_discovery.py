@@ -6,7 +6,7 @@ Verifies:
 3. Timestamp columns with generic names like 'Unnamed: 0' are recognized when containing valid dates,
    while sequential integer indices ('0, 1, 2...') are excluded from features and timestamps.
 4. Target resolution resolves to actual numeric series or explicit column names; NEVER '__aggregate__'.
-5. Safe unit handling: unknown units remain 'Unspecified in source' / 'Electricity Demand (unit unspecified)',
+5. Safe unit handling: unknown units remain 'Unspecified in source' / 'Unit not specified',
    never assumed to be MW. Verified units (e.g. MW, kWh) are preserved.
 6. Ambiguous/conflicting units or extreme scale disparities disable aggregation while allowing individual series.
 7. Existing parent-level totals (e.g. Total, All India) and index columns are excluded from component series.
@@ -196,7 +196,7 @@ def test_safe_unit_handling_unspecified_vs_verified():
     unit, src, label = detect_target_unit("Punjab", domain="electricity")
     assert unit == "Unspecified in source"
     assert src == "unspecified"
-    assert label == "Electricity Demand (unit unspecified)"
+    assert label == "Unit not specified"
 
     # 2. Verified Megawatts series
     unit_mw, src_mw, label_mw = detect_target_unit("grid_load_mw", domain="electricity")
@@ -229,12 +229,12 @@ def test_dataset_intelligence_records_unspecified_unit():
     schema = discover_features_and_resolve_schema(df, domain="electricity")
     assert schema.unit == "Unspecified in source"
     assert schema.unit_source == "unspecified"
-    assert schema.unit_label == "Electricity Demand (unit unspecified)"
+    assert schema.unit_label == "Unit not specified"
 
     prof = profile_dataset(df, domain="electricity")
     assert prof["unit"] == "Unspecified in source"
     assert prof["unit_source"] == "unspecified"
-    assert prof["unit_label"] == "Electricity Demand (unit unspecified)"
+    assert prof["unit_label"] == "Unit not specified"
 
 
 # ===========================================================================
@@ -277,7 +277,7 @@ def test_extreme_scale_disparity_disables_aggregation():
     df = pd.DataFrame({
         "timestamp": pd.date_range("2024-01-01", periods=n, freq="D"),
         "SmallSubstation": np.random.uniform(1, 5, n),
-        "MassiveGrid": np.random.uniform(50000, 80000, n),
+        "Maharashtra": np.random.uniform(50000, 80000, n),
     })
 
     schema = discover_features_and_resolve_schema(df, domain="electricity")
@@ -327,12 +327,12 @@ def test_transparent_missing_value_handling_and_coverage():
     n = 50
     df = pd.DataFrame({
         "Date": pd.date_range("2024-01-01", periods=n, freq="D"),
-        "SeriesAlpha": np.random.uniform(100, 200, n),
-        "SeriesBeta": np.random.uniform(150, 250, n),
+        "Gujarat": np.random.uniform(100, 200, n),
+        "Maharashtra": np.random.uniform(150, 250, n),
     })
     # Inject 2 missing values (well within bounded limit=3)
-    df.loc[10, "SeriesAlpha"] = np.nan
-    df.loc[11, "SeriesAlpha"] = np.nan
+    df.loc[10, "Gujarat"] = np.nan
+    df.loc[11, "Gujarat"] = np.nan
 
     schema = discover_features_and_resolve_schema(df, domain="electricity")
     geo = get_geographic_hierarchy(df)

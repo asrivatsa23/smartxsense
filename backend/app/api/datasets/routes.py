@@ -185,7 +185,8 @@ def geography(dataset_id: str):
             "location": request.args.get("location") or body.get("location") or nested_geo.get("location"),
         }
 
-        result = get_dataset_geography_service(dataset, geo_filters=geo_filters)
+        domain = request.args.get("domain") or body.get("domain")
+        result = get_dataset_geography_service(dataset, geo_filters=geo_filters, domain=domain)
         return jsonify({"status": "success", "code": 200, "data": result})
     except DatasetError as error:
         return _error_response(error)

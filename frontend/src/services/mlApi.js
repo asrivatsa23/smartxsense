@@ -127,9 +127,10 @@ export async function preprocessDataset({
   return parseJsonResponse(response);
 }
 
-export async function fetchDatasetGeography({ datasetId, geoFilters, location } = {}) {
+export async function fetchDatasetGeography({ datasetId, geoFilters, location, domain } = {}) {
   const payload = { ...(geoFilters || {}) };
   if (location) payload.location = location;
+  if (domain) payload.domain = domain;
   const response = await fetch(`${API_BASE_URL}/api/v1/datasets/${datasetId}/geography`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

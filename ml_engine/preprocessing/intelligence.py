@@ -5,6 +5,33 @@ from __future__ import annotations
 import difflib
 import math
 import re
+from .feature_discovery import (
+    CALENDAR_FEATURE_KEYWORDS,
+    KNOWN_GEOGRAPHIC_PLACES,
+    classify_place_name,
+    detect_candidate_targets,
+    is_business_measure_or_driver,
+    is_genuine_wide_geo_column,
+    matches_token_keywords,
+    pluralize_geo_level,
+    profile_columns,
+)
+
+STRONG_GEO_COLUMN_KEYWORDS = {
+    "country", "country_name", "country_code", "nation",
+    "state", "state_name", "province", "district", "district_name",
+    "city", "city_name", "town", "region", "location", "place",
+    "zone", "territory", "county", "zipcode", "zip_code", "postal_code",
+    "pincode", "pin_code", "postcode", "store_city", "store_location",
+    "store_state", "store_region", "address",
+}
+
+NON_TARGET_COVARIATE_COLUMNS = {
+    "cogs", "cost", "unit_cost", "stores_selling", "products_sold",
+    "store_count", "product_count", "profit", "net_profit", "margin",
+    "gross_profit", "discount", "discount_pct", "tax",
+}
+
 from typing import Any
 
 import numpy as np
@@ -218,8 +245,9 @@ def match_semantic_features(df: pd.DataFrame, domain: str = "retail") -> dict[st
         confidence = 0.4
         reason = f"Classified as {matched_family} based on data type {series.dtype}"
 
-        # 1. Date/Time check
-        is_date_kw = any(clean == kw or clean_no_sep == kw.replace("_", "") or kw in clean for kw in TIME_NAME_KEYWORDS)
+        # 1. Date/Time check (skip integer calendar columns like Month, DayOfWeek, IsWeekend)
+        is_calendar_numeric = clean in CALENDAR_FEATURE_KEYWORDS and pd.api.types.is_numeric_dtype(series)
+        is_date_kw = (not is_calendar_numeric) and matches_token_keywords(clean, TIME_NAME_KEYWORDS)
         if pd.api.types.is_datetime64_any_dtype(series):
             matched_family = "date_time"
             confidence = 1.0
@@ -244,9 +272,13 @@ def match_semantic_features(df: pd.DataFrame, domain: str = "retail") -> dict[st
             for family_key, family_meta in SEMANTIC_FAMILIES.items():
                 if family_key == "date_time":
                     continue
+                if family_key == "geography" and is_business_measure_or_driver(col_str):
+                    continue
+                if is_calendar_numeric and family_key not in ("holiday_event",):
+                    continue
                 kws = family_meta["keywords"]
                 exact = any(clean == kw or clean_no_sep == kw.replace("_", "") for kw in kws)
-                sub = any(kw in clean or kw.replace("_", "") in clean_no_sep for kw in kws)
+                sub = matches_token_keywords(clean, kws)
 
                 score = 0.0
                 if exact:
@@ -267,10 +299,8 @@ def match_semantic_features(df: pd.DataFrame, domain: str = "retail") -> dict[st
         # 3. ID / High cardinality check
         if matched_family in {"generic_numeric", "generic_categorical"} and not non_null.empty:
             unique_ratio = non_null.nunique() / len(non_null)
-            is_id_name = any(clean == kw or clean_no_sep == kw.replace("_", "") for kw in ID_KEYWORDS) or any(
-                kw in clean for kw in {"id", "no", "code", "sku"}
-            )
-            if is_id_name or (unique_ratio > 0.85 and n_rows > 30 and matched_family != "geography"):
+            is_id_name = matches_token_keywords(clean, ID_KEYWORDS) or matches_token_keywords(clean, {"id", "no", "code", "sku"})
+            if is_id_name or (unique_ratio > 0.85 and n_rows > 30 and matched_family != "geography" and not pd.api.types.is_float_dtype(series)):
                 matched_family = "identifier"
                 confidence = 0.85
                 reason = f"Identified entity ID column based on name/high uniqueness ratio ({unique_ratio:.2f})"
@@ -295,8 +325,10 @@ def detect_time_column(df: pd.DataFrame) -> tuple[str | None, list[str], float]:
         clean = _clean_name(col_str)
         clean_no_sep = clean.replace("_", "")
 
-        # Skip personal attributes like Date of Birth or DOB from timestamp detection
+        # Skip personal attributes and numeric calendar integers (Month, DayOfWeek, IsWeekend)
         if clean in {"date_of_birth", "dob", "birth_date", "birthdate"}:
+            continue
+        if clean in CALENDAR_FEATURE_KEYWORDS and pd.api.types.is_numeric_dtype(df[col]):
             continue
 
         # Skip sequential integer index columns (0, 1, 2... or 1, 2, 3...)
@@ -369,6 +401,9 @@ def detect_target_column(df: pd.DataFrame, domain: str = "retail") -> tuple[str 
         clean = _clean_name(col_str)
         clean_no_sep = clean.replace("_", "")
 
+        if clean in CALENDAR_FEATURE_KEYWORDS and pd.api.types.is_numeric_dtype(df[col]):
+            continue
+
         if not pd.api.types.is_numeric_dtype(df[col]):
             sample = df[col].dropna().head(100)
             if sample.empty or pd.to_numeric(sample, errors="coerce").isna().all():
@@ -380,27 +415,29 @@ def detect_target_column(df: pd.DataFrame, domain: str = "retail") -> tuple[str 
 
         unique_ratio = non_null.nunique() / len(non_null) if len(non_null) > 0 else 0
         if unique_ratio > 0.95 and n_rows > 50:
-            is_target_kw = any(kw in clean or kw.replace("_", "") in clean_no_sep for kw in target_keywords)
+            is_target_kw = matches_token_keywords(clean, target_keywords)
             if not is_target_kw and pd.api.types.is_integer_dtype(df[col]):
                 continue
 
-        is_id_name = any(clean == kw or clean_no_sep == kw.replace("_", "") for kw in ID_KEYWORDS) or (
-            any(kw in clean for kw in {"id", "no", "code", "customer", "invoice", "stock"}) and clean not in target_keywords
+        is_id_name = matches_token_keywords(clean, ID_KEYWORDS) or (
+            matches_token_keywords(clean, {"id", "no", "code", "customer", "invoice", "stock"}) and clean not in target_keywords
         )
 
         score = 0.25
         if is_id_name:
             score -= 0.5
+        if clean in NON_TARGET_COVARIATE_COLUMNS:
+            score -= 0.35
 
         exact_match = any(clean == kw or clean_no_sep == kw.replace("_", "") for kw in target_keywords)
-        sub_match = any(kw in clean or kw.replace("_", "") in clean_no_sep for kw in target_keywords)
+        sub_match = matches_token_keywords(clean, target_keywords)
 
         if exact_match:
             score += 0.75
         elif sub_match:
             score += 0.45
 
-        if domain_clean == "retail" and clean in {"sales", "units_sold", "quantity", "revenue", "qty"}:
+        if domain_clean == "retail" and clean in {"sales", "units_sold", "quantity", "revenue", "qty", "qty_sold"}:
             score += 0.2
         elif domain_clean == "electricity" and clean in {"demand_mw", "load_mw", "grid_load", "demand", "load"}:
             score += 0.2
@@ -417,18 +454,44 @@ def detect_target_column(df: pd.DataFrame, domain: str = "retail") -> tuple[str 
 
 
 def detect_geographic_columns(df: pd.DataFrame) -> list[str]:
-    """Identify likely geographic columns in dataset."""
+    """Identify genuine geographic columns by explicit role headers or curated place values."""
     geo_cols: list[str] = []
+    postal_keywords = {"zipcode", "zip_code", "postal_code", "pincode", "pin_code", "postcode"}
+
     for col in df.columns:
         col_str = str(col)
         clean = _clean_name(col_str)
-        clean_no_sep = clean.replace("_", "")
+        if not clean:
+            continue
 
-        matches_keyword = any(clean == kw or clean_no_sep == kw.replace("_", "") for kw in GEOGRAPHIC_KEYWORDS) or any(
-            kw in clean for kw in GEOGRAPHIC_KEYWORDS
-        )
-        if matches_keyword:
+        # Never treat business measures, counts, costs, or calendar features as geography
+        if is_business_measure_or_driver(col_str):
+            continue
+
+        is_numeric = pd.api.types.is_numeric_dtype(df[col])
+        if is_numeric:
+            if matches_token_keywords(clean, postal_keywords):
+                geo_cols.append(col_str)
+            continue
+
+        if matches_token_keywords(clean, STRONG_GEO_COLUMN_KEYWORDS):
             geo_cols.append(col_str)
+            continue
+
+        # Secondary location keywords only when non-numeric and plausibly location-valued
+        if matches_token_keywords(clean, {"area", "market", "branch", "site", "depot", "hub", "station", "facility", "terminal"}):
+            sample_vals = [str(v).strip() for v in df[col].dropna().unique()[:50] if str(v).strip()]
+            if sample_vals and any(classify_place_name(v) is not None or len(sample_vals) >= 2 for v in sample_vals):
+                geo_cols.append(col_str)
+                continue
+
+        # Value-based place check on string columns: catches arbitrarily named columns (e.g. 'Outlet') containing real cities/states/countries
+        if pd.api.types.is_object_dtype(df[col]) or pd.api.types.is_string_dtype(df[col]) or isinstance(df[col].dtype, pd.CategoricalDtype):
+            sample_vals = [str(v).strip() for v in df[col].dropna().unique()[:100] if str(v).strip()]
+            if sample_vals:
+                place_hits = sum(1 for v in sample_vals if classify_place_name(v) is not None)
+                if place_hits >= 1 and (place_hits / len(sample_vals)) >= 0.4:
+                    geo_cols.append(col_str)
     return geo_cols
 
 
@@ -825,8 +888,58 @@ def profile_dataset(df: pd.DataFrame, domain: str = "retail", requested_target: 
     else:
         explanation = f"Dataset is fully suitable for {domain.capitalize()} time-series forecasting."
 
+    domain_clean = (domain or "retail").lower().strip()
+    date_range: dict[str, str | None] = {"start": None, "end": None}
+    if time_col and time_col in df.columns:
+        parsed_dt = pd.to_datetime(df[time_col], errors="coerce").dropna()
+        if not parsed_dt.empty:
+            date_range = {
+                "start": parsed_dt.min().date().isoformat(),
+                "end": parsed_dt.max().date().isoformat(),
+            }
+
+    profs_for_domain = profile_columns(df, domain=domain_clean)
+    retail_targs = detect_candidate_targets(df, profs_for_domain, domain="retail")
+    elec_targs = detect_candidate_targets(df, profs_for_domain, domain="electricity")
+    retail_top = retail_targs[0][0] if retail_targs else None
+    elec_top = elec_targs[0][0] if elec_targs else None
+    retail_score = retail_targs[0][1] if retail_targs else 0.0
+    elec_score = elec_targs[0][1] if elec_targs else 0.0
+
+    likely_domain = domain_clean
+    domain_mismatch = False
+    domain_mismatch_message = ""
+    if domain_clean == "retail" and not schema_res.is_multiseries:
+        target_clean = _clean_name(target_col or "")
+        if matches_token_keywords(target_clean, {"mw", "mwh", "kwh", "kw", "gw", "grid_load", "demand_mw", "load_mw", "megawatts"}) or (
+            elec_score >= 0.70 and elec_score > retail_score + 0.15 and elec_top is not None
+        ):
+            likely_domain = "electricity"
+            domain_mismatch = True
+            col_hint = target_col or elec_top
+            domain_mismatch_message = (
+                f"Selected page domain is Retail, but target '{col_hint}' looks like Electricity demand/load. "
+                "Switch to the Electricity tab if this is power-grid data."
+            )
+    elif domain_clean == "electricity" and not schema_res.is_multiseries:
+        target_clean = _clean_name(target_col or "")
+        if (
+            matches_token_keywords(target_clean, {"sales", "qty", "qty_sold", "units_sold", "quantity_sold", "revenue", "orders", "cogs"})
+            and elec_score < retail_score
+        ) or (retail_score >= 0.70 and retail_score > elec_score + 0.15 and retail_top is not None):
+            likely_domain = "retail"
+            domain_mismatch = True
+            col_hint = retail_top if (retail_score > elec_score) else (target_col or retail_top)
+            domain_mismatch_message = (
+                f"Selected page domain is Electricity, but target '{col_hint}' looks like Retail sales/quantity. "
+                "Switch to the Retail tab if this is store or product sales data."
+            )
+
     return {
-        "domain": (domain or "retail").lower().strip(),
+        "domain": domain_clean,
+        "likely_domain": likely_domain,
+        "domain_mismatch": domain_mismatch,
+        "domain_mismatch_message": domain_mismatch_message,
         "row_count": n_rows,
         "column_count": n_cols,
         "columns": column_names,
@@ -836,6 +949,8 @@ def profile_dataset(df: pd.DataFrame, domain: str = "retail", requested_target: 
         "confidence_label": "High" if suitability["is_suitable"] else "Low",
         "time_column": time_col,
         "time_candidates": time_candidates,
+        "frequency": schema_res.temporal_frequency,
+        "date_range": date_range,
         "target_candidates": target_candidates,
         "selected_target": target_col,
         "canonical_target": schema_res.canonical_target,
@@ -892,26 +1007,50 @@ def _is_no_filter_val(val: Any) -> bool:
     return False
 
 
-def get_geographic_hierarchy(df: pd.DataFrame, active_filters: dict[str, Any] | None = None) -> dict[str, Any]:
+def get_geographic_hierarchy(
+    df: pd.DataFrame,
+    active_filters: dict[str, Any] | None = None,
+    domain: str | None = None,
+) -> dict[str, Any]:
     """Inspect dataset geographic columns and return available cascading options, locations list, and row counts."""
     filters = active_filters or {}
+    eff_domain = (domain or "").lower().strip() or None
 
     # 1. Check for row-based geographic data first
     all_geo_cols = detect_geographic_columns(df)
     row_geo_cols = [c for c in all_geo_cols if c in df.columns and not pd.api.types.is_numeric_dtype(df[c])]
 
     if not row_geo_cols:
-        # Check if dataset has wide-format geographic series
-        from .feature_discovery import profile_columns, detect_wide_geographic_series
+        # Check if dataset has wide-format geographic series only when no non-geo target was identified
+        from .feature_discovery import detect_wide_geographic_series
         t_col, _, _ = detect_time_column(df)
-        profs = profile_columns(df)
-        wide_info = detect_wide_geographic_series(df, profs, t_col)
+        inferred_probe = "electricity" if any(
+            matches_token_keywords(_clean_name(c), {"substation", "feeder", "mw", "kwh", "mwh", "grid_load"})
+            for c in df.columns
+        ) else "retail"
+        probe_domain = eff_domain or inferred_probe
+        profs = profile_columns(df, domain=probe_domain)
+        targs = detect_candidate_targets(df, profs, domain=probe_domain)
+        has_non_geo_target = False
+        if targs:
+            top_name, top_score, _ = targs[0]
+            top_is_geo, _ = is_genuine_wide_geo_column(top_name, domain=probe_domain)
+            if top_score >= 0.45 and not top_is_geo:
+                has_non_geo_target = True
+        wide_info = detect_wide_geographic_series(
+            df,
+            profs,
+            t_col,
+            domain=probe_domain,
+            has_identified_target=has_non_geo_target,
+        )
 
         if wide_info.get("is_multiseries"):
             comp_series = wide_info.get("component_series", [])
             geo_level = wide_info.get("geographic_level", "state")
             parent_lvl = wide_info.get("parent_level", "country")
             cov_meta = wide_info.get("coverage_meta", {})
+            plural_lbl = pluralize_geo_level(geo_level)
 
             # Check if active filter / location is specified
             loc_val = filters.get("location") or filters.get(geo_level)
@@ -929,6 +1068,7 @@ def get_geographic_hierarchy(df: pd.DataFrame, active_filters: dict[str, Any] | 
             return {
                 "has_geography": True,
                 "dataset_format": "wide_multiseries",
+                "domain": eff_domain or probe_domain,
                 "geographic_level": geo_level,
                 "parent_level": parent_lvl,
                 "geographic_columns": {geo_level: geo_level},
@@ -936,6 +1076,7 @@ def get_geographic_hierarchy(df: pd.DataFrame, active_filters: dict[str, Any] | 
                     "level_key": geo_level,
                     "column_name": geo_level,
                     "label": geo_level.replace("_", " ").title(),
+                    "plural_label": plural_lbl,
                     "values": comp_series,
                     "active_value": active_loc,
                 }],
@@ -954,8 +1095,8 @@ def get_geographic_hierarchy(df: pd.DataFrame, active_filters: dict[str, Any] | 
                 "aggregation_disabled_reason": wide_info.get("aggregation_disabled_reason", ""),
                 "unit": wide_info.get("unit", "Unspecified in source"),
                 "unit_source": wide_info.get("unit_source", "unspecified"),
-                "unit_label": wide_info.get("unit_label", "Electricity Demand (unit unspecified)"),
-                "aggregate_label": f"All {geo_level.replace('_', ' ').title()}s (Aggregate)",
+                "unit_label": wide_info.get("unit_label", "Unit not specified"),
+                "aggregate_label": f"All {plural_lbl} (Aggregate)",
                 "filtered_rows": filtered_rows,
                 "total_records": filtered_rows,
                 "total_rows": len(df),
@@ -970,16 +1111,18 @@ def get_geographic_hierarchy(df: pd.DataFrame, active_filters: dict[str, Any] | 
     for col in df.columns:
         if pd.api.types.is_numeric_dtype(df[col]):
             continue
+        if col not in all_geo_cols:
+            continue
         clean = _clean_name(col)
-        if clean in {"country", "country_name", "nation"} and "country" not in col_map:
+        if clean in {"country", "country_name", "country_code", "nation"} and "country" not in col_map:
             col_map["country"] = str(col)
-        elif clean in {"state", "province", "state_name"} and "state" not in col_map:
+        elif clean in {"state", "province", "state_name", "store_state"} and "state" not in col_map:
             col_map["state"] = str(col)
         elif clean in {"district", "county", "district_name"} and "district" not in col_map:
             col_map["district"] = str(col)
-        elif clean in {"region", "territory", "zone"} and "region" not in col_map:
+        elif clean in {"region", "territory", "zone", "store_region"} and "region" not in col_map:
             col_map["region"] = str(col)
-        elif clean in {"city", "town", "city_name"} and "city" not in col_map:
+        elif clean in {"city", "town", "city_name", "store_city"} and "city" not in col_map:
             col_map["city"] = str(col)
         elif clean in {"location", "place", "area", "site", "branch", "store_location", "market"} and "location" not in col_map:
             col_map["location"] = str(col)
@@ -989,13 +1132,22 @@ def get_geographic_hierarchy(df: pd.DataFrame, active_filters: dict[str, Any] | 
             continue
         if g_col not in col_map.values():
             clean = _clean_name(g_col)
-            if "city" not in col_map and any(k in clean for k in ("city", "town")):
+            sample_vals = [str(v).strip() for v in df[g_col].dropna().unique()[:50] if str(v).strip()]
+            inferred_from_vals = None
+            for v in sample_vals:
+                pl = classify_place_name(v)
+                if pl:
+                    inferred_from_vals = pl
+                    break
+            if "city" not in col_map and (matches_token_keywords(clean, {"city", "town", "metro"}) or inferred_from_vals == "city"):
                 col_map["city"] = g_col
-            elif "state" not in col_map and any(k in clean for k in ("state", "prov")):
+            elif "state" not in col_map and (matches_token_keywords(clean, {"state", "province", "prov"}) or inferred_from_vals == "state"):
                 col_map["state"] = g_col
-            elif "district" not in col_map and any(k in clean for k in ("dist", "county")):
+            elif "country" not in col_map and (matches_token_keywords(clean, {"country", "nation"}) or inferred_from_vals == "country"):
+                col_map["country"] = g_col
+            elif "district" not in col_map and matches_token_keywords(clean, {"district", "county"}):
                 col_map["district"] = g_col
-            elif "region" not in col_map and any(k in clean for k in ("region", "zone")):
+            elif "region" not in col_map and (matches_token_keywords(clean, {"region", "zone", "territory"}) or inferred_from_vals == "region"):
                 col_map["region"] = g_col
             else:
                 col_map[clean] = g_col
@@ -1074,14 +1226,27 @@ def get_geographic_hierarchy(df: pd.DataFrame, active_filters: dict[str, Any] | 
             hierarchy_levels.append({
                 "level_key": l_key,
                 "column_name": col_name,
-                "label": col_name.replace("_", " ").title(),
+                "label": l_key.replace("_", " ").title() if l_key in {"country", "state", "district", "region", "city"} else col_name.replace("_", " ").title(),
+                "plural_label": pluralize_geo_level(l_key),
                 "values": col_vals,
                 "active_value": filters.get(l_key, ""),
             })
 
+    present_levels = [lvl["level_key"] for lvl in hierarchy_levels]
+    if len(present_levels) == 1:
+        dominant_level = present_levels[0]
+        plural_dom = pluralize_geo_level(dominant_level)
+        agg_label = f"All {plural_dom}"
+    else:
+        dominant_level = present_levels[-1] if present_levels else "location"
+        agg_label = "All Geographies"
+
     return {
-        "has_geography": len(all_locs) > 0,
+        "has_geography": len(all_geo_cols) > 0 and len(all_locs) > 0,
         "dataset_format": "row_based",
+        "domain": eff_domain or "retail",
+        "geographic_level": dominant_level,
+        "aggregate_label": agg_label,
         "geographic_columns": col_map,
         "hierarchy_levels": hierarchy_levels,
         "levels": {

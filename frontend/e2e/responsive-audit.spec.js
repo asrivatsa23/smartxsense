@@ -42,6 +42,9 @@ test('Responsive screenshots (desktop + phone, dark + light) with zero horizonta
       await setTheme(page, 'dark');
       await navigateSidebar(page, route.id);
       await expect(main.getByRole('heading', { name: route.heading }).first()).toBeVisible();
+      if (['home', 'xai', 'models', 'reports', 'settings'].includes(route.id)) {
+        await expect(main.getByText(/Tree\s*-?\s*SHAP/i)).toHaveCount(0);
+      }
       if (route.id === 'dashboard') {
         await expect(main.getByLabel('How SmartXSense works')).toBeVisible();
         await expect(main.getByLabel('Most recent runs')).toBeVisible();

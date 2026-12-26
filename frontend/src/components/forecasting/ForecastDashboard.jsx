@@ -1071,91 +1071,12 @@ export default function ForecastDashboard({
 
   const isExplainableModel = EXPLAINABLE_TREE_MODELS.includes(forecastData?.model || activeModelKey);
 
-  const workflowSteps = [
-    {
-      id: 'upload',
-      num: '1',
-      label: 'Upload',
-      done: Boolean(uploadInfo || selectedDatasetId),
-      detail: uploadInfo?.filename || (selectedDatasetId ? 'Demo / Active' : 'Select file'),
-    },
-    {
-      id: 'validate',
-      num: '2',
-      label: 'Validate',
-      done: Boolean(uploadValidation?.is_valid || datasetProfile),
-      detail: uploadValidation ? (uploadValidation.is_valid ? 'Passed' : 'Warnings') : (datasetProfile ? 'Profiled' : 'Pending'),
-    },
-    {
-      id: 'model',
-      num: '3',
-      label: 'Choose model',
-      done: Boolean(model),
-      detail: activeModelDisplay,
-    },
-    {
-      id: 'forecast',
-      num: '4',
-      label: 'Forecast',
-      done: Boolean(forecastData),
-      detail: forecastData ? `${forecastData.prediction_count ?? chartData.length} pts` : 'Not run',
-    },
-    {
-      id: 'explain',
-      num: '5',
-      label: 'Explain',
-      done: Boolean(explainData),
-      detail: isExplainableModel ? (explainData ? 'SHAP ready' : 'Pending') : 'Not SHAP',
-    },
-  ];
-
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 22, minWidth: 0, maxWidth: '100%' }}>
-      {/* ─── Workflow Progress Strip ─── */}
-      <div className="sx-stepper" aria-label="Forecasting workflow progress">
-        {workflowSteps.map((step) => {
-          const isCurrent =
-            (step.id === 'forecast' && forecastLoading)
-            || (step.id === 'explain' && explainLoading)
-            || (step.id === 'upload' && uploadStepBusy === 'upload')
-            || (step.id === 'validate' && uploadStepBusy === 'validate');
-          return (
-            <div
-              key={step.id}
-              data-workflow-step={step.id}
-              className={`sx-step-btn ${isCurrent ? 'is-current' : step.done ? 'is-done' : ''}`}
-            >
-              <span
-                style={{
-                  width: 24,
-                  height: 24,
-                  borderRadius: '50%',
-                  display: 'grid',
-                  placeItems: 'center',
-                  fontSize: 12,
-                  fontWeight: 800,
-                  flexShrink: 0,
-                  background: step.done ? alpha(COLORS.success, '24') : alpha(COLORS.primary, '1A'),
-                  color: step.done ? COLORS.success : COLORS.primary,
-                  border: `1px solid ${step.done ? alpha(COLORS.success, '55') : alpha(COLORS.primary, '44')}`,
-                }}
-              >
-                {step.done ? '✓' : step.num}
-              </span>
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 12.5, fontWeight: 700, color: COLORS.text.primary }}>{step.label}</div>
-                <div style={{ fontSize: 11, color: COLORS.text.muted, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', textTransform: 'capitalize' }}>
-                  {step.detail}
-                </div>
-              </div>
-            </div>
-          );
-        })}
-      </div>
-
-      {/* ─── 1. Control Header & Domain Context ─── */}
+      {/* ─── 1. Dataset Summary, Upload & Geographic Scope ─── */}
       <div
         ref={sectionModelRef}
+        data-forecast-section="setup"
         className="sx-card"
         style={{
           padding: 22,
@@ -1164,42 +1085,13 @@ export default function ForecastDashboard({
           gap: 18,
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
-          <div>
-            <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, color: COLORS.text.primary, fontFamily: "var(--font-sans)", letterSpacing: '-0.02em' }}>
-              SmartXSense Forecast Intelligence
-            </h1>
-            <p style={{ fontSize: 13, color: COLORS.text.secondary, margin: '4px 0 0', maxWidth: 800, lineHeight: 1.5 }}>
-              {DOMAIN_CONTEXTS[domain]}
-            </p>
-          </div>
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className="sx-btn sx-btn-primary"
-              onClick={() => handleRunForecast(model, domain)}
-              disabled={forecastLoading || compareLoading}
-            >
-              {forecastLoading ? <RunningLabel label="Running..." /> : '⚡ Run Forecast'}
-            </button>
-            <button
-              type="button"
-              className="sx-btn"
-              onClick={() => handleRunForecast(model, domain, undefined, true)}
-              disabled={forecastLoading || compareLoading}
-              title="Force fresh model retraining and update artifact"
-            >
-              {forecastLoading ? <RunningLabel label="Running..." /> : '↻ Retrain'}
-            </button>
-            <button
-              type="button"
-              className="sx-btn"
-              onClick={handleCompareModels}
-              disabled={compareLoading}
-            >
-              {compareLoading ? <RunningLabel label="Running..." /> : '▥ Compare Models'}
-            </button>
-          </div>
+        <div>
+          <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, color: COLORS.text.primary, fontFamily: "var(--font-sans)", letterSpacing: '-0.02em' }}>
+            SmartXSense Forecast Intelligence
+          </h1>
+          <p style={{ fontSize: 13, color: COLORS.text.secondary, margin: '4px 0 0', maxWidth: 800, lineHeight: 1.5 }}>
+            {DOMAIN_CONTEXTS[domain]}
+          </p>
         </div>
 
         {/* Domain Segmented Toggle + Dataset + Status */}
@@ -1298,47 +1190,6 @@ export default function ForecastDashboard({
           </div>
         </div>
 
-        {/* Pill Model Selector */}
-        <div>
-          <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-            Forecasting Model
-          </div>
-          <div className="sx-pill-group" role="group" aria-label="Forecasting model selector">
-            {MODEL_PILL_OPTIONS.map((opt) => {
-              const color = opt.key === 'auto_select' ? COLORS.primary : modelColor(opt.key);
-              const selected = model === opt.key;
-              const applicabilityMap = forecastData?.model_applicability || uploadProcess?.model_applicability || compareData?.model_applicability || null;
-              const modelApp = applicabilityMap?.[opt.key];
-              const isIneligible = Boolean(modelApp && modelApp.eligible === false);
-              const pillTitle = isIneligible
-                ? `${opt.label} unavailable: ${modelApp.reason || 'dataset requirements not met'}`
-                : opt.title;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  data-model-pill={opt.key}
-                  className={`sx-pill ${selected ? 'is-active' : ''}`}
-                  aria-pressed={selected}
-                  title={pillTitle}
-                  onClick={() => {
-                    setModel(opt.key);
-                    handleRunForecast(opt.key, domain);
-                  }}
-                  style={{
-                    borderColor: selected ? color : undefined,
-                    background: selected ? alpha(color, '1C') : undefined,
-                    opacity: isIneligible ? 0.62 : 1,
-                  }}
-                >
-                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
-                  <span>{opt.label}{isIneligible ? ' (N/A)' : ''}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
         <DatasetProfileAndGeoPanel
           selectedDatasetId={selectedDatasetId}
           domain={domain}
@@ -1380,7 +1231,207 @@ export default function ForecastDashboard({
           handleUploadAndPrepare={handleUploadAndPrepare}
         />
 
-        {/* ─── Auto Select Explanation Banner + Ranked Chart ─── */}
+        {/* ─── 2. Model Choice Buttons & Run Controls ─── */}
+        <div
+          data-forecast-section="model-controls"
+          style={{
+            borderTop: `1px solid ${COLORS.bg.border}`,
+            paddingTop: 16,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Forecasting Model
+            </div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="sx-btn sx-btn-primary"
+                onClick={() => handleRunForecast(model, domain)}
+                disabled={forecastLoading || compareLoading}
+              >
+                {forecastLoading ? <RunningLabel label="Running..." /> : '⚡ Run Forecast'}
+              </button>
+              <button
+                type="button"
+                className="sx-btn"
+                onClick={() => handleRunForecast(model, domain, undefined, true)}
+                disabled={forecastLoading || compareLoading}
+                title="Force fresh model retraining and update artifact"
+              >
+                {forecastLoading ? <RunningLabel label="Running..." /> : '↻ Retrain'}
+              </button>
+            </div>
+          </div>
+
+          <div className="sx-pill-group" role="group" aria-label="Forecasting model selector">
+            {MODEL_PILL_OPTIONS.map((opt) => {
+              const color = opt.key === 'auto_select' ? COLORS.primary : modelColor(opt.key);
+              const selected = model === opt.key;
+              const applicabilityMap = forecastData?.model_applicability || uploadProcess?.model_applicability || compareData?.model_applicability || null;
+              const modelApp = applicabilityMap?.[opt.key];
+              const isIneligible = Boolean(modelApp && modelApp.eligible === false);
+              const pillTitle = isIneligible
+                ? `${opt.label} unavailable: ${modelApp.reason || 'dataset requirements not met'}`
+                : opt.title;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  data-model-pill={opt.key}
+                  className={`sx-pill ${selected ? 'is-active' : ''}`}
+                  aria-pressed={selected}
+                  title={pillTitle}
+                  onClick={() => {
+                    setModel(opt.key);
+                    handleRunForecast(opt.key, domain);
+                  }}
+                  style={{
+                    borderColor: selected ? color : undefined,
+                    background: selected ? alpha(color, '1C') : undefined,
+                    opacity: isIneligible ? 0.62 : 1,
+                  }}
+                >
+                  <span style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
+                  <span>{opt.label}{isIneligible ? ' (N/A)' : ''}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {autoSelectedModel === 'n/a' && (
+            <div style={{ background: alpha(COLORS.warning, '15'), border: `1px solid ${alpha(COLORS.warning, '44')}`, borderRadius: 10, padding: '14px 18px', display: 'flex', alignItems: 'flex-start', gap: 14 }}>
+              <span style={{ fontSize: 24, lineHeight: 1 }}>⚠️</span>
+              <div>
+                <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.warning }}>
+                  Auto Select: N/A — No Applicable Forecasting Model
+                </div>
+                <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.text.primary, marginTop: 4, lineHeight: 1.4 }}>
+                  {autoSelectReason?.criterion ||
+                    `${autoSelectReason?.training_observations ?? geoMeta?.training_observations ?? geoMeta?.training_rows ?? (geoMeta?.filtered_rows ? Math.floor(geoMeta.filtered_rows * 0.70) : 0)} usable training observations available; minimum model requirements are not met.`}
+                </div>
+                <div style={{ fontSize: 12, color: COLORS.text.secondary || 'var(--text-secondary)', marginTop: 4, lineHeight: 1.4 }}>
+                  {autoSelectReason?.explanation ||
+                    'Forecasting cannot be performed for the selected location because the available training history does not satisfy the minimum requirements of the applicable models.'}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* ─── 3. Forecast Results Section ─── */}
+      <div
+        data-forecast-section="results"
+        style={{ display: 'flex', flexDirection: 'column', gap: 22 }}
+      >
+        {/* Presentation-Safe Error Alert */}
+        {forecastError && (
+          <div style={{ background: alpha(COLORS.error, '18'), border: `1px solid ${alpha(COLORS.error, '44')}`, borderRadius: 12, padding: '16px 20px', color: COLORS.error, fontSize: 14, fontWeight: 600 }}>
+            ⚠️ {formatUserFacingError(forecastError, geoMeta, selectedLocation)}
+          </div>
+        )}
+
+        <ForecastKpiGrid
+          domain={domain}
+          forecastData={forecastData}
+          futureData={futureData}
+          compareData={compareData}
+          chartLength={chartData.length}
+          activeModelKey={activeModelKey}
+          forecastLoading={forecastLoading}
+          exportMenuRef={exportMenuRef}
+          exportMenuOpen={exportMenuOpen}
+          setExportMenuOpen={setExportMenuOpen}
+          exportStatus={exportStatus}
+          handleExport={handleExport}
+          handleExportChartPng={handleExportChartPng}
+          handleCopySummary={handleCopySummary}
+        />
+
+        <AiExplanationCard forecastData={forecastData} />
+
+        <ForecastChartsPanel
+          sectionForecastRef={sectionForecastRef}
+          forecastChartWrapRef={forecastChartWrapRef}
+          domain={domain}
+          activeModelKey={activeModelKey}
+          datasetId={selectedDatasetId}
+          featuresDir={getActiveFeaturesDir()}
+          geoFilters={geoFilters}
+          target={selectedTargetOverride}
+          selectedLocation={selectedLocation}
+          forecastData={forecastData}
+          rangedSeries={rangedSeries}
+          hasChartIntervals={hasChartIntervals}
+          intervalLevel={intervalLevel}
+          onIntervalLevelChange={(lvl) => {
+            setIntervalLevel(lvl);
+            handleRunForecast(model, domain, undefined, false, undefined, undefined, undefined, undefined, lvl);
+          }}
+          lastActualPoint={lastActualPoint}
+          chartRange={chartRange}
+          setChartRange={setChartRange}
+          brushWindow={brushWindow}
+          setBrushWindow={setBrushWindow}
+          forecastLoading={forecastLoading}
+          futureModel={futureModel}
+          setFutureModel={setFutureModel}
+          futureHorizon={futureHorizon}
+          setFutureHorizon={setFutureHorizon}
+          futureLoading={futureLoading}
+          futureData={futureData}
+          futureChartData={futureChartData}
+          isFutureModelSupported={isFutureModelSupported}
+          setFutureError={setFutureError}
+          handleRunFutureForecast={handleRunFutureForecast}
+          handleExport={handleExport}
+        />
+
+        <ForecastHistoryPanel
+          filteredHistoryRuns={filteredHistoryRuns}
+          historyDomainFilter={historyDomainFilter}
+          setHistoryDomainFilter={setHistoryDomainFilter}
+          historyTypeFilter={historyTypeFilter}
+          setHistoryTypeFilter={setHistoryTypeFilter}
+          historyLoading={historyLoading}
+          historyError={historyError}
+          compareRunIds={compareRunIds}
+          setCompareRunIds={setCompareRunIds}
+          runCompareLoading={runCompareLoading}
+          runCompareReports={runCompareReports}
+          setRunCompareReports={setRunCompareReports}
+          toggleRunSelection={toggleRunSelection}
+          handleCompareTwoRuns={handleCompareTwoRuns}
+          loadForecastHistory={loadForecastHistory}
+        />
+
+        <ShapDriversPanel
+          sectionExplainRef={sectionExplainRef}
+          domain={domain}
+          activeModelKey={activeModelKey}
+          forecastData={forecastData}
+          explainData={explainData}
+          explainLoading={explainLoading}
+          isExplainableModel={isExplainableModel}
+          getActiveFeaturesDir={getActiveFeaturesDir}
+          geoFilters={geoFilters}
+          selectedLocation={selectedLocation}
+          selectedDatasetId={selectedDatasetId}
+          fetchExplainability={fetchExplainability}
+          onNavigateXai={onNavigateXai}
+        />
+      </div>
+
+      {/* ─── 4. Model Comparison & Auto Select Section (Below Forecast Results) ─── */}
+      <section
+        data-forecast-section="comparison"
+        aria-label="Model comparison and validation leaderboard"
+        style={{ display: 'flex', flexDirection: 'column', gap: 18 }}
+      >
         {autoSelectedModel !== 'n/a' && (
           <AutoSelectExplanationCard
             autoSelectedModel={autoSelectedModel}
@@ -1394,130 +1445,15 @@ export default function ForecastDashboard({
           />
         )}
 
-        {autoSelectedModel === 'n/a' && (
-          <div style={{ background: alpha(COLORS.warning, '15'), border: `1px solid ${alpha(COLORS.warning, '44')}`, borderRadius: 10, padding: '14px 18px', display: 'flex', alignItems: 'flex-start', gap: 14 }}>
-            <span style={{ fontSize: 24, lineHeight: 1 }}>⚠️</span>
-            <div>
-              <div style={{ fontSize: 14, fontWeight: 700, color: COLORS.warning }}>
-                Auto Select: N/A — No Applicable Forecasting Model
-              </div>
-              <div style={{ fontSize: 13, fontWeight: 600, color: COLORS.text.primary, marginTop: 4, lineHeight: 1.4 }}>
-                {autoSelectReason?.criterion ||
-                  `${autoSelectReason?.training_observations ?? geoMeta?.training_observations ?? geoMeta?.training_rows ?? (geoMeta?.filtered_rows ? Math.floor(geoMeta.filtered_rows * 0.70) : 0)} usable training observations available; minimum model requirements are not met.`}
-              </div>
-              <div style={{ fontSize: 12, color: COLORS.text.secondary || 'var(--text-secondary)', marginTop: 4, lineHeight: 1.4 }}>
-                {autoSelectReason?.explanation ||
-                  'Forecasting cannot be performed for the selected location because the available training history does not satisfy the minimum requirements of the applicable models.'}
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* Presentation-Safe Error Alert */}
-      {forecastError && (
-        <div style={{ background: alpha(COLORS.error, '18'), border: `1px solid ${alpha(COLORS.error, '44')}`, borderRadius: 12, padding: '16px 20px', color: COLORS.error, fontSize: 14, fontWeight: 600 }}>
-          ⚠️ {formatUserFacingError(forecastError, geoMeta, selectedLocation)}
-        </div>
-      )}
-
-      <ForecastKpiGrid
-        domain={domain}
-        forecastData={forecastData}
-        futureData={futureData}
-        compareData={compareData}
-        chartLength={chartData.length}
-        activeModelKey={activeModelKey}
-        forecastLoading={forecastLoading}
-        exportMenuRef={exportMenuRef}
-        exportMenuOpen={exportMenuOpen}
-        setExportMenuOpen={setExportMenuOpen}
-        exportStatus={exportStatus}
-        handleExport={handleExport}
-        handleExportChartPng={handleExportChartPng}
-        handleCopySummary={handleCopySummary}
-      />
-
-      <AiExplanationCard forecastData={forecastData} />
-
-      <ForecastChartsPanel
-        sectionForecastRef={sectionForecastRef}
-        forecastChartWrapRef={forecastChartWrapRef}
-        domain={domain}
-        activeModelKey={activeModelKey}
-        datasetId={selectedDatasetId}
-        featuresDir={getActiveFeaturesDir()}
-        geoFilters={geoFilters}
-        target={selectedTargetOverride}
-        selectedLocation={selectedLocation}
-        forecastData={forecastData}
-        rangedSeries={rangedSeries}
-        hasChartIntervals={hasChartIntervals}
-        intervalLevel={intervalLevel}
-        onIntervalLevelChange={(lvl) => {
-          setIntervalLevel(lvl);
-          handleRunForecast(model, domain, undefined, false, undefined, undefined, undefined, undefined, lvl);
-        }}
-        lastActualPoint={lastActualPoint}
-        chartRange={chartRange}
-        setChartRange={setChartRange}
-        brushWindow={brushWindow}
-        setBrushWindow={setBrushWindow}
-        forecastLoading={forecastLoading}
-        futureModel={futureModel}
-        setFutureModel={setFutureModel}
-        futureHorizon={futureHorizon}
-        setFutureHorizon={setFutureHorizon}
-        futureLoading={futureLoading}
-        futureData={futureData}
-        futureChartData={futureChartData}
-        isFutureModelSupported={isFutureModelSupported}
-        setFutureError={setFutureError}
-        handleRunFutureForecast={handleRunFutureForecast}
-        handleExport={handleExport}
-      />
-
-      <ForecastHistoryPanel
-        filteredHistoryRuns={filteredHistoryRuns}
-        historyDomainFilter={historyDomainFilter}
-        setHistoryDomainFilter={setHistoryDomainFilter}
-        historyTypeFilter={historyTypeFilter}
-        setHistoryTypeFilter={setHistoryTypeFilter}
-        historyLoading={historyLoading}
-        historyError={historyError}
-        compareRunIds={compareRunIds}
-        setCompareRunIds={setCompareRunIds}
-        runCompareLoading={runCompareLoading}
-        runCompareReports={runCompareReports}
-        setRunCompareReports={setRunCompareReports}
-        toggleRunSelection={toggleRunSelection}
-        handleCompareTwoRuns={handleCompareTwoRuns}
-        loadForecastHistory={loadForecastHistory}
-      />
-
-      <ModelLeaderboardPanel
-        domain={domain}
-        compareData={compareData}
-        compareLoading={compareLoading}
-        setModel={setModel}
-        handleRunForecast={handleRunForecast}
-      />
-
-      <ShapDriversPanel
-        sectionExplainRef={sectionExplainRef}
-        domain={domain}
-        activeModelKey={activeModelKey}
-        forecastData={forecastData}
-        explainData={explainData}
-        explainLoading={explainLoading}
-        isExplainableModel={isExplainableModel}
-        getActiveFeaturesDir={getActiveFeaturesDir}
-        geoFilters={geoFilters}
-        selectedLocation={selectedLocation}
-        selectedDatasetId={selectedDatasetId}
-        fetchExplainability={fetchExplainability}
-        onNavigateXai={onNavigateXai}
-      />
+        <ModelLeaderboardPanel
+          domain={domain}
+          compareData={compareData}
+          compareLoading={compareLoading}
+          setModel={setModel}
+          handleRunForecast={handleRunForecast}
+          handleCompareModels={handleCompareModels}
+        />
+      </section>
     </div>
   );
 }

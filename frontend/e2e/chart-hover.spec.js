@@ -34,14 +34,27 @@ function contrastRatio(fg, bg) {
 }
 
 async function hoverAndInspect(page, locator, { fracX = 0.5, fracY = 0.5 } = {}) {
-  await locator.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
-  await page.waitForTimeout(450);
-  const box = await locator.boundingBox();
-  if (!box) throw new Error('Expected chart element bounding box');
-  await page.mouse.move(Math.max(2, box.x - 10), Math.max(2, box.y - 10));
-  await page.mouse.move(box.x + box.width * fracX, box.y + box.height * fracY, { steps: 5 });
   const wrap = locator.locator('xpath=ancestor::div[contains(@class,"recharts-wrapper")][1]');
-  await wrap.locator('.recharts-tooltip-wrapper').waitFor({ state: 'visible' });
+  const tipWrap = wrap.locator('.recharts-tooltip-wrapper');
+  await wrap.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
+  await page.waitForTimeout(600);
+
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const box = await locator.boundingBox();
+    if (!box) throw new Error('Expected chart element bounding box');
+    await page.mouse.move(Math.max(2, box.x - 16), Math.max(2, box.y - 16));
+    const tx = box.x + box.width * Math.min(0.85, Math.max(0.15, fracX + attempt * 0.05));
+    const ty = box.y + box.height * Math.min(0.85, Math.max(0.15, fracY));
+    await page.mouse.move(tx, ty, { steps: 6 });
+    try {
+      await tipWrap.waitFor({ state: 'visible', timeout: 2500 });
+      break;
+    } catch (err) {
+      if (attempt === 2) throw err;
+      await wrap.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' }));
+      await page.waitForTimeout(400);
+    }
+  }
   return wrap.evaluate((root) => {
     const tip = root.querySelector('.sx-chart-tooltip');
     const titleEl = root.querySelector('.sx-chart-tooltip-title');

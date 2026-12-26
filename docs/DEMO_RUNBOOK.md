@@ -48,7 +48,7 @@ npm run dev
 - **Test Metrics**: *"All reported test metrics (MAE, RMSE, MAPE, R²) are evaluated on held-out test data to guarantee unbiased performance measurement."*
 - **Validation-Driven Auto Select**: *"Model selection and recommendation rely strictly on validation split performance, preventing data leakage from the test set."*
 - **Hybrid Ensemble**: *"The Hybrid forecaster combines tree ensembles with component models weighted inversely to their validation RMSE."*
-- **Explainable AI (SHAP)**: *"Tree SHAP computes global feature attributions, quantifying exactly how lag variables and exogenous features influence model predictions."*
+- **Explainable AI (SHAP)**: *"SHAP (TreeExplainer for tree models) computes global feature attributions, quantifying exactly how lag variables and exogenous features influence model predictions."*
 
 ---
 

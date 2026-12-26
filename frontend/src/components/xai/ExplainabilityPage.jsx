@@ -36,25 +36,25 @@ const EXPLAINABLE_MODELS = [
     key: 'random_forest',
     label: 'Random Forest',
     modes: ['shap_global', 'shap_local', 'lime', 'shap_vs_lime'],
-    note: 'Supports global & local TreeSHAP, Tabular LIME, and side-by-side SHAP vs LIME agreement.',
+    note: 'Supports global & local SHAP, Tabular LIME, and side-by-side SHAP vs LIME agreement.',
   },
   {
     key: 'xgboost',
     label: 'XGBoost',
     modes: ['shap_global', 'shap_local', 'lime', 'shap_vs_lime'],
-    note: 'Supports global & local TreeSHAP, Tabular LIME, and side-by-side SHAP vs LIME agreement.',
+    note: 'Supports global & local SHAP, Tabular LIME, and side-by-side SHAP vs LIME agreement.',
   },
   {
     key: 'trend_xgboost',
     label: 'Trend XGBoost',
     modes: ['shap_global', 'shap_local', 'lime', 'shap_vs_lime'],
-    note: 'Supports TreeSHAP (including baseline trend & AR attributions) and Tabular LIME on hourly domains.',
+    note: 'Supports SHAP (including baseline trend & AR attributions) and Tabular LIME on hourly domains.',
   },
   {
     key: 'hybrid',
     label: 'Hybrid Ensemble',
     modes: ['shap_global', 'shap_local'],
-    note: 'Combines TreeSHAP attributions across ensemble tree components weighted by validation RMSE. LIME & SHAP vs LIME are disabled for composite ensembles.',
+    note: 'Combines SHAP attributions across ensemble tree components weighted by validation RMSE. LIME & SHAP vs LIME are disabled for composite ensembles.',
   },
 ];
 
@@ -739,7 +739,7 @@ export default function ExplainabilityPage({
           <div style={{ marginTop: 10, fontSize: 12, color: COLORS.text.secondary, lineHeight: 1.55 }}>
             <strong style={{ color: activeColor }}>{selectedModelMeta.label}:</strong> {selectedModelMeta.note}{' '}
             <span style={{ color: COLORS.text.muted }}>
-              Sequence &amp; statistical models (LSTM, CNN-LSTM, ARIMA, SARIMA, Naive baselines) are omitted because exact TreeSHAP and Tabular LIME do not apply to recurrent states or univariate lag parameters.
+              Sequence &amp; statistical models (LSTM, CNN-LSTM, ARIMA, SARIMA, Naive baselines) are omitted because exact SHAP and Tabular LIME do not apply to recurrent states or univariate lag parameters.
             </span>
           </div>
         </div>
@@ -770,7 +770,7 @@ export default function ExplainabilityPage({
                 SHAP vs LIME Comparison — Sample #{activeSampleIdx}{activeSampleDisplay ? ` (${activeSampleDisplay})` : ''}
               </h3>
               <p style={{ margin: '3px 0 0', fontSize: 12, color: COLORS.text.secondary }}>
-                TreeSHAP units: <strong>{activeUnits}</strong> · LIME surrogate units: <strong>demand units</strong>
+                SHAP units: <strong>{activeUnits}</strong> · LIME surrogate units: <strong>demand units</strong>
               </p>
             </div>
             {agreementMetrics && (
@@ -813,7 +813,7 @@ export default function ExplainabilityPage({
           <div className="sx-grid-2">
             <div style={{ background: COLORS.bg.dark, borderRadius: 12, padding: 14, border: `1px solid ${COLORS.bg.border}` }}>
               <div style={{ fontSize: 13, fontWeight: 700, color: COLORS.text.primary, marginBottom: 8 }}>
-                TreeSHAP Contributions ({activeUnits})
+                SHAP Contributions ({activeUnits})
               </div>
               <ResponsiveContainer width="100%" height={280}>
                 <BarChart layout="vertical" data={topShapCmp} margin={{ top: 6, right: 18, left: 105, bottom: 6 }}>
@@ -872,7 +872,7 @@ export default function ExplainabilityPage({
                   ? (activeModeOpt.method === 'lime'
                     ? `Local LIME Rules — Sample #${activeSampleIdx}${activeSampleDisplay ? ` (${activeSampleDisplay})` : ''}`
                     : `Local SHAP Waterfall — Sample #${activeSampleIdx}${activeSampleDisplay ? ` (${activeSampleDisplay})` : ''}`)
-                  : `Global TreeSHAP Drivers — ${selectedModelMeta.label}`}
+                  : `Global SHAP Drivers — ${selectedModelMeta.label}`}
               </h3>
               <div style={{ fontSize: 12, color: COLORS.text.secondary, marginTop: 4, display: 'flex', gap: 12, flexWrap: 'wrap' }}>
                 <span>Units: <strong style={{ color: COLORS.text.primary }}>{activeModeOpt.method === 'lime' ? 'demand units' : activeUnits}</strong></span>

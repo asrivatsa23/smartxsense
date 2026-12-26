@@ -90,7 +90,7 @@ test('Geographic Scope is hidden for non-geo retail & electricity CSVs, shown ac
   await page.goto('/');
 
   const main = page.getByRole('main');
-  await navigateSidebar(page, 'domains');
+  await navigateSidebar(page, 'forecast');
   const retailPanel = main.locator('#domain-tabpanel-retail');
   await expect(retailPanel.getByLabel('Upload dataset file')).toBeVisible({ timeout: 60_000 });
 

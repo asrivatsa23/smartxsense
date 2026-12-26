@@ -180,7 +180,7 @@ def build_openapi_spec(server_url: str = "") -> dict[str, Any]:
             "/api/v1/explainability/explain": {
                 "post": {
                     "tags": ["Explainability"],
-                    "summary": "Compute global or local TreeSHAP / LIME feature attributions and additivity checks",
+                    "summary": "Compute global or local SHAP / LIME feature attributions and additivity checks",
                     "responses": {"200": json_ok, "400": std_err},
                 }
             },

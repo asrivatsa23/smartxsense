@@ -4,6 +4,7 @@ import {
 } from 'recharts';
 import { COLORS, alpha, modelColor } from '../../styles/theme';
 import { CardSkeleton } from '../common/Skeleton';
+import { RunningLabel } from '../common/Spinner';
 import {
   CHART_AXIS_TICK,
   CHART_CATEGORY_TICK,
@@ -22,6 +23,7 @@ export default function ModelLeaderboardPanel({
   compareLoading,
   setModel,
   handleRunForecast,
+  handleCompareModels,
 }) {
   return (
     <div className="sx-card" style={{ padding: 24 }}>
@@ -55,9 +57,16 @@ export default function ModelLeaderboardPanel({
             Model recommendation is determined strictly by validation performance to ensure unbiased evaluation.
           </p>
         </div>
-        <span style={{ fontSize: 12, color: COLORS.text.muted }}>
-          Use &quot;Compare Models&quot; in the header above to run or refresh the benchmark.
-        </span>
+        {typeof handleCompareModels === 'function' && (
+          <button
+            type="button"
+            className="sx-btn sx-btn-sm"
+            onClick={handleCompareModels}
+            disabled={compareLoading}
+          >
+            {compareLoading ? <RunningLabel label="Comparing..." /> : '▥ Compare Models'}
+          </button>
+        )}
       </div>
 
       {compareLoading && !compareData && <CardSkeleton height={240} />}
@@ -185,8 +194,11 @@ export default function ModelLeaderboardPanel({
           </div>
         </div>
       ) : (
-        <div style={{ padding: '20px 0', color: COLORS.text.muted, fontSize: 13 }}>
-          Click &quot;Compare Models&quot; above to run validation benchmark across all candidate models for {domain}.
+        <div
+          data-testid="model-comparison-empty"
+          style={{ padding: '20px 0', color: COLORS.text.muted, fontSize: 13 }}
+        >
+          Run a forecast to see how the models compare.
         </div>
       )}
     </div>

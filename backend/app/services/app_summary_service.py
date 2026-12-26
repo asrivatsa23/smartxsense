@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 from typing import Any
 
 from ml_engine.evaluation.metrics import compute_forecast_confidence
@@ -402,6 +403,20 @@ def list_reports(*, domain: str | None = None, limit: int = 20) -> dict[str, Any
     return {"reports": reports, "count": len(reports)}
 
 
+_LEGACY_TREESHAP_RE = re.compile(r"tree[\s_-]*shap", re.IGNORECASE)
+
+
+def _normalize_display_shap_labels(value: Any) -> Any:
+    """Map legacy 'TreeSHAP' / 'Tree SHAP' display labels to 'SHAP' without mutating dict keys."""
+    if isinstance(value, str):
+        return _LEGACY_TREESHAP_RE.sub("SHAP", value)
+    if isinstance(value, list):
+        return [_normalize_display_shap_labels(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _normalize_display_shap_labels(v) for k, v in value.items()}
+    return value
+
+
 def get_report(run_id: str) -> dict[str, Any]:
     try:
         record = get_forecast_run(run_id)
@@ -414,6 +429,12 @@ def get_report(run_id: str) -> dict[str, Any]:
     clean = {key: value for key, value in record.items() if key != "predictions"}
     clean["report_id"] = clean.get("run_id")
     clean["forecast_summary"] = build_forecast_summary(clean)
+    if isinstance(clean.get("explainability"), dict):
+        clean["explainability"] = _normalize_display_shap_labels(clean["explainability"])
+    if isinstance(clean.get("forecast_summary"), dict):
+        clean["forecast_summary"] = _normalize_display_shap_labels(clean["forecast_summary"])
+    if isinstance(clean.get("summary_facts"), dict):
+        clean["summary_facts"] = _normalize_display_shap_labels(clean["summary_facts"])
 
     ds_info = clean.get("dataset_info") or {}
     ds_intel = clean.get("dataset_intelligence") or {}

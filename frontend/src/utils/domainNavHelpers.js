@@ -3,7 +3,6 @@ export const DOMAIN_STORAGE_KEY = 'smartxsense.domains.activeDomain';
 export const VALID_PAGE_IDS = new Set([
   'home',
   'dashboard',
-  'domains',
   'forecast',
   'xai',
   'models',
@@ -40,7 +39,7 @@ export function saveDomain(domain, storage = typeof window !== 'undefined' ? win
 
 /**
  * Resolve initial page, domain, model, report, and redirect metadata from URL search & pathname.
- * Maps legacy `retail` / `electricity` pages or paths cleanly onto `domains` with the matching domain.
+ * Maps legacy `retail` / `electricity` / `domains` / `/forecast` routes cleanly onto `forecast` with the matching domain.
  */
 export function resolveInitialNavigation({
   search = '',
@@ -60,22 +59,23 @@ export function resolveInitialNavigation({
   let redirectedFromLegacy = false;
 
   if (rawPage === 'retail' || cleanPath === '/retail') {
-    page = 'domains';
+    page = 'forecast';
     domain = 'retail';
     redirectedFromLegacy = true;
   } else if (rawPage === 'electricity' || cleanPath === '/electricity') {
-    page = 'domains';
+    page = 'forecast';
     domain = 'electricity';
     redirectedFromLegacy = true;
   } else if (rawPage === 'domains' || cleanPath === '/domains') {
-    page = 'domains';
+    page = 'forecast';
     domain = explicitDomain || fallbackDomain;
-    redirectedFromLegacy = cleanPath === '/domains' && rawPage !== 'domains';
+    redirectedFromLegacy = true;
+  } else if (rawPage === 'forecast' || cleanPath === '/forecast') {
+    page = 'forecast';
+    domain = explicitDomain || fallbackDomain;
+    redirectedFromLegacy = cleanPath === '/forecast' && rawPage !== 'forecast';
   } else if (VALID_PAGE_IDS.has(rawPage)) {
     page = rawPage;
-    if (rawPage === 'forecast') {
-      domain = explicitDomain || fallbackDomain;
-    }
   }
 
   return {

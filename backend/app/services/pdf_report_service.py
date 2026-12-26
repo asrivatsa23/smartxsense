@@ -1325,7 +1325,7 @@ def build_pdf_document(report: dict[str, Any]) -> io.BytesIO:
 
     if isinstance(shap_data, list) and shap_data:
         is_shap = True
-        explanation_method_label = "Tree SHAP (Shapley Additive Explanations) -- Mean Absolute Attribution Magnitude"
+        explanation_method_label = "SHAP (Shapley Additive Explanations) -- Mean Absolute Attribution Magnitude"
         for item in shap_data:
             if isinstance(item, dict):
                 f_n = item.get("feature") or item.get("name")
@@ -1336,7 +1336,7 @@ def build_pdf_document(report: dict[str, Any]) -> io.BytesIO:
                     pass
     elif isinstance(shap_data, dict) and shap_data:
         is_shap = True
-        explanation_method_label = "Tree SHAP (Shapley Additive Explanations) -- Mean Absolute Attribution Magnitude"
+        explanation_method_label = "SHAP (Shapley Additive Explanations) -- Mean Absolute Attribution Magnitude"
         for k, v in shap_data.items():
             try:
                 sorted_features.append((str(k), float(v)))

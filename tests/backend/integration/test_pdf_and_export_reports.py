@@ -329,7 +329,8 @@ def test_pdf_xai_summary_shap_and_lime_explanations():
     assert "3.84 demand_mw" in text
 
     # Check SHAP global explanation
-    assert "Tree SHAP" in text
+    assert "SHAP (Shapley Additive Explanations)" in text
+    assert "Tree SHAP" not in text
     assert "lag_1" in text
     assert "lag_24" in text
     assert "Short-term temporal anchor" in text
@@ -600,3 +601,41 @@ def test_pdf_unicode_normalization_eliminates_black_squares():
     assert "Higher-tier cities" in text, "Expected 'Higher-tier cities' with standard hyphen"
     assert "lower-tier locations" in text, "Expected 'lower-tier locations' with standard hyphen"
     assert "carry-over effect" in text, "Expected 'carry-over effect' with standard hyphen"
+
+
+def test_legacy_saved_run_with_treeshap_label_maps_to_shap_on_display(tmp_path):
+    """Old saved runs storing legacy 'TreeSHAP' / 'Tree SHAP' labels still load and display 'SHAP'."""
+    from ml_engine.history.forecast_history import build_history_record, record_forecast_run
+
+    app = _app(tmp_path)
+    with app.app_context():
+        db.create_all()
+        client = app.test_client()
+        legacy_rec = build_history_record(
+            domain="retail",
+            model="random_forest",
+            target="sales",
+            forecast_type="test_evaluation",
+            features_id="demo_retail",
+            prediction_count=10,
+            metrics={"rmse": 12.5, "mae": 9.1, "mape": 0.05, "r2": 0.9},
+            explainability={
+                "selected_model": "random_forest",
+                "method_label": "TreeSHAP Attribution",
+                "tree_shap": {"lag_1": 0.42},
+                "ai_explanation": {
+                    "explanation": "Global TreeSHAP indicates lag_1 drives the forecast."
+                },
+            },
+        )
+        record_forecast_run(legacy_rec)
+        run_id = legacy_rec["run_id"]
+
+        res = client.get(f"/api/v1/reports/{run_id}")
+        assert res.status_code == 200
+        payload = res.get_json()["data"]
+        # Key names remain untouched while display labels map to SHAP
+        assert "tree_shap" in payload["explainability"]
+        assert payload["explainability"]["method_label"] == "SHAP Attribution"
+        assert "TreeSHAP" not in payload["explainability"]["ai_explanation"]["explanation"]
+        assert "SHAP indicates" in payload["explainability"]["ai_explanation"]["explanation"]

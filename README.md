@@ -15,7 +15,7 @@ SmartXSense provides an end-to-end local workbench across the following capabili
 - **Works with any reasonable CSV:** Automatically detects date/timestamp and numeric target columns (or prompts you to pick when multiple numeric candidates exist), runs a schema and column audit with actionable plain-word messages when required or optional columns are missing, returns structured `reason_code` HTTP `400`/`422` errors (never opaque `500`s), and documents every dataset shape in [docs/DATASET_COMPATIBILITY.md](docs/DATASET_COMPATIBILITY.md).
 - **11 forecasting options with Auto Select:** Supports **Auto Select** (picks the lowest validation-split RMSE candidate and stores the concrete winning model in history) alongside 10 models: `Random Forest`, `XGBoost`, `Trend XGBoost`, `Hybrid`, `ARIMA`, `SARIMA`, `LSTM`, `CNN-LSTM`, `Naive`, and `Seasonal Naive`, with `(N/A)` pills showing exact row/frequency prerequisites when a model does not apply.
 - **Conformal prediction intervals (`80%` / `90%`):** Split conformal intervals calibrated on one-step validation residuals (`minimum 20` validation residuals and at least `ceil(1/alpha) - 1`; bands are hidden with an explicit message when insufficient validation data exists or on interleaved multi-store ARIMA/SARIMA).
-- **SHAP & LIME explainability:** Global TreeSHAP, Local SHAP Waterfalls (`log1p` model space and `expm1` demand units), Tabular LIME rule weights, side-by-side SHAP vs LIME comparison (Top-5 overlap, rank correlation, sign agreement), grouped feature importance, explicit Positive/Negative legends, and deterministic `"Why this forecast?"` templates.
+- **SHAP & LIME explainability:** Global SHAP, Local SHAP Waterfalls (`log1p` model space and `expm1` demand units), Tabular LIME rule weights, side-by-side SHAP vs LIME comparison (Top-5 overlap, rank correlation, sign agreement), grouped feature importance, explicit Positive/Negative legends, and deterministic `"Why this forecast?"` templates.
 - **Drift & error monitoring:** Rolling-window `RMSE` trends, anomaly flags, and retrain advice computed strictly within identical `(domain, dataset, model, scope)` groups having `>= 3` comparable test runs.
 - **Redesigned recent-runs-first Dashboard:** Compact hero banner, collapsible 8-step lifecycle progress bar, 5 live KPI tiles (per-domain `Best RMSE`, test-only `Average MAPE`), filterable/searchable recent runs list with comparable sparklines, inline 2-run comparison, activity timeline, and one-click CSV/JSON/PDF audit exports.
 - **10 grounded local Ollama AI spots:** All `10` registered AI spots (`preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight`, `xai_explanation`, `why_this_forecast`, `report_executive_summary`, `intervals_summary`, `drift_summary`, and `chat_assistant`) verify numbers and claims against server-assembled facts, default to local Ollama (`qwen3.5:4b`) or optional Groq (`GROQ_API_KEY`), and fall back cleanly to deterministic templates when offline or `LLM_PROVIDER=none`.
@@ -27,12 +27,11 @@ SmartXSense provides an end-to-end local workbench across the following capabili
 
 | Page / Control | Purpose |
 | :--- | :--- |
-| **Home** (`?page=home`) | Welcome overview introducing Retail and Electricity domains, core models, TreeSHAP + LIME explainability, and direct shortcuts into Dashboard, Domains, and Explainability. |
+| **Home** (`?page=home`) | Welcome overview introducing Retail and Electricity domains, core models, SHAP + LIME explainability, and direct shortcuts into Dashboard, Forecast, and Explainability. |
 | **Dashboard** (`?page=dashboard`) | Recent-runs-first operational overview with a collapsible 8-step workflow bar, 5 live KPI tiles, filter/sort/search over forecast history, inline 2-run comparison, PDF/CSV/JSON report menus, *"Latest run at a glance"* AI card, Data Quality & Preprocessing summary, real Activity timeline, grouped Drift & Error Monitoring, and API/LLM status footer. |
-| **Domains** (`?page=domains`) | Merged domain switcher (`[ Retail | Electricity ]`) hosting the Retail sales and Electricity grid load workspaces with preserved per-domain state and remembered selection; legacy `?page=retail` and `?page=electricity` links redirect here automatically. |
-| **Forecasts** (`?page=forecast`) | Full 5-step forecasting pipeline: Upload/Validate/Preprocess, geographic scope selector, 11-model pills with `(N/A)` applicability badges, validation Auto Select & Leaderboard, test/future KPIs, Actual vs Predicted + 80%/90% Conformal Bands chart, Future Forecast rollout, Forecast History, and SHAP Drivers. |
+| **Forecast** (`?page=forecast`) | Unified Retail \| Electricity domain switcher (`[ Retail \| Electricity ]`) with preserved per-domain state plus the full forecasting pipeline: Upload/Validate/Preprocess, Dataset Summary & conditional Geographic Scope, 11-model pills with `(N/A)` applicability badges, Test/Future KPIs, Actual vs Predicted + 80%/90% Conformal Bands chart, Future Forecast rollout, Forecast History, SHAP Drivers, and Validation Auto Select & Leaderboard; legacy `?page=domains`, `/domains`, `/retail`, `/electricity`, and `/forecast` routes redirect here automatically. |
 | **Explainability** (`?page=xai`) | Explainable AI studio featuring deterministic *"Why this forecast?"* drivers, Global SHAP, Local SHAP Waterfall (`log1p` + `expm1` units), Local LIME rules, side-by-side SHAP vs LIME comparison, feature-group rollups, Positive/Negative legends, and optional grounded AI narrative. |
-| **AI Models** (`?page=models`) | Live capability catalog (`GET /api/v1/dashboard/models`) listing each model's domains, persistence, explainability, and future forecast support, with domain/explainability filters and one-click launch into Forecasts. |
+| **AI Models** (`?page=models`) | Live capability catalog (`GET /api/v1/dashboard/models`) listing each model's domains, persistence, explainability, and future forecast support, with domain/explainability filters and one-click launch into Forecast. |
 | **Reports** (`?page=reports`) | Audit browser for all saved forecast runs (`GET /api/v1/reports`) with domain/type filters, validation candidate rankings, held-out sample residual tables, feature attribution bars, grounded Executive Forecast Summary, and PDF / CSV / JSON downloads. |
 | **Settings** (`?page=settings`) | System capability & security status (database, artifact root, open local mode), live Ollama/Groq diagnostics, installed Ollama model selector, *"Test Connection"*, and all `10` connected LLM spots. |
 | **Ask SmartXSense** *(floating chat drawer)* | Conversational assistant available on every page, grounded strictly to live run/dataset metrics with number verification and inline Ollama/Groq setup guidance when offline. |
@@ -72,8 +71,8 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture details.
 
 | Held-Out Test & Future Forecast Chart | Explainability (SHAP vs LIME) |
 | :---: | :---: |
-| ![Forecast charts after Random Forest run showing Actual vs Predicted and Future Forecast](docs/screenshots/showcase/forecast-after-run-dark.png) | ![Explainability Studio showing side-by-side TreeSHAP and Tabular LIME comparison](docs/screenshots/showcase/explainability-shap-lime-dark.png) |
-| *Held-out Actual Ground Truth (solid teal) vs thicker dashed Predicted/Future amber lines.* | *Side-by-side TreeSHAP (`log1p`) and LIME rule weights with explicit Positive/Negative legends.* |
+| ![Forecast charts after Random Forest run showing Actual vs Predicted and Future Forecast](docs/screenshots/showcase/forecast-after-run-dark.png) | ![Explainability Studio showing side-by-side SHAP and Tabular LIME comparison](docs/screenshots/showcase/explainability-shap-lime-dark.png) |
+| *Held-out Actual Ground Truth (solid teal) vs thicker dashed Predicted/Future amber lines.* | *Side-by-side SHAP (`log1p`) and LIME rule weights with explicit Positive/Negative legends.* |
 
 | Mobile Dashboard (`390×844`) |
 | :---: |
@@ -144,7 +143,7 @@ No sign-in is required in default open local mode (`AUTH_REQUIRED=false`, bound 
 
 SmartXSense opens directly into open local mode with **no authentication gate**:
 
-1. **Upload (`POST /api/v1/datasets/upload`):** Open **Domains** (`?page=domains`) and select `Retail` or `Electricity`, then choose any CSV or Excel file (for example `sample_data/retail_demo_synthetic.csv`).
+1. **Upload (`POST /api/v1/datasets/upload`):** Open **Forecast** (`?page=forecast`) and select `Retail` or `Electricity`, then choose any CSV or Excel file (for example `sample_data/retail_demo_synthetic.csv`).
 2. **Validate (`POST /api/v1/datasets/<dataset_id>/validate`):** Runs automatic schema detection and returns a **Column & Schema Audit** (`column_audit`):
    - **Found columns:** lists detected `date`, `target`, and any optional helpers (`promotion`, `holiday`, `price`, `weather`, `geography`) and what each unlocks.
    - **Missing optional helpers:** prints plain guidance (e.g. `"No promotion column found, so promotion effects cannot be analysed. Add a column named promotion or promo_flag to your CSV."`).
@@ -181,7 +180,7 @@ See [docs/DATASET_COMPATIBILITY.md](docs/DATASET_COMPATIBILITY.md) for the full 
 
 ## 11. Explainability, history, exports & deployment
 
-- **Explainability (`POST /api/v1/explainability/explain`):** Supports Global TreeSHAP, Local SHAP Waterfalls (`log1p` model space + `expm1` demand units verified by `scripts/check_shap_additivity.py`), Local LIME, and SHAP vs LIME agreement across `Random Forest`, `XGBoost`, `Trend XGBoost` (hourly domains), and Global/Local TreeSHAP for `Hybrid`.
+- **Explainability (`POST /api/v1/explainability/explain`):** Supports Global SHAP (TreeExplainer for tree models), Local SHAP Waterfalls (`log1p` model space + `expm1` demand units verified by `scripts/check_shap_additivity.py`), Local LIME, and SHAP vs LIME agreement across `Random Forest`, `XGBoost`, `Trend XGBoost` (hourly domains), and Global/Local SHAP for `Hybrid`.
 - **Forecast History & Reports:** Metadata-only JSON history index stored under `ml_engine/artifacts/history/` (`GET /api/v1/forecasting/history`, `GET /api/v1/reports/<run_id>`). Export CSV/JSON/Chart PNG client-side or download server-rendered PDF audit reports (`GET /api/v1/reports/<run_id>/pdf`).
 - **Drift & Error Monitoring (`GET /api/v1/monitoring/drift`):** Tracks rolling-window `RMSE` trends, anomaly points, and retrain advice strictly inside identical `(domain, dataset, model, scope)` groups with `>= 3` comparable test runs.
 - **Interactive API Docs:** Open **http://127.0.0.1:5000/api/docs** (`OpenAPI 3.0` JSON at `/api/openapi.json` and `/api/v1/openapi.json`).

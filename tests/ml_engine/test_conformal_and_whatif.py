@@ -1,10 +1,9 @@
-"""Unit and integration tests for Phase 6 split conformal intervals and real-model What-If analysis."""
+"""Unit and integration tests for Phase 6 split conformal prediction intervals."""
 
 from __future__ import annotations
 
 import numpy as np
 import pandas as pd
-import pytest
 
 from ml_engine.evaluation.conformal import (
     build_prediction_interval_bounds,
@@ -12,7 +11,6 @@ from ml_engine.evaluation.conformal import (
     evaluate_conformal_on_test,
 )
 from ml_engine.models.trainer import run_training_pipeline
-from ml_engine.models.whatif import WhatIfError, run_whatif_analysis
 
 
 def _make_feature_splits(tmp_path, *, shift_test_noise: float = 0.0):
@@ -136,50 +134,3 @@ def test_trainer_attaches_intervals_and_reports_shortfall_without_test_tuning(tm
     # Because test noise spikes 60 vs validation noise 2, empirical coverage drops cleanly & reports shortfall
     assert pi["meets_target"] is False
     assert "fell short" in pi["shortfall_note"].lower()
-
-
-def test_whatif_recomputes_through_real_model_not_formula(tmp_path):
-    fdir = _make_feature_splits(tmp_path)
-    from ml_engine.models.random_forest import RandomForestForecaster
-
-    train_df = pd.read_parquet(fdir / "train.parquet")
-    test_df = pd.read_parquet(fdir / "test.parquet")
-    rf = RandomForestForecaster(n_estimators=30, random_state=42)
-    rf.fit(train_df, target_column="sales")
-
-    # 1. Empty changes -> zero difference
-    base_only = run_whatif_analysis(
-        model_key="random_forest",
-        model=rf,
-        domain="retail",
-        features_dir=fdir,
-        changes={},
-    )
-    assert base_only["recomputed_by_model"] is True
-    assert base_only["summary"]["mean_delta"] == 0.0
-    assert any(f["name"] == "promo" for f in base_only["editable_features"])
-
-    # 2. Setting promo=1 recomputes via rf.predict(scenario_df) bit-for-bit
-    scen = run_whatif_analysis(
-        model_key="random_forest",
-        model=rf,
-        domain="retail",
-        features_dir=fdir,
-        changes={"promo": {"mode": "set", "value": 1.0}},
-    )
-    mod_df = test_df.copy()
-    mod_df["promo"] = 1.0
-    expected_preds = rf.predict(mod_df).to_numpy(dtype=float)
-    actual_scen = np.array([pt["scenario_predicted"] for pt in scen["series"]], dtype=float)
-    assert np.allclose(actual_scen, expected_preds, atol=1e-3)
-    assert scen["summary"]["mean_delta"] > 0.0
-
-    # 3. Univariate model is rejected cleanly
-    with pytest.raises(WhatIfError):
-        run_whatif_analysis(
-            model_key="naive",
-            model=rf,
-            domain="retail",
-            features_dir=fdir,
-            changes={"promo": 1.0},
-        )

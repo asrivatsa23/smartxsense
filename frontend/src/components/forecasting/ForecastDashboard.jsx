@@ -44,7 +44,6 @@ import DatasetUploadPanel from './DatasetUploadPanel';
 import ForecastKpiGrid from './ForecastKpiGrid';
 import AiExplanationCard from './AiExplanationCard';
 import ForecastChartsPanel from './ForecastChartsPanel';
-import WhatIfScenarioPanel from './WhatIfScenarioPanel';
 import ForecastHistoryPanel from './ForecastHistoryPanel';
 import ModelLeaderboardPanel from './ModelLeaderboardPanel';
 import ShapDriversPanel from './ShapDriversPanel';
@@ -1471,17 +1470,6 @@ export default function ForecastDashboard({
         setFutureError={setFutureError}
         handleRunFutureForecast={handleRunFutureForecast}
         handleExport={handleExport}
-      />
-
-      <WhatIfScenarioPanel
-        domain={domain}
-        activeModelKey={activeModelKey}
-        datasetId={selectedDatasetId}
-        target={selectedTargetOverride}
-        selectedLocation={selectedLocation}
-        geoFilters={geoFilters}
-        featuresDir={getActiveFeaturesDir()}
-        forecastData={forecastData}
       />
 
       <ForecastHistoryPanel

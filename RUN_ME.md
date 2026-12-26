@@ -74,7 +74,7 @@ docker compose up --build
 1. Click the **☀️/🌙** button in the top bar to switch light / dark theme.
 2. Check **Dashboard → Drift & Error Monitoring** to inspect rolling-window error trends and retrain status.
 3. Go to **Retail**, upload `sample_data/retail_demo_synthetic.csv` (synthetic data), then validate and preprocess it.
-4. Run **Random Forest**, then try **Compare Models**, **Prediction Intervals**, **What-If Sensitivity**, **SHAP**, **Future Forecast**, and **Ask SmartXSense** chat.
+4. Run **Random Forest**, then try **Compare Models**, **Prediction Intervals**, **SHAP**, **Future Forecast**, and **Ask SmartXSense** chat.
 
 ![Dashboard Showcase](docs/screenshots/showcase/dashboard-desktop-dark.png)
 ![Settings Showcase](docs/screenshots/showcase/settings-desktop-dark.png)

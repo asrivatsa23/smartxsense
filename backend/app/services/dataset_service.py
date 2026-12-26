@@ -518,13 +518,13 @@ def _build_column_audit(frame: pd.DataFrame, schema_res: Any, domain: str) -> di
     )
 
     helper_specs = [
-        ("promotion", promo_cols, "Promotion effects in SHAP and Promotion What-If scenarios.",
+        ("promotion", promo_cols, "Promotion effects in SHAP and tree demand models.",
          "No promotion column found, so promotion effects cannot be analysed. Add a column named promotion or promo_flag to your CSV."),
-        ("holiday", holiday_cols, "Holiday/festival impact analysis and What-If holiday overrides.",
+        ("holiday", holiday_cols, "Holiday/festival impact signals in demand models.",
          "No holiday column found, so explicit holiday effects cannot be analysed. Add a column named holiday to your CSV."),
-        ("price", price_cols, "Price elasticity signals in tree models and Price What-If overrides.",
+        ("price", price_cols, "Price elasticity signals in tree models.",
          "No price column found, so price sensitivity cannot be analysed. Add a column named price to your CSV."),
-        ("weather", weather_cols, "Weather/temperature effects in demand models and What-If scenarios.",
+        ("weather", weather_cols, "Weather/temperature effects in demand models.",
          "No temperature or weather column found, so weather effects cannot be analysed. Add temperature or humidity to your CSV."),
         ("geography", series_cols, "Store, category, or region filtering and multi-series modeling.",
          "No store, category, or region column found, so the dataset is modelled as one combined series."),

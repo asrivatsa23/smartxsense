@@ -116,39 +116,7 @@ def test_forecast_and_future_endpoints_prediction_intervals(tmp_path, feature_di
         assert "actual" not in dfut["predictions"][0]
 
 
-def test_whatif_endpoint_validation_and_real_model_recomputation(tmp_path, feature_dir):
-    for client in _make_client(tmp_path, LLM_PROVIDER="none"):
-        # Validation checks
-        assert client.post("/api/v1/forecasting/whatif", data="bad", content_type="text/plain").status_code == 400
-        assert client.post(
-            "/api/v1/forecasting/whatif",
-            json={"domain": "retail", "model": "arima", "features_dir": str(feature_dir), "changes": {"promo": 1}},
-        ).status_code == 400
-        assert client.post(
-            "/api/v1/forecasting/whatif",
-            json={"domain": "retail", "model": "random_forest", "features_dir": str(feature_dir), "changes": {"nonexistent_col": 1}},
-        ).status_code == 400
-
-        # Real-model What-If scenario shift
-        res = client.post(
-            "/api/v1/forecasting/whatif",
-            json={
-                "domain": "retail",
-                "model": "random_forest",
-                "features_dir": str(feature_dir),
-                "n_estimators": 25,
-                "changes": {"promo": {"mode": "set", "value": 1}},
-            },
-        )
-        assert res.status_code == 200
-        data = res.get_json()["data"]
-        assert data["recomputed_by_model"] is True
-        assert data["applied_changes"][0]["feature"] == "promo"
-        assert data["summary"]["mean_delta"] > 0
-        assert len(data["series"]) == 30
-
-
-def test_phase6_llm_spots_intervals_and_whatif_mocked(tmp_path, feature_dir, monkeypatch):
+def test_phase6_llm_spot_intervals_mocked(tmp_path, feature_dir, monkeypatch):
     _SPOT_CACHE.clear()
 
     def fake_get(*a, **kw):
@@ -160,7 +128,8 @@ def test_phase6_llm_spots_intervals_and_whatif_mocked(tmp_path, feature_dir, mon
 
     for client in _make_client(tmp_path, LLM_PROVIDER="ollama"):
         status_spots = {s["id"] for s in client.get("/api/v1/llm/status").get_json()["data"]["spots"]}
-        assert {"intervals_summary", "whatif_summary"}.issubset(status_spots)
+        assert "intervals_summary" in status_spots
+        assert "whatif_summary" not in status_spots
         assert len(status_spots) == len(LLM_SPOTS_REGISTRY)
 
         # 1. intervals_summary: mock shortfall calibration and verify claim check catches false 'met target' claim
@@ -208,98 +177,6 @@ def test_phase6_llm_spots_intervals_and_whatif_mocked(tmp_path, feature_dir, mon
                 json={"spot": "intervals_summary", "params": {"domain": "retail", "model": "random_forest", "features_dir": str(feature_dir), "interval_level": 0.90}},
             ).get_json()["data"]
             assert ok_pi_cached["cached"] is True
-
-        # 2. whatif_summary: real backend whatif calculation + mocked Ollama claim checks
-        monkeypatch.setattr(
-            requests,
-            "post",
-            lambda *a, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": "Average forecast shifted slightly."}}),
-        )
-        bad_wf = client.post(
-            "/api/v1/llm/spot",
-            json={"spot": "whatif_summary", "params": {"domain": "retail", "model": "random_forest", "features_dir": str(feature_dir), "changes": {"promo": {"mode": "set", "value": 1}}}},
-        ).get_json()["data"]
-        assert bad_wf["ai_written"] is False
-        assert "missing_changed_feature" in bad_wf["claim_check"]["violations"]
-
-        # Pull exact server whatif result numbers so valid mock reply matches server numbers cleanly
-        wf_actual = client.post(
-            "/api/v1/forecasting/whatif",
-            json={"domain": "retail", "model": "random_forest", "features_dir": str(feature_dir), "changes": {"promo": {"mode": "set", "value": 1}}},
-        ).get_json()["data"]["summary"]
-
-        monkeypatch.setattr(
-            requests,
-            "post",
-            lambda *a, **kw: MagicMock(
-                status_code=200,
-                json=lambda: {
-                    "message": {
-                        "content": f"<think>ok</think>Setting promo to 1 increased predicted sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f}."
-                    }
-                },
-            ),
-        )
-        ok_wf = client.post(
-            "/api/v1/llm/spot",
-            json={
-                "spot": "whatif_summary",
-                "params": {"domain": "retail", "model": "random_forest", "features_dir": str(feature_dir), "changes": {"promo": {"mode": "set", "value": 1}}},
-                "force_regenerate": True,
-            },
-        ).get_json()["data"]
-        assert ok_wf["ai_written"] is True
-        assert "<think>" not in ok_wf["text"]
-        assert "whatif" in ok_wf["scope"].lower() or "scenario" in ok_wf["scope"].lower()
-
-        # Offline fallback
-        monkeypatch.setattr(requests, "get", lambda *a, **kw: (_ for _ in ()).throw(requests.ConnectionError("offline")))
-        off_wf = client.post(
-            "/api/v1/llm/spot",
-            json={
-                "spot": "whatif_summary",
-                "params": {"domain": "retail", "model": "random_forest", "features_dir": str(feature_dir), "changes": {"promo": {"mode": "set", "value": 1}}},
-                "force_regenerate": True,
-            },
-        ).get_json()["data"]
-        assert off_wf["ai_written"] is False
-        assert off_wf["provider"] == "deterministic"
-
-        # Restore online mock and verify causal wording and invented driver labels are banned by claim check
-        monkeypatch.setattr(requests, "get", fake_get)
-        for bad_text, expected_violation in (
-            (
-                f"Setting promo to 1 caused predicted sales to rise from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f}.",
-                "wrong_causal_claim_whatif",
-            ),
-            (
-                f"Promo increased predicted sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f} because promo rose.",
-                "wrong_causal_claim_whatif",
-            ),
-            (
-                f"Based on tree split weights, promo moved sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f}.",
-                "wrong_causal_claim_whatif",
-            ),
-            (
-                f"Setting promo to 1 shifted sales from {wf_actual['base_mean']:.2f} to {wf_actual['scenario_mean']:.2f} with a feature importance rank score of 0.12.",
-                "ungrounded_driver_claim",
-            ),
-        ):
-            monkeypatch.setattr(
-                requests,
-                "post",
-                lambda *a, __txt=bad_text, **kw: MagicMock(status_code=200, json=lambda: {"message": {"content": __txt}}),
-            )
-            causal_resp = client.post(
-                "/api/v1/llm/spot",
-                json={
-                    "spot": "whatif_summary",
-                    "params": {"domain": "retail", "model": "random_forest", "features_dir": str(feature_dir), "changes": {"promo": {"mode": "set", "value": 1}}},
-                    "force_regenerate": True,
-                },
-            ).get_json()["data"]
-            assert causal_resp["ai_written"] is False
-            assert expected_violation in causal_resp["claim_check"]["violations"]
 
 
 def test_agra_hides_intervals_and_interleaved_panel_returns_plain_message(tmp_path):

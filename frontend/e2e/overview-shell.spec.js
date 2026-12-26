@@ -140,7 +140,7 @@ test('Overview Dashboard redesign v2: Slim hero, collapsible 8-step bar, 5 KPIs,
   await expect(guide.getByLabel('Forecasting workflow steps guide')).toHaveCount(0);
   await guide.getByRole('button', { name: /Show guide/i }).click();
   await expect(guide.getByLabel('Forecasting workflow steps guide')).toBeVisible();
-  for (const label of ['Go to Upload', 'Validate Data', 'Preprocess', 'View Models', 'Run Forecast', 'Explainability', 'What-If & Bands', 'Reports & Export']) {
+  for (const label of ['Go to Upload', 'Validate Data', 'Preprocess', 'View Models', 'Run Forecast', 'Explainability', 'Uncertainty Bands', 'Reports & Export']) {
     await expect(guide.getByRole('button', { name: label })).toBeEnabled();
   }
   for (const stepCheck of [

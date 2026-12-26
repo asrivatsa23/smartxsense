@@ -148,7 +148,6 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Gemini chat + Ol
               { id: 'why_this_forecast', name: 'Forecast Driver Summary', page: 'Forecasting -> AI Summary', endpoint: 'POST /api/v1/forecasting/forecast', cache: 'Saved inside forecast artifact', fallback: 'Deterministic driver & metric summary' },
               { id: 'report_executive_summary', name: 'Report Executive Summary', page: 'Reports -> Detail & PDF Export', endpoint: 'POST /api/v1/reports/generate', cache: 'Saved inside report artifact', fallback: 'Deterministic metrics executive summary' },
               { id: 'intervals_summary', name: 'Prediction Intervals Explanation', page: 'Forecasting -> Confidence Band', endpoint: '/api/v1/llm/spot', cache: 'Cached per model, scope & confidence level', fallback: 'Deterministic interval width & test-coverage shortfall summary' },
-              { id: 'whatif_summary', name: 'What-If Scenario Explanation', page: 'Forecasting -> What-If Analysis', endpoint: '/api/v1/llm/spot', cache: 'Cached per model, scope & feature overrides', fallback: 'Deterministic scenario delta & driver explanation' },
               { id: 'drift_summary', name: 'Drift Monitoring & Retrain Advice', page: 'Overview Dashboard -> Drift Monitoring', endpoint: '/api/v1/llm/spot', cache: 'Cached per domain, model & drift signature', fallback: 'Deterministic rolling drift, anomaly count & retrain threshold summary' },
               { id: 'chat_assistant', name: 'Ask SmartXSense Chat Drawer', page: 'Global Floating Drawer', endpoint: 'POST /api/v1/llm/chat', cache: 'Per session conversation', fallback: 'Grounded read-only notice when offline' },
             ],
@@ -292,10 +291,9 @@ test('Ask SmartXSense chat drawer & Settings LLM status (mocked Gemini chat + Ol
   await expect(main.getByLabel('LLM provider settings')).toBeVisible();
   await expect(main.getByLabel('LLM provider settings')).toContainText('qwen3.5:4b');
   await expect(main.getByLabel('Ollama model')).toContainText('qwen3.5:4b');
-  await expect(main.getByTestId('settings-llm-spots')).toContainText('Connected LLM Spots (11)');
+  await expect(main.getByTestId('settings-llm-spots')).toContainText('Connected LLM Spots (10)');
   await expect(main.getByTestId('settings-llm-spots')).toContainText('Preprocessing Summary');
   await expect(main.getByTestId('settings-llm-spots')).toContainText('Prediction Intervals Explanation');
-  await expect(main.getByTestId('settings-llm-spots')).toContainText('What-If Scenario Explanation');
   await expect(main.getByTestId('settings-llm-spots')).toContainText('Drift Monitoring & Retrain Advice');
   await main.getByRole('button', { name: 'Test connection' }).click();
   await expect(main.getByLabel('LLM provider settings').getByRole('status')).toContainText(/Successfully verified ollama \(qwen3\.5:4b\)/i);
@@ -350,7 +348,6 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
       compare_winner: 'Random Forest won strictly on validation RMSE (34.12 vs runner-up 37.80), leaving test split untouched.',
       history_diff: 'Comparing Random Forest vs XGBoost: XGBoost changed validation selection and shifted RMSE cleanly.',
       intervals_summary: 'The 90% conformal interval spans width 42.10 (+/-21.05), indicating expected demand uncertainty on Agra.',
-      whatif_summary: 'When promo is adjusted to 1, the model test output shifts from 420.00 to 448.50 (+6.79%) across evaluated rows.',
       drift_summary: 'Error metrics remain stable across evaluated runs (rolling drift +1.8% vs baseline with 0 anomalies; no retrain needed).',
     };
     const scopes = {
@@ -359,7 +356,6 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
       compare_winner: 'demo_retail · Agra · validation split',
       history_diff: 'retail (demo_retail, test_evaluation) vs retail (demo_retail, test_evaluation)',
       intervals_summary: 'demo_retail · Agra · validation-calibrated, test-measured split',
-      whatif_summary: 'demo_retail · Agra · test scenario split',
       drift_summary: 'all domains · all models · rolling history',
     };
     const regenTag = reqBody.force_regenerate ? ' (Regenerated)' : '';
@@ -448,7 +444,7 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   await histSpot.getByRole('button', { name: 'Regenerate Run Comparison Summary' }).click();
   await expect(histSpot).toContainText('(Regenerated)');
 
-  // 5. Phase 6: 80% PI + Explain Intervals, What-If retrospective check (on uploaded retail_demo_synthetic val=109 >= 20),
+  // 5. Phase 6: 80% PI + Explain Intervals (on uploaded retail_demo_synthetic val=109 >= 20),
   // then switch to Demo Dataset -> Agra (<20 val residuals -> Not enough calibration data) & ARIMA plain multi-store message.
   await main.getByRole('group', { name: 'Prediction interval level' }).getByRole('button', { name: '80% PI' }).click();
   await expect(main.getByText(/80% Target · Validation-Calibrated/i)).toBeVisible({ timeout: 45_000 });
@@ -459,25 +455,7 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   await expect(piSpot.getByTestId('spot-scope-caption')).toContainText('Scope: demo_retail');
   await piSpot.getByRole('button', { name: 'Regenerate Prediction Intervals Explanation' }).click();
   await expect(piSpot).toContainText('(Regenerated)');
-
-  const whatIfCard = main.getByLabel('What-If scenario analysis');
-  await expect(whatIfCard).toBeVisible();
-  await expect(whatIfCard.getByText('Recomputed by Fitted Model')).toBeVisible();
-  await expect(whatIfCard.getByText(/retrospective sensitivity check on the held-out test period/i)).toBeVisible();
-  await expect(whatIfCard.getByTestId('whatif-scope-caption')).toContainText(/Scope:/i);
-  const wfRunBtn = whatIfCard.getByRole('button', { name: '▶ Run What-If Scenario' });
-  await expect(wfRunBtn).toBeEnabled({ timeout: 45_000 });
-  await wfRunBtn.click();
-  await expect(whatIfCard.getByRole('button', { name: 'Reset' })).toBeEnabled({ timeout: 45_000 });
-  await expect(wfRunBtn).toBeEnabled({ timeout: 15_000 });
-  await expect(whatIfCard.getByText('Mean Difference')).toBeVisible();
-  const wfSpot = whatIfCard.locator('[data-llm-spot="whatif_summary"]');
-  await expect(wfSpot.getByRole('button', { name: 'Explain What-If' })).toBeEnabled({ timeout: 15_000 });
-  await wfSpot.getByRole('button', { name: 'Explain What-If' }).click();
-  await expect(wfSpot).toContainText('AI-written · ollama (qwen3.5:4b)');
-  await expect(wfSpot.getByTestId('spot-scope-caption')).toContainText('Scope: demo_retail');
-  await wfSpot.getByRole('button', { name: 'Regenerate What-If Scenario Explanation' }).click();
-  await expect(wfSpot).toContainText('(Regenerated)');
+  await expect(main.getByLabel('What-If scenario analysis')).toHaveCount(0);
 
   // Switch back to Demo Dataset -> Agra (<20 calibration samples) must hide bands & say "Not enough calibration data"
   await main.getByRole('button', { name: 'Use Demo Dataset' }).click();
@@ -522,7 +500,6 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
     'history_diff',
     'intervals_summary',
     'preprocessing_summary',
-    'whatif_summary',
   ]);
 
   assertCleanGuards(guards);

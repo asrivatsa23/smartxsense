@@ -2,7 +2,7 @@
 
 The **Ask SmartXSense** floating chat drawer runs exclusively on the Google **Gemini API** (`https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent`) and deterministic local fallbacks. It never calls Ollama or Groq.
 
-> **11 Inline AI Spots Unchanged:** The 11 embedded UI insight cards (such as *Why Winner Won*, *Latest run at a glance*, *What-If Scenario Explanation*, and *Drift & Retrain Advice*) continue using Ollama / Groq / deterministic templates via `/api/v1/llm/*`.
+> **10 Inline AI Spots Unchanged:** The 10 embedded UI insight cards (such as *Why Winner Won*, *Latest run at a glance*, *Prediction Intervals Explanation*, and *Drift & Retrain Advice*) continue using Ollama / Groq / deterministic templates via `/api/v1/llm/*`.
 
 ---
 

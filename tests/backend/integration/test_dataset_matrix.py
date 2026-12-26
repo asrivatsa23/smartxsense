@@ -165,20 +165,13 @@ def test_dataset_matrix_full_api_contract(matrix_app, csv_name: str):
                 _assert_clean_error_payload(fc, fc_body)
 
         if csv_name in TOO_SHORT_FOR_MODELS_FILES:
-            # Verify What-If & Explain return clean 400 + reason_code (no 500)
+            # Verify Explain returns clean 400 + reason_code (no 500)
             exp_fail = client.post(
                 "/api/v1/explainability/explain",
                 json={"domain": domain, "dataset_id": dataset_id, "model": "random_forest", "method": "shap"},
             )
             assert exp_fail.status_code == 400
             _assert_clean_error_payload(exp_fail, exp_fail.get_json() or {})
-
-            wf_fail = client.post(
-                "/api/v1/forecasting/whatif",
-                json={"domain": domain, "dataset_id": dataset_id, "model": "random_forest", "changes": {}},
-            )
-            assert wf_fail.status_code == 400
-            _assert_clean_error_payload(wf_fail, wf_fail.get_json() or {})
             return
 
         exp_model = last_tree_model or "random_forest"
@@ -197,15 +190,6 @@ def test_dataset_matrix_full_api_contract(matrix_app, csv_name: str):
                 json={"domain": domain, "dataset_id": dataset_id, "model": exp_model, "method": meth, "explanation_type": "local", "sample_index": 0},
             )
             assert exp.status_code == 200, f"Explain {meth} failed on {csv_name}: {exp.get_json()}"
-
-        # What-If empty changes
-        wf = client.post(
-            "/api/v1/forecasting/whatif",
-            json={"domain": domain, "dataset_id": dataset_id, "model": exp_model, "n_estimators": 8, "changes": {}},
-        )
-        assert wf.status_code == 200, f"What-If failed on {csv_name}: {wf.get_json()}"
-        wf_data = wf.get_json()["data"]
-        assert "has_helper_columns" in wf_data
 
         # Exports, History, Monitoring & Spot LLM
         if last_run_id:
@@ -227,15 +211,9 @@ def test_dataset_matrix_full_api_contract(matrix_app, csv_name: str):
         )
         assert spot_prep.status_code == 200
 
-        spot_wf = client.post(
-            "/api/v1/llm/spot",
-            json={"spot": "whatif_summary", "params": {"domain": domain, "dataset_id": dataset_id, "model": exp_model, "changes": {}}},
-        )
-        assert spot_wf.status_code == 200
 
-
-def test_date_target_only_audit_whatif_and_ai_guards(matrix_app):
-    """Verify date+target CSV validation audit, plain calendar labels, MISSING_FEATURE 400, and AI claim guards."""
+def test_date_target_only_audit_and_ai_guards(matrix_app):
+    """Verify date+target CSV validation audit and shared AI absent-column claim guards."""
     with matrix_app.test_client() as client:
         dataset_id, _, val_body = _upload_and_validate(client, "matrix_01_date_target_only.csv", "retail")
         audit = val_body["data"]["column_audit"]
@@ -248,53 +226,25 @@ def test_date_target_only_audit_whatif_and_ai_guards(matrix_app):
         prep = client.post(f"/api/v1/datasets/{dataset_id}/preprocess", json={"domain": "retail", "generate_forecast_features": True})
         assert prep.status_code == 200
 
-        wf = client.post(
-            "/api/v1/forecasting/whatif",
-            json={"domain": "retail", "dataset_id": dataset_id, "model": "random_forest", "n_estimators": 8, "changes": {}},
-        )
-        assert wf.status_code == 200
-        wf_data = wf.get_json()["data"]
-        assert wf_data["has_helper_columns"] is False
-        assert wf_data["no_helper_message"] == (
-            "This dataset has no promotion, holiday, price or weather columns to change. Add one to your CSV to use What-If."
-        )
-        labels = {item["name"]: item["label"] for item in wf_data["editable_features"]}
-        if "is_weekend" in labels:
-            assert labels["is_weekend"] == "Weekend Flag"
-        if "day_of_week" in labels:
-            assert labels["day_of_week"] == "Day of Week"
-        assert "promotion" not in labels
-        assert "holiday" not in labels
-
-        # Requesting an override for an absent column must return 400 MISSING_FEATURE
-        wf_missing = client.post(
-            "/api/v1/forecasting/whatif",
-            json={"domain": "retail", "dataset_id": dataset_id, "model": "random_forest", "n_estimators": 8, "changes": {"promotion": {"mode": "set", "value": 1}}},
-        )
-        assert wf_missing.status_code == 400
-        err_body = wf_missing.get_json()
-        assert err_body["reason_code"] == "MISSING_FEATURE"
-        assert "promotion" in err_body["message"].lower()
-
         # Verify LLM claim guard blocks hallucinated exogenous columns on date+target CSV
         hallucinated = verify_spot_claims(
             "Promotion spikes and holiday campaigns increased demand.",
-            "whatif_summary",
-            {"changed_features": ["is_weekend"], "mean_delta": 1.0, "available_columns": ["is_weekend", "month", "day_of_week"]},
+            "preprocessing_summary",
+            {"available_columns": ["is_weekend", "month", "day_of_week"]},
         )
         assert hallucinated["passed"] is False
         assert "hallucinated_absent_column" in hallucinated["violations"]
 
         honest_negated = verify_spot_claims(
-            "This dataset has no promotion, holiday, price or weather columns; forecasts match baseline.",
-            "whatif_summary",
-            {"changed_features": [], "mean_delta": 0.0, "available_columns": ["is_weekend", "month", "day_of_week"]},
+            "This dataset has no promotion, holiday, price or weather columns; baseline features remain active.",
+            "preprocessing_summary",
+            {"available_columns": ["is_weekend", "month", "day_of_week"]},
         )
         assert honest_negated["passed"] is True
 
 
-def test_ambiguous_target_succeeds_with_explicit_selection_and_bool_whatif(matrix_app):
-    """Verify explicit target override resolves ambiguity, and boolean columns run in What-If."""
+def test_ambiguous_target_and_bool_highcard_csv_succeed(matrix_app):
+    """Verify explicit target override resolves ambiguity, and text/boolean/high-card CSVs forecast cleanly."""
     with matrix_app.test_client() as client:
         # 1. Ambiguous target explicit selection
         amb_id, _, val_body = _upload_and_validate(client, "matrix_19_ambiguous_target.csv", "retail")
@@ -306,12 +256,11 @@ def test_ambiguous_target_succeeds_with_explicit_selection_and_bool_whatif(matri
         assert prep_ok.status_code == 200
         assert prep_ok.get_json()["data"]["features_ready"] is True
 
-        # 2. Text / bool / high-cardinality CSV What-If
+        # 2. Text / bool / high-cardinality CSV forecasts cleanly
         bool_id, _, _ = _upload_and_validate(client, "matrix_18_text_bool_highcard.csv", "retail")
         assert client.post(f"/api/v1/datasets/{bool_id}/preprocess", json={"domain": "retail", "generate_forecast_features": True}).status_code == 200
-        wf_bool = client.post(
-            "/api/v1/forecasting/whatif",
-            json={"domain": "retail", "dataset_id": bool_id, "model": "random_forest", "n_estimators": 8, "changes": {"promo_active": {"mode": "set", "value": 1}}},
+        fc_bool = client.post(
+            "/api/v1/forecasting/forecast",
+            json={"domain": "retail", "dataset_id": bool_id, "model": "random_forest", "n_estimators": 8},
         )
-        assert wf_bool.status_code == 200, wf_bool.get_json()
-        assert wf_bool.get_json()["data"]["has_helper_columns"] is True
+        assert fc_bool.status_code == 200, fc_bool.get_json()

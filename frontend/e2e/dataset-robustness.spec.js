@@ -10,7 +10,7 @@ test.afterEach(async ({ page }) => {
   activeGuards = null;
 });
 
-test('Validate missing-column audit and What-If no-helper banner on date+target CSV', async ({ page }) => {
+test('Validate missing-column audit and forecast pipeline on date+target CSV', async ({ page }) => {
   const guards = attachErrorGuards(page);
   activeGuards = guards;
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -32,28 +32,15 @@ test('Validate missing-column audit and What-If no-helper banner on date+target 
   await expect(auditBox.getByText(/Missing Required Columns/i)).toBeVisible();
   await expect(auditBox.getByText(/No valid varying numeric retail target column found/i)).toBeVisible();
 
-  // Clear intentional 422 from network error guard? Wait: attachErrorGuards treats 5xx & console errors, not 422!
-
-  // 2. Upload + Prepare date+target-only CSV -> missing optional helper audit + What-If no-helper message
+  // 2. Upload + Prepare date+target-only CSV -> missing optional helper audit + clean forecast without What-If panel
   const dateTargetCsv = path.join(MATRIX_DATA_DIR, 'matrix_01_date_target_only.csv');
   await main.getByLabel('Upload dataset file').setInputFiles(dateTargetCsv);
   await main.getByRole('button', { name: 'Upload → Validate → Prepare' }).click();
 
   await expect(main.getByText(/Preprocess completed|Splits Ready/i).first()).toBeVisible({ timeout: 90_000 });
   await expect(auditBox.getByText(/No promotion column found, so promotion effects cannot be analysed/i)).toBeVisible();
-
-  // Wait for initial auto-forecast + What-If load on the date+target CSV
-  const whatIfNotice = main.getByTestId('whatif-no-helper-notice');
-  await expect(whatIfNotice).toBeVisible({ timeout: 90_000 });
-  await expect(whatIfNotice).toContainText(
-    'This dataset has no promotion, holiday, price or weather columns to change. Add one to your CSV to use What-If.',
-  );
-
-  // Calendar options use plain labels and never list absent helper columns
-  const whatIfSelect = main.getByLabel('What-If feature');
-  const optionTexts = await whatIfSelect.locator('option').allTextContents();
-  expect(optionTexts.join(' | ')).not.toMatch(/\bpromotion\b|\bholiday\b/i);
-  expect(optionTexts.join(' | ')).toMatch(/Weekend Flag|Day of Week|Month/i);
+  await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
+  await expect(main.getByLabel('What-If scenario analysis')).toHaveCount(0);
 
   // Only the deliberate 422 /validate check on matrix_20_no_numeric.csv is allowed
   expect(guards.unexpectedHttpErrors).toHaveLength(1);

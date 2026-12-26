@@ -1,6 +1,12 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.6.0`.
+All notable milestone deliverables for SmartXSense through `v1.7.0`.
+
+## [1.7.0] — 2026-12-26
+
+### What-If Scenario Feature Removed (`PR #24`, `remove-whatif`)
+- **Removed What-If Scenario Feature:** Deleted `ml_engine/models/whatif.py`, `WhatIfScenarioPanel.jsx`, `POST /api/v1/forecasting/whatif` (`whatif_route` / `whatif_service`), `runWhatIfScenario` (`mlApi.js`), `WhatIfRequest` and `/api/v1/forecasting/whatif` from `openapi_spec.py` and `docs/ML_API_CONTRACT.md`, and the showcase screenshot `whatif-after-run-light.png`; updated Overview Dashboard Step 7 (`overviewDashboardHelpers.js`) to `"Inspect intervals"` / `"Uncertainty Bands"`.
+- **AI Spots Reduced (`11` → `10`) & Help Bot Guard:** Removed `whatif_summary` from `LLM_SPOTS_REGISTRY` (`llm_service.py`), reducing registered AI spots from `11` to `10` across `llm_service.py`, `README.md`, `docs/HELP_BOT.md`, and UI tests; updated `helpbot/docs_retriever.py` and `helpbot/help_service.py` so queries about What-If respond explicitly that the What-If scenario feature is not in this version, while keeping Forecasting, Conformal Intervals, Explainability (SHAP/LIME), Drift Monitoring, Reports, Gemini Help Bot, and legacy saved run compatibility intact.
 
 ## [1.6.0] — 2026-12-26
 

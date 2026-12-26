@@ -111,11 +111,11 @@ test('Ocean Teal chart tooltips and cursors follow dark/light theme across bar, 
     expect(lineInfo.cursorStroke).not.toBe('rgb(204, 204, 204)');
     expect(lineInfo.cursorDash).toContain('4');
 
-    // 2. Explainability Global TreeSHAP horizontal bar chart
+    // 2. Explainability Global SHAP horizontal bar chart
     await navigateSidebar(page, 'xai');
     await main.getByRole('button', { name: 'SHAP (Global)' }).click();
     await main.getByRole('button', { name: 'Run Explanation' }).click();
-    const xaiCard = main.getByText(/Global TreeSHAP Drivers/i).locator('xpath=ancestor::div[contains(@class,"sx-card")][1]');
+    const xaiCard = main.getByText(/Global SHAP Drivers/i).locator('xpath=ancestor::div[contains(@class,"sx-card")][1]');
     await expect(xaiCard.locator('.recharts-bar-rectangle').first()).toBeVisible({ timeout: 60_000 });
     const xaiInfo = await hoverAndInspect(page, xaiCard.locator('.recharts-bar-rectangle').first());
     expect(xaiInfo.cursorFill).not.toBe('rgb(204, 204, 204)');

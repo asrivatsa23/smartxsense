@@ -456,10 +456,12 @@ export default function ReportsPage({ initialRunId = null } = {}) {
                   <div style={{ color: COLORS.primary, fontWeight: 800, fontSize: 11, letterSpacing: '0.06em', marginBottom: 6 }}>
                     EXECUTIVE FORECAST SUMMARY
                   </div>
-                  <div style={{ color: COLORS.text.primary, fontSize: 13, lineHeight: 1.6 }}>{detail.forecast_summary.summary}</div>
+                  <div style={{ color: COLORS.text.primary, fontSize: 13, lineHeight: 1.6 }}>
+                    {String(detail.forecast_summary.summary || '').replace(/Tree\s*-?\s*SHAP/gi, 'SHAP')}
+                  </div>
                   {detail.forecast_summary.interpretation && (
                     <div style={{ marginTop: 6, color: COLORS.text.secondary, fontSize: 12, lineHeight: 1.5 }}>
-                      {detail.forecast_summary.interpretation}
+                      {String(detail.forecast_summary.interpretation).replace(/Tree\s*-?\s*SHAP/gi, 'SHAP')}
                     </div>
                   )}
                   {detail.forecast_summary.insights?.length > 0 && (
@@ -467,7 +469,7 @@ export default function ReportsPage({ initialRunId = null } = {}) {
                       {detail.forecast_summary.insights.map((ins) => (
                         <div key={ins} style={{ display: 'flex', gap: 6, fontSize: 12, color: COLORS.text.secondary }}>
                           <span style={{ color: COLORS.primary }}>•</span>
-                          <span>{ins}</span>
+                          <span>{String(ins).replace(/Tree\s*-?\s*SHAP/gi, 'SHAP')}</span>
                         </div>
                       ))}
                     </div>

@@ -6,10 +6,10 @@ export const EXPLAINABLE_TREE_MODELS = ['random_forest', 'xgboost', 'trend_xgboo
 
 export const MODEL_PILL_OPTIONS = [
   { key: 'auto_select', label: 'Auto Select', title: 'Select best candidate by validation RMSE' },
-  { key: 'random_forest', label: 'Random Forest', title: 'Tree Ensemble (TreeSHAP supported)' },
-  { key: 'xgboost', label: 'XGBoost', title: 'Gradient Boosted Trees (TreeSHAP supported)' },
-  { key: 'trend_xgboost', label: 'Trend XGBoost', title: 'Piecewise Trend + Detrending (TreeSHAP supported)' },
-  { key: 'hybrid', label: 'Hybrid', title: 'Validation-weighted ensemble (TreeSHAP supported)' },
+  { key: 'random_forest', label: 'Random Forest', title: 'Tree Ensemble (SHAP supported)' },
+  { key: 'xgboost', label: 'XGBoost', title: 'Gradient Boosted Trees (SHAP supported)' },
+  { key: 'trend_xgboost', label: 'Trend XGBoost', title: 'Piecewise Trend + Detrending (SHAP supported)' },
+  { key: 'hybrid', label: 'Hybrid', title: 'Validation-weighted ensemble (SHAP supported)' },
   { key: 'arima', label: 'ARIMA', title: 'Statistical autoregressive baseline' },
   { key: 'sarima', label: 'SARIMA', title: 'Seasonal ARIMA baseline' },
   { key: 'lstm', label: 'LSTM', title: 'PyTorch Deep Sequence model' },

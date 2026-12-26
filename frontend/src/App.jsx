@@ -567,7 +567,7 @@ const ActivityPanel = ({ runs, healthState, loading, onRefresh, onClose, onSelec
 const HomePage = ({ setActive }) => {
   const features = [
     { icon: "◈", title: "Hybrid AI Models", desc: "Tree ensembles, deep sequence models, and statistical baselines validated consistently." },
-    { icon: "◎", title: "Explainable AI", desc: "TreeSHAP and LIME attributions reveal which demand drivers mattered most." },
+    { icon: "◎", title: "Explainable AI", desc: "SHAP and LIME attributions reveal which demand drivers mattered most." },
     { icon: "↗", title: "End-to-End Pipeline", desc: "Upload CSV/Excel data, validate schema, engineer features, and forecast locally." },
     { icon: "▤", title: "Audit-Ready Reports", desc: "Inspect held-out evaluations, benchmarks, and export clean PDF, CSV, and JSON." },
   ];
@@ -631,7 +631,7 @@ const HomePage = ({ setActive }) => {
         {[
           { label: "Domains", val: "Retail + Electricity" },
           { label: "Core Models", val: "RF · XGB · ARIMA · Hybrid" },
-          { label: "Explainability", val: "TreeSHAP + LIME" },
+          { label: "Explainability", val: "SHAP + LIME" },
           { label: "Workflow", val: "Upload → Forecast → Export" },
         ].map((item) => (
           <div key={item.label} className="sx-card" style={{ padding: "16px 18px" }}>

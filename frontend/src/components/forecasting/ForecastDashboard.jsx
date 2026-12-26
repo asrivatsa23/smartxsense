@@ -737,7 +737,7 @@ export default function ForecastDashboard({
     announce = false,
   ) => {
     if (!EXPLAINABLE_TREE_MODELS.includes(expModel)) {
-      const msg = `TreeSHAP explainability applies only to tree/hybrid models (${EXPLAINABLE_TREE_MODELS.join(', ')}).`;
+      const msg = `SHAP explainability applies only to tree/hybrid models (${EXPLAINABLE_TREE_MODELS.join(', ')}).`;
       setExplainError(msg);
       if (announce) showToast({ type: 'warning', message: msg });
       return;
@@ -1105,7 +1105,7 @@ export default function ForecastDashboard({
       num: '5',
       label: 'Explain',
       done: Boolean(explainData),
-      detail: isExplainableModel ? (explainData ? 'SHAP ready' : 'Pending') : 'Not TreeSHAP',
+      detail: isExplainableModel ? (explainData ? 'SHAP ready' : 'Pending') : 'Not SHAP',
     },
   ];
 

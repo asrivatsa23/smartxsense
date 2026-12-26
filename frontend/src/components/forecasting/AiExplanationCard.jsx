@@ -86,7 +86,7 @@ export default function AiExplanationCard({ forecastData }) {
                     ? summary.important_drivers.map(formatFeatureName).join(', ')
                     : (['random_forest', 'xgboost', 'trend_xgboost', 'hybrid'].includes((forecastData?.model || '').toLowerCase())
                       ? 'Historical demand signals & lag features'
-                      : 'TreeSHAP feature attribution is available for tree and hybrid models')}
+                      : 'SHAP feature attribution is available for tree and hybrid models')}
                 </div>
               </div>
 

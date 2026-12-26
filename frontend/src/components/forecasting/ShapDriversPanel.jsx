@@ -17,7 +17,7 @@ import {
 import { formatFeatureName, formatNumber } from './forecastFormatters';
 
 /**
- * Inline Explainable AI (TreeSHAP / Native feature importance) section inside Forecasting.
+ * Inline Explainable AI (SHAP / Native feature importance) section inside Forecasting.
  */
 export default function ShapDriversPanel({
   sectionExplainRef,
@@ -39,7 +39,7 @@ export default function ShapDriversPanel({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, flexWrap: 'wrap', gap: 10 }}>
         <div>
           <h3 style={{ fontSize: 16, fontWeight: 700, color: COLORS.text.primary, margin: 0, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <span>Top Forecast Drivers ({explainData?.is_native ? 'Model Feature Importance' : 'Explainable AI — TreeSHAP'})</span>
+            <span>Top Forecast Drivers ({explainData?.is_native ? 'Model Feature Importance' : 'Explainable AI — SHAP'})</span>
             <GlossaryTerm term="SHAP" />
           </h3>
           <p style={{ fontSize: 12, color: COLORS.text.secondary, margin: '2px 0 0' }}>
@@ -77,7 +77,7 @@ export default function ShapDriversPanel({
 
       {!isExplainableModel ? (
         <div style={{ padding: '18px', background: COLORS.bg.dark, borderRadius: 12, border: `1px solid ${COLORS.bg.border}`, color: COLORS.text.secondary, fontSize: 13, lineHeight: 1.55 }}>
-          TreeSHAP feature attribution applies to <strong style={{ color: COLORS.text.primary }}>Random Forest, XGBoost, Trend XGBoost, and Hybrid ensemble</strong> models. Sequence and statistical models (LSTM, CNN-LSTM, ARIMA, SARIMA, Naive baselines) do not expose TreeSHAP feature attributions; select a tree or hybrid model to inspect drivers.
+          SHAP feature attribution applies to <strong style={{ color: COLORS.text.primary }}>Random Forest, XGBoost, Trend XGBoost, and Hybrid ensemble</strong> models. Sequence and statistical models (LSTM, CNN-LSTM, ARIMA, SARIMA, Naive baselines) do not expose SHAP feature attributions; select a tree or hybrid model to inspect drivers.
         </div>
       ) : explainLoading ? (
         <CardSkeleton height={240} />

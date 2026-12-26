@@ -1,6 +1,12 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.5.0`.
+All notable milestone deliverables for SmartXSense through `v1.6.0`.
+
+## [1.6.0] — 2026-12-26
+
+### Calendar & Holiday Effects Removed (`PR #23`, `remove-calendar-effects`)
+- **Removed Calendar & Holiday Effects Feature:** Deleted `CalendarEffectsPanel.jsx`, `calendar_effects_service` (`POST /api/v1/forecasting/calendar-effects`), custom holiday calendar uploads (`POST /api/v1/datasets/<dataset_id>/holidays`), the `calendar_summary` AI spot (updating registered spots from `12` back to `11` across `llm_service.py`, `openapi_spec.py`, `README.md`, and `docs/HELP_BOT.md`), future holiday chart markers/chips, What-If toggle/dropdown input specs, and the `v1.3.0`/`v1.3.1` holiday tables (`us`, `custom`, 2028–2030) and season/distinct-day breakdown code (`calendar_features.py`, `future_forecasting.py`, `preprocessing_service.py`, `ml_service.py`).
+- **Pre-`v1.3.0` Feature Set & Backward Compatibility Preserved:** Restored feature engineering and future forecasting to the pre-`v1.3.0` feature set while preserving `feature_dir_lock` concurrency hardening, CSV upload/forecasting compatibility when source files include a `holiday` column, and clean loading of legacy saved run files containing `calendar_effects` / `calendar_region` / `upcoming_holidays` metadata.
 
 ## [1.5.0] — 2026-12-26
 

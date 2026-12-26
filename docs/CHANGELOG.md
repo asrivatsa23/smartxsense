@@ -1,6 +1,13 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.7.0`.
+All notable milestone deliverables for SmartXSense through `v1.7.1`.
+
+## [1.7.1] — 2026-12-26
+
+### Unified Domains Navigation (`PR #25`, `merge-domain-nav`)
+- **Single Sidebar `Domains` Item (`App.jsx`, `DomainsPage.jsx`, `domainNavHelpers.js`):** Replaced the separate `Retail` and `Electricity` sidebar navigation entries with one `Domains` item (`id: "domains"`, collapsed `title="Domains"` tooltip), keeping all ML models, API contracts, and forecast endpoints unchanged.
+- **Accessible `[ Retail | Electricity ]` Segmented Switch & Per-Domain State Preservation:** Added an accessible `role="tablist"` switch inside `DomainsPage.jsx` with `ArrowLeft`/`ArrowRight`/`Home`/`End` keyboard support, `localStorage` persistence (`smartxsense.domains.activeDomain` wrapped in `try/catch`), compact `390px` phone layout, and concurrent panel mounting (`display: block | none`) so switching domains preserves selected datasets, model choices, chart outputs, and in-flight forecast runs.
+- **Legacy Route Redirects, Deep Links, Docs & Verification:** Redirected legacy `retail` and `electricity` URLs (`?page=retail`, `?page=electricity`, `/retail`, `/electricity`, `/domains`) to `?page=domains&domain=retail|electricity`; updated deep links (`OverviewDashboard`, `DriftMonitoringPanel`, `HomePage`), Help Bot docs/synonyms (`README.md`, `RUN_ME.md`, `docs_retriever.py`), showcase screenshots, unit tests (`domainNavHelpers.test.js`), and Playwright specs (`domains-navigation.spec.js`).
 
 ## [1.7.0] — 2026-12-26
 

@@ -41,6 +41,7 @@ def filter_df_by_geography(
     df: pd.DataFrame,
     geo_filters: dict[str, Any] | None = None,
     location: str | None = None,
+    domain: str | None = None,
 ) -> tuple[pd.DataFrame, str]:
     """Filter dataframe according to a location string or cascading geographic filters.
     
@@ -59,7 +60,7 @@ def filter_df_by_geography(
                 valid_filters[k] = str(v).strip()
 
     if not clean_loc and not valid_filters:
-        geo_meta = get_geographic_hierarchy(df)
+        geo_meta = get_geographic_hierarchy(df, domain=domain)
         if geo_meta.get("has_geography") and geo_meta.get("dataset_format") == "wide_multiseries":
             geo_level = geo_meta.get("geographic_level", "state")
             if not geo_meta.get("allow_aggregate", True):
@@ -69,7 +70,7 @@ def filter_df_by_geography(
             return df, geo_meta.get("aggregate_label", f"All {geo_level.title()}s (Aggregate)")
         return df, "All Geographies"
 
-    geo_meta = get_geographic_hierarchy(df)
+    geo_meta = get_geographic_hierarchy(df, domain=domain)
     if not geo_meta["has_geography"]:
         raise DynamicPrepError("Location-specific forecasting is unavailable for this dataset (no location or geographic column found).", 400)
 
@@ -181,7 +182,7 @@ def prepare_dynamic_dataset(
     domain_clean = (domain or "retail").lower().strip()
 
     # Step 1: Geographic filtering
-    filtered_df, geo_label = filter_df_by_geography(df, geo_filters=geo_filters, location=location)
+    filtered_df, geo_label = filter_df_by_geography(df, geo_filters=geo_filters, location=location, domain=domain_clean)
     raw_row_count = len(filtered_df)
 
     if raw_row_count == 0:

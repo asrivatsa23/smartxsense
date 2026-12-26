@@ -176,7 +176,7 @@ export default function ForecastDashboard({
       setSelectedDatasetId(nextSelectedId || null);
       if (nextSelectedId) {
         loadDatasetProfile(nextSelectedId, targetDomain);
-        loadDatasetGeography(nextSelectedId, { country: '', state: '', district: '', region: '', city: '', location: '' });
+        loadDatasetGeography(nextSelectedId, { country: '', state: '', district: '', region: '', city: '', location: '' }, '', targetDomain);
       }
       return list;
     } catch (err) {
@@ -215,7 +215,7 @@ export default function ForecastDashboard({
     }
   };
 
-  const loadDatasetGeography = async (dsId = selectedDatasetId, filters = geoFilters, loc = selectedLocation) => {
+  const loadDatasetGeography = async (dsId = selectedDatasetId, filters = geoFilters, loc = selectedLocation, targetDomain = domain) => {
     if (!dsId) {
       setGeoMeta(null);
       return;
@@ -228,6 +228,7 @@ export default function ForecastDashboard({
         datasetId: dsId,
         geoFilters: filters,
         location: activeLoc || undefined,
+        domain: targetDomain,
       });
       setGeoMeta(res);
       return res;
@@ -499,6 +500,7 @@ export default function ForecastDashboard({
       const geoRes = await fetchDatasetGeography({
         datasetId: selectedId,
         geoFilters: {},
+        domain: targetDomain,
       });
       if (requestToken !== domainRequestToken.current) return;
       setGeoMeta(geoRes);
@@ -518,7 +520,7 @@ export default function ForecastDashboard({
           targetFilters = { ...targetFilters, location: targetLoc };
           setSelectedLocation(targetLoc);
           setGeoFilters(targetFilters);
-          const locGeo = await loadDatasetGeography(selectedId, targetFilters, targetLoc);
+          const locGeo = await loadDatasetGeography(selectedId, targetFilters, targetLoc, targetDomain);
           handleRunForecast(targetModel, targetDomain, undefined, false, targetFilters, targetLoc, locGeo, selectedId);
         }
       } else {

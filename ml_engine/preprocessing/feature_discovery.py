@@ -130,6 +130,237 @@ def _clean_name(name: Any) -> str:
     return re.sub(r"_+", "_", s)
 
 
+CALENDAR_FEATURE_KEYWORDS = {
+    "month", "day", "dayofweek", "day_of_week", "weekday", "weekend",
+    "is_weekend", "week", "quarter", "hour", "minute", "is_holiday",
+    "holiday", "holiday_flag", "festival_flag", "payday_week",
+}
+
+NON_GEO_BUSINESS_MEASURE_TOKENS = {
+    "sales", "qty", "quantity", "cogs", "cost", "revenue", "price", "profit",
+    "margin", "stores", "store", "selling", "products", "product", "sold",
+    "units", "demand", "load", "temp", "temperature", "humidity", "wind",
+    "pressure", "rainfall", "rain", "promo", "promotion", "discount", "offer",
+    "coupon", "holiday", "festival", "fee", "mrp", "rate", "tax", "spend",
+    "volume", "amount", "turnover", "orders", "order", "customers", "customer",
+    "inventory", "stock", "sku", "category", "channel", "items", "item", "count",
+    "basket", "transactions", "transaction", "day", "month", "year", "week",
+    "hour", "minute", "dayofweek", "day_of_week", "weekday", "weekend",
+    "is_weekend", "is_holiday", "is_promo", "date", "time", "timestamp",
+    "datetime", "unnamed", "index", "id", "row_id", "cpi", "wpi", "ewma",
+    "lag", "rolling", "mean", "std", "min", "max", "var", "diff",
+    "mw", "kwh", "mwh", "gw", "kw", "inr", "usd", "eur",
+}
+
+GEO_EXPLICIT_ROLE_TOKENS = {
+    "country", "nation", "state", "province", "prov", "district", "county",
+    "city", "town", "metro", "region", "location", "place", "zone",
+    "territory", "zipcode", "zip_code", "postal_code", "pincode", "pin_code",
+    "postcode", "substation", "feeder",
+}
+
+KNOWN_COUNTRIES = {
+    "india", "usa", "u_s_a", "united_states", "united_states_of_america",
+    "uk", "u_k", "united_kingdom", "great_britain", "canada", "australia",
+    "germany", "france", "japan", "china", "brazil", "mexico", "spain",
+    "italy", "netherlands", "singapore", "uae", "united_arab_emirates",
+    "saudi_arabia", "south_africa", "south_korea", "indonesia", "thailand",
+    "vietnam", "new_zealand", "switzerland", "norway", "sweden", "denmark",
+    "ireland", "belgium", "austria", "poland", "turkey", "malaysia",
+}
+
+KNOWN_STATES_PROVINCES = {
+    "delhi", "punjab", "haryana", "uttar_pradesh", "up", "rajasthan",
+    "gujarat", "maharashtra", "karnataka", "tamil_nadu", "kerala",
+    "andhra_pradesh", "telangana", "west_bengal", "bihar", "jharkhand",
+    "odisha", "orissa", "madhya_pradesh", "mp", "chhattisgarh", "assam",
+    "himachal_pradesh", "hp", "uttarakhand", "goa", "jammu_and_kashmir",
+    "jk", "chandigarh", "puducherry", "pondicherry", "ladakh", "sikkim",
+    "tripura", "meghalaya", "manipur", "mizoram", "nagaland",
+    "arunachal_pradesh", "dnh", "dd",
+    "california", "texas", "florida", "new_york", "illinois", "pennsylvania",
+    "ohio", "georgia", "north_carolina", "michigan", "washington", "oregon",
+    "virginia", "arizona", "massachusetts", "colorado", "nevada", "new_jersey",
+    "ontario", "quebec", "alberta", "british_columbia", "manitoba",
+    "scotland", "wales", "england", "northern_ireland", "bavaria", "nrw",
+    "victoria", "queensland", "new_south_wales", "western_australia",
+}
+
+KNOWN_CITIES = {
+    "mumbai", "new_delhi", "bangalore", "bengaluru", "hyderabad", "ahmedabad",
+    "chennai", "kolkata", "pune", "jaipur", "surat", "lucknow", "kanpur",
+    "nagpur", "indore", "thane", "bhopal", "visakhapatnam", "patna",
+    "vadodara", "ghaziabad", "ludhiana", "agra", "nashik", "faridabad",
+    "meerut", "rajkot", "varanasi", "srinagar", "aurangabad", "dhanbad",
+    "amritsar", "prayagraj", "allahabad", "ranchi", "coimbatore", "jabalpur",
+    "gwalior", "vijayawada", "jodhpur", "madurai", "raipur", "kota",
+    "guwahati", "mysuru", "mysore", "hubballi", "hubli", "noida", "gurgaon",
+    "gurugram", "kochi", "thiruvananthapuram",
+    "london", "manchester", "birmingham", "liverpool", "leeds", "edinburgh",
+    "glasgow", "chicago", "houston", "seattle", "boston", "san_francisco",
+    "los_angeles", "miami", "atlanta", "dallas", "denver", "toronto",
+    "vancouver", "montreal", "sydney", "melbourne", "brisbane", "tokyo",
+    "osaka", "paris", "berlin", "munich", "dubai", "abu_dhabi",
+}
+
+KNOWN_REGIONS = {
+    "northern_region", "western_region", "southern_region", "eastern_region",
+    "north_eastern_region", "nr", "wr", "sr", "er", "ner",
+    "north_zone", "south_zone", "east_zone", "west_zone", "central_zone",
+    "northeast", "northwest", "southeast", "southwest", "midwest",
+}
+
+KNOWN_GEOGRAPHIC_PLACES = KNOWN_COUNTRIES | KNOWN_STATES_PROVINCES | KNOWN_CITIES | KNOWN_REGIONS
+SHORT_EXACT_ONLY_PLACES = {"up", "mp", "hp", "jk", "uk", "nr", "wr", "sr", "er", "dd", "usa"}
+
+
+def matches_token_keywords(clean_name: str, keywords: set[str] | tuple[str, ...] | list[str]) -> bool:
+    """Match whole column names or underscore-delimited tokens cleanly without substring misfires."""
+    if not clean_name:
+        return False
+    clean_no_sep = clean_name.replace("_", "")
+    tokens = clean_name.split("_")
+    kw_set = {str(k).lower() for k in keywords}
+    if clean_name in kw_set or any(clean_no_sep == k.replace("_", "") for k in kw_set):
+        return True
+    for kw in kw_set:
+        if len(kw) < 3:
+            if kw in tokens:
+                return True
+            continue
+        if kw in tokens:
+            return True
+        if "_" in kw and (clean_name == kw or clean_name.startswith(f"{kw}_") or clean_name.endswith(f"_{kw}") or f"_{kw}_" in clean_name):
+            return True
+    return False
+
+
+def classify_place_name(name: Any) -> str | None:
+    """Return 'country' | 'state' | 'city' | 'region' if *name* matches a curated real place, else None."""
+    clean = _clean_name(name)
+    if not clean:
+        return None
+    if clean in KNOWN_COUNTRIES:
+        return "country"
+    if clean in KNOWN_STATES_PROVINCES:
+        return "state"
+    if clean in KNOWN_CITIES:
+        return "city"
+    if clean in KNOWN_REGIONS:
+        return "region"
+    return None
+
+
+def is_business_measure_or_driver(
+    col_name: Any,
+    target_cols: set[str] | None = None,
+) -> bool:
+    """Return True if column name represents a numeric measure, target, calendar, or driver metric rather than a place."""
+    col_str = str(col_name)
+    if target_cols and col_str in target_cols:
+        return True
+    clean = _clean_name(col_str)
+    if not clean:
+        return True
+
+    tokens = set(clean.split("_"))
+    has_measure_token = bool(tokens & NON_GEO_BUSINESS_MEASURE_TOKENS) or (clean in NON_GEO_BUSINESS_MEASURE_TOKENS)
+    if not has_measure_token:
+        return False
+
+    # Allow genuine geographic columns such as 'store_city', 'store_location', 'postal_code', 'zip_code',
+    # OR wide geo series with unit suffixes ('Region_A_MW', 'Delhi_MW') as long as they do not contain
+    # core sales/cogs/count measure words.
+    measure_disqualifiers = {
+        "sales", "qty", "quantity", "cogs", "cost", "revenue", "price", "profit",
+        "margin", "selling", "products", "product", "sold", "units", "demand",
+        "load", "temp", "temperature", "humidity", "wind", "pressure", "rainfall",
+        "rain", "promo", "promotion", "discount", "offer", "coupon", "holiday",
+        "festival", "fee", "mrp", "rate", "tax", "spend", "volume", "amount",
+        "turnover", "orders", "order", "customers", "customer", "inventory",
+        "stock", "sku", "category", "channel", "items", "item", "count",
+        "basket", "transactions", "transaction", "day", "month", "year", "week",
+        "hour", "minute", "dayofweek", "weekday", "weekend", "date", "time",
+        "timestamp", "datetime", "unnamed", "index", "cpi", "wpi", "ewma",
+        "lag", "rolling", "mean", "std", "min", "max", "var", "diff",
+    }
+    if tokens & measure_disqualifiers:
+        return True
+    if tokens & GEO_EXPLICIT_ROLE_TOKENS:
+        return False
+    # Check stripped trailing unit suffixes (_mw, _kwh, _mwh, _gw) on real place names like Delhi_MW
+    unit_stripped = re.sub(r"_(mw|kwh|mwh|gw|kw|inr|usd|eur)$", "", clean)
+    if unit_stripped != clean and classify_place_name(unit_stripped) is not None:
+        return False
+    return True
+
+
+def is_genuine_wide_geo_column(col_name: Any, domain: str = "electricity") -> tuple[bool, str]:
+    """Return (is_geographic, level) only for genuine place names or explicit geo-hierarchy columns."""
+    clean = _clean_name(col_name)
+    if not clean or is_business_measure_or_driver(col_name):
+        return False, "none"
+
+    unit_stripped = re.sub(r"_(mw|kwh|mwh|gw|kw|inr|usd|eur)$", "", clean)
+    place_lvl = classify_place_name(unit_stripped) or classify_place_name(clean)
+    if place_lvl:
+        return True, place_lvl
+
+    tokens = set(unit_stripped.split("_"))
+    if tokens & {"country", "nation"}:
+        return True, "country"
+    if tokens & {"state", "province", "prov"}:
+        return True, "state"
+    if tokens & {"district", "county"}:
+        return True, "district"
+    if tokens & {"city", "town", "metro"}:
+        return True, "city"
+    if tokens & {"region", "zone", "territory"}:
+        return True, "region"
+    if tokens & {"substation", "feeder"}:
+        return True, "region"
+
+    # Unambiguous place-name suffixes for purely alphabetic words >= 6 chars
+    if re.fullmatch(r"[a-z]{6,}", unit_stripped):
+        for suffix, lvl in (
+            ("stan", "country"),
+            ("land", "country"),
+            ("shire", "state"),
+            ("burg", "city"),
+            ("ville", "city"),
+            ("pur", "city"),
+            ("nagar", "city"),
+            ("garh", "city"),
+            ("bad", "city"),
+        ):
+            if unit_stripped.endswith(suffix):
+                return True, lvl
+
+    return False, "none"
+
+
+def pluralize_geo_level(level: str | None) -> str:
+    """Properly pluralize a geographic level label (e.g. city -> Cities, state -> States)."""
+    low = str(level or "state").strip().lower()
+    mapping = {
+        "country": "Countries",
+        "state": "States",
+        "province": "Provinces",
+        "district": "Districts",
+        "region": "Regions",
+        "city": "Cities",
+        "territory": "Territories",
+        "county": "Counties",
+        "zone": "Zones",
+        "location": "Locations",
+        "place": "Places",
+    }
+    if low in mapping:
+        return mapping[low]
+    clean = low.replace("_", " ").title()
+    return f"{clean}s"
+
+
 def detect_target_unit(
     col_name: str | None,
     domain: str = "retail",
@@ -170,8 +401,8 @@ def detect_target_unit(
         if any(m in clean for m in ("_gw", "gw_", "in_gw")) or any(p in raw_lower for p in ("(gw)", "[gw]", " gw")):
             return "GW", "source_metadata", "Demand (GW)"
 
-        # Default for electricity when unit is unverified in source column name
-        return "Unspecified in source", "unspecified", "Electricity Demand (unit unspecified)"
+        # Default when unit is unverified in source column name
+        return "Unspecified in source", "unspecified", "Unit not specified"
 
     if clean_dom == "retail":
         if any(m in clean for m in ("_inr", "inr_", "price_inr", "sales_inr", "revenue_inr")) or any(p in raw_lower for p in ("(inr)", "[inr]", " inr", "₹", "rs")):
@@ -183,7 +414,7 @@ def detect_target_unit(
         if any(m in clean for m in ("units_sold", "quantity", "qty", "item_count", "sales_units")):
             return "units", "source_metadata", "Quantity (units)"
 
-        return "Unspecified in source", "unspecified", "Retail Sales (unit unspecified)"
+        return "Unspecified in source", "unspecified", "Unit not specified"
 
 
 # ---------------------------------------------------------------------------
@@ -518,6 +749,10 @@ def detect_candidate_timestamps(
         if clean in PERSONAL_DATE_KEYWORDS or any(kw in clean for kw in PERSONAL_DATE_KEYWORDS):
             continue
 
+        # Integer calendar indicators (e.g. Month=1..12, DayOfWeek=0..6, IsWeekend=0/1) are NOT timestamps
+        if clean in CALENDAR_FEATURE_KEYWORDS and prof.is_numeric and prof.unique_count <= 31:
+            continue
+
         score = 0.0
         reason_parts = []
 
@@ -603,13 +838,17 @@ def detect_candidate_targets(
         if prof.missing_ratio > 0.50:
             continue
 
+        # Calendar/flag features and weather/shop-count predictors are not forecasting targets
+        if clean in CALENDAR_FEATURE_KEYWORDS:
+            continue
+
         score = 0.25
         reason_parts = [f"Numeric column with positive variance (var={prof.numeric_variance:.2f})"]
 
-        # Check keyword matches
+        # Check token/word-boundary keyword matches (never bare inner substrings)
         exact_kw = any(clean == kw or clean_no_sep == kw.replace("_", "") for kw in target_kws)
         regex_kw = bool(target_regex.search(clean))
-        sub_kw = any(kw in clean for kw in target_kws if len(kw) >= 3)
+        sub_kw = matches_token_keywords(clean, target_kws)
 
         if exact_kw:
             score += 0.65
@@ -619,7 +858,17 @@ def detect_candidate_targets(
             reason_parts.append(f"Regex pattern matched {domain_clean} demand/sales unit")
         elif sub_kw:
             score += 0.35
-            reason_parts.append(f"Matched substring {domain_clean} target keyword")
+            reason_parts.append(f"Matched token {domain_clean} target keyword")
+
+        # Non-target business/driver covariates (e.g. Cogs, Stores_Selling, Products_Sold, Promo, Weather)
+        non_target_measure_tokens = {
+            "cogs", "stores", "selling", "products", "promo", "promotion", "discount",
+            "offer", "coupon", "temp", "temperature", "humidity", "wind", "pressure",
+            "rainfall", "rain", "tax",
+        }
+        if set(clean.split("_")) & non_target_measure_tokens and not exact_kw:
+            score -= 0.35
+            reason_parts.append("Identified as business covariate / driver rather than primary demand target")
 
         # Domain-specific bonuses
         if domain_clean == "electricity":
@@ -707,65 +956,50 @@ def detect_wide_geographic_series(
     profiles: dict[str, ColumnProfile],
     time_col: str | None,
     domain: str = "electricity",
+    has_identified_target: bool = False,
 ) -> dict[str, Any]:
-    """Detect independent geographic time series formatted as separate numeric columns.
+    """Detect independent geographic time series formatted as separate numeric place columns.
 
     Guarantees:
-    - Never hardcodes specific countries, states, or location lists.
-    - Excludes index columns (e.g. 'Unnamed: 0', auto-increment integers) and time columns.
-    - Excludes non-geographic metrics (temperature, price, promo, holiday, identifiers).
-    - Detects parent-level totals (via name keyword or mathematical scale check where column mean approx sum of child means) to prevent double-counting.
-    - Validates unit and scale compatibility across component series.
-    - Transparently measures missingness and reports coverage percentage.
+    - If a primary non-geographic target column has already been identified, never runs on remaining numeric columns.
+    - Excludes index columns, time columns, calendar flags, and business/weather measures
+      (sales, qty, cogs, cost, revenue, price, profit, stores, products, units, promo, temp, etc.).
+    - Requires real place names or explicit geographic level markers (never classifies columns merely by Title Case).
+    - Detects parent-level totals to prevent double-counting and validates unit/scale compatibility.
     """
-    n_rows = len(df)
-    if n_rows < 5 or len(df.columns) < 3:
-        return {
-            "is_multiseries": False,
-            "dataset_format": "tabular_single",
-            "geographic_level": None,
-            "parent_level": None,
-            "component_series": [],
-            "parent_totals": [],
-            "excluded_series": {},
-            "coverage_meta": {},
-            "allow_aggregate": False,
-        }
+    clean_dom = (domain or "electricity").lower().strip()
+    default_unit_label = "Unit not specified"
+
+    empty_res = {
+        "is_multiseries": False,
+        "dataset_format": "tabular_single",
+        "geographic_level": None,
+        "parent_level": None,
+        "component_series": [],
+        "parent_totals": [],
+        "excluded_series": {},
+        "coverage_meta": {},
+        "allow_aggregate": False,
+        "unit": "Unspecified in source",
+        "unit_source": "unspecified",
+        "unit_label": default_unit_label,
+    }
+
+    if has_identified_target or len(df) < 5 or len(df.columns) < 3:
+        return empty_res
 
     # If the dataset contains row-based non-numeric geographic columns (e.g. City, State, Country),
     # it is row-based and must not be treated as wide-multiseries.
+    from .intelligence import detect_geographic_columns
     row_geo_cols = [
-        c for c in df.columns
-        if not pd.api.types.is_numeric_dtype(df[c])
-        and (
-            any(_clean_name(c) == kw for kw in GEOGRAPHIC_KEYWORDS)
-            or any(kw in _clean_name(c) for kw in ("country", "state", "city", "region", "district", "location", "zone"))
-        )
+        c for c in detect_geographic_columns(df)
+        if c in df.columns and not pd.api.types.is_numeric_dtype(df[c])
     ]
     if row_geo_cols:
-        return {
-            "is_multiseries": False,
-            "dataset_format": "tabular_single",
-            "geographic_level": None,
-            "parent_level": None,
-            "component_series": [],
-            "parent_totals": [],
-            "excluded_series": {},
-            "coverage_meta": {},
-            "allow_aggregate": False,
-        }
+        return empty_res
 
     excluded_info: dict[str, str] = {}
     candidate_cols: list[str] = []
-
-    NON_GEO_KEYWORDS = {
-        "temp", "temperature", "humidity", "wind", "pressure", "rainfall", "rain",
-        "price", "cost", "fee", "mrp", "rate", "holiday", "promo", "discount",
-        "order_id", "customer_id", "sku", "code", "index", "row_id", "unnamed",
-        "cpi", "ewma", "lag", "rolling", "mean", "std", "min", "max", "var", "diff",
-        "sales", "revenue", "demand", "quantity", "qty", "count", "day", "month",
-        "year", "week", "hour", "minute", "dayofweek", "weekday", "weekend", "is_weekend"
-    }
 
     for col_str, prof in profiles.items():
         if col_str == time_col:
@@ -800,32 +1034,24 @@ def detect_wide_geographic_series(
             excluded_info[col_str] = "Constant column with zero variance"
             continue
 
-        # 3. Exclude non-geographic metrics
-        is_non_geo = any(clean == k or clean.startswith(f"{k}_") or clean.endswith(f"_{k}") for k in NON_GEO_KEYWORDS)
-        if is_non_geo:
-            excluded_info[col_str] = "Non-geographic physical metric / parameter"
+        # 3. Exclude canonical demand targets
+        if clean in {"demand_mw", "load_mw", "grid_load_mw", "hourly_demand_met_mw"}:
+            excluded_info[col_str] = "Non-geographic primary target column"
             continue
 
-        # 4. Canonical target name in already formatted tabular single datasets
-        if domain == "electricity" and clean in {"demand_mw", "load_mw", "grid_load_mw"}:
+        # 4. Exclude business measures, cost/count columns, weather, promo, and calendar features
+        TOTAL_KWS = {"total", "sum", "all", "overall", "aggregate", "national", "grand_total", "all_india", "us_total", "world_total"}
+        is_total_kw = clean in TOTAL_KWS or clean.startswith("total_") or clean.endswith("_total")
+        if not is_total_kw and is_business_measure_or_driver(col_str):
+            excluded_info[col_str] = "Non-geographic business measure / driver column"
             continue
 
         candidate_cols.append(col_str)
 
     if len(candidate_cols) < 2:
-        return {
-            "is_multiseries": False,
-            "dataset_format": "tabular_single",
-            "geographic_level": None,
-            "parent_level": None,
-            "component_series": [],
-            "parent_totals": [],
-            "excluded_series": excluded_info,
-            "coverage_meta": {},
-            "allow_aggregate": False,
-        }
+        return {**empty_res, "excluded_series": excluded_info}
 
-    # Classify candidate columns via LLM routing / deterministic fallback
+    # Verify via curated place lists + explicit geo markers (and optional LLM refinement, gated on non-measure cols)
     llm_map: dict[str, dict[str, Any]] = {}
     try:
         from backend.app.services.llm_service import classify_geographic_columns_llm
@@ -846,28 +1072,30 @@ def detect_wide_geographic_series(
 
     for col in candidate_cols:
         clean = _clean_name(col)
-        meta = llm_map.get(col, {})
-        is_geo = meta.get("is_geographic", True)
-        geo_level = meta.get("geographic_level", "state")
-
-        # Check total / aggregate keywords
         is_total_kw = clean in TOTAL_KWS or clean.startswith("total_") or clean.endswith("_total")
-        if is_total_kw or geo_level == "aggregate_total":
+        meta = llm_map.get(col, {})
+
+        if is_total_kw or meta.get("geographic_level") == "aggregate_total":
             parent_totals.append(col)
             excluded_info[col] = "Parent aggregate total column (excluded from child summation to prevent double-counting)"
             continue
 
+        genuine_geo, genuine_lvl = is_genuine_wide_geo_column(col, domain=clean_dom)
+        llm_geo = bool(meta.get("is_geographic", False)) and meta.get("method") == "llm_semantic"
+        is_geo = genuine_geo or (llm_geo and not is_business_measure_or_driver(col))
+
         if not is_geo:
-            excluded_info[col] = "Classified as non-geographic parameter"
+            excluded_info[col] = "Column name is not a recognized geographic place or region series"
             continue
 
+        geo_level = meta.get("geographic_level") if genuine_geo and meta.get("geographic_level") in ("country", "state", "province", "district", "region", "city") else genuine_lvl
+        if not geo_level or geo_level == "none":
+            geo_level = "state"
+
         geo_units.append(col)
-        if geo_level and geo_level not in ("none", "aggregate_total"):
-            detected_levels.append(geo_level)
+        detected_levels.append(geo_level)
 
     # Scale check for parent-level totals:
-    # If a column's mean is approximately equal to the sum of the means of the other candidate series (+- 15%),
-    # it is a pre-aggregated total!
     sum_child_means = sum(means[c] for c in geo_units)
     verified_children: list[str] = []
     for c in geo_units:
@@ -881,19 +1109,10 @@ def detect_wide_geographic_series(
 
     if len(verified_children) < 2:
         return {
-            "is_multiseries": False,
-            "dataset_format": "tabular_single",
-            "geographic_level": None,
-            "parent_level": None,
-            "component_series": [],
+            **empty_res,
             "parent_totals": parent_totals,
             "excluded_series": excluded_info,
-            "coverage_meta": {},
-            "allow_aggregate": False,
             "aggregation_disabled_reason": "Fewer than 2 independent geographic series detected",
-            "unit": "Unspecified in source",
-            "unit_source": "unspecified",
-            "unit_label": "Electricity Demand (unit unspecified)" if domain == "electricity" else "Sales / Quantity (unit unspecified)",
         }
 
     # Unit compatibility check across child series
@@ -901,24 +1120,23 @@ def detect_wide_geographic_series(
     aggregation_disabled_reason = ""
     dataset_unit = "Unspecified in source"
     dataset_unit_source = "unspecified"
-    dataset_unit_label = "Electricity Demand (unit unspecified)" if domain == "electricity" else "Sales / Quantity (unit unspecified)"
+    dataset_unit_label = default_unit_label
 
     child_units = {}
     verified_unit_names = set()
     for c in verified_children:
-        u, u_src, u_lbl = detect_target_unit(c, domain=domain)
+        u, u_src, u_lbl = detect_target_unit(c, domain=clean_dom)
         child_units[c] = (u, u_src, u_lbl)
         if u_src in ("source_metadata", "user_confirmed"):
             verified_unit_names.add(u)
 
     if len(verified_unit_names) > 1:
-        # Incompatible verified units across candidate series
         allow_aggregate = False
         aggregation_disabled_reason = f"Conflicting measurement units ({', '.join(sorted(verified_unit_names))}) detected across series. Incompatible units cannot be summed."
     elif len(verified_unit_names) == 1:
         dataset_unit = next(iter(verified_unit_names))
         dataset_unit_source = "source_metadata"
-        dataset_unit_label = f"Demand ({dataset_unit})" if domain == "electricity" else f"Sales ({dataset_unit})"
+        dataset_unit_label = f"Demand ({dataset_unit})" if clean_dom == "electricity" else f"Sales ({dataset_unit})"
 
     # Scale compatibility check across child series
     valid_means = [means[c] for c in verified_children if means[c] > 0]
@@ -934,7 +1152,7 @@ def detect_wide_geographic_series(
         from collections import Counter
         primary_level = Counter(detected_levels).most_common(1)[0][0]
 
-    parent_level = "country" if primary_level in ("state", "province") else ("state" if primary_level == "city" else "national")
+    parent_level = "world" if primary_level == "country" else ("country" if primary_level in ("state", "province") else ("state" if primary_level == "city" else "national"))
 
     # Coverage metrics
     total_cells = len(df) * len(verified_children)
@@ -1045,14 +1263,35 @@ def discover_features_and_resolve_schema(
     ambiguous_targets: list[str] = []
 
     canonical_target = CANONICAL_TARGETS.get(domain_clean, "target")
+    default_unit_label = "Electricity Demand (unit unspecified)" if domain_clean == "electricity" else "Retail Sales (unit unspecified)"
 
-    # Inspect for wide-format geographic multi-series
-    wide_geo_meta = detect_wide_geographic_series(df, profiles, selected_time, domain=domain_clean)
+    # Only run wide-geography detection when no primary non-geographic target column has been identified
+    is_special_agg_explicit = bool(
+        explicit_target in ("__aggregate__", "aggregate")
+        or (explicit_target and str(explicit_target).strip().endswith("(Aggregate)"))
+    )
+    if explicit_target and explicit_target in original_cols:
+        has_non_geo_target = not is_genuine_wide_geo_column(explicit_target, domain=domain_clean)[0]
+    elif is_special_agg_explicit:
+        has_non_geo_target = False
+    else:
+        has_non_geo_target = any(
+            not is_genuine_wide_geo_column(c_name, domain=domain_clean)[0]
+            for c_name, _, _ in target_candidates
+        )
+
+    wide_geo_meta = detect_wide_geographic_series(
+        df,
+        profiles,
+        selected_time,
+        domain=domain_clean,
+        has_identified_target=has_non_geo_target,
+    )
     allow_aggregate = True
     aggregation_disabled_reason = ""
     unit = "Unspecified in source"
     unit_source = "unspecified"
-    unit_label = "Electricity Demand (unit unspecified)" if domain_clean == "electricity" else "Sales / Quantity (unit unspecified)"
+    unit_label = default_unit_label
 
     if wide_geo_meta["is_multiseries"]:
         is_multiseries = True
@@ -1067,9 +1306,9 @@ def discover_features_and_resolve_schema(
         aggregation_disabled_reason = wide_geo_meta.get("aggregation_disabled_reason", "")
         unit = wide_geo_meta.get("unit", "Unspecified in source")
         unit_source = wide_geo_meta.get("unit_source", "unspecified")
-        unit_label = wide_geo_meta.get("unit_label", "Electricity Demand (unit unspecified)")
+        unit_label = wide_geo_meta.get("unit_label", default_unit_label)
 
-    aggregate_label = f"All {str(geographic_level or 'state').replace('_', ' ').title()}s (Aggregate)"
+    aggregate_label = f"All {pluralize_geo_level(geographic_level or 'state')} (Aggregate)"
 
     if explicit_target and explicit_target in original_cols:
         # User explicit selection takes absolute precedence
@@ -1182,6 +1421,8 @@ def discover_features_and_resolve_schema(
     excluded_reasons: dict[str, str] = {}
 
     leakage_set = LEAKAGE_COLUMNS.get(domain_clean, set())
+    from .intelligence import detect_geographic_columns
+    detected_geo_set = set(detect_geographic_columns(df))
 
     for col_str, prof in profiles.items():
         clean = prof.clean_name
@@ -1222,11 +1463,8 @@ def discover_features_and_resolve_schema(
             column_roles[col_str] = "excluded_constant"
             continue
 
-        # 6. Geographic Columns
-        is_geo = any(clean == kw or clean_no_sep == kw.replace("_", "") for kw in GEOGRAPHIC_KEYWORDS) or any(
-            kw in clean for kw in ("country", "state", "city", "region", "district", "location", "zone")
-        )
-        if is_geo:
+        # 6. Geographic Columns (aligned with token/value-aware detection; never numeric business measures)
+        if col_str in detected_geo_set and not is_business_measure_or_driver(col_str):
             geographic_cols.append(col_str)
             column_roles[col_str] = "geographic"
             # Map common geographic names to canonical equivalents
@@ -1236,6 +1474,9 @@ def discover_features_and_resolve_schema(
             elif clean in {"state", "province", "state_name"} and "state" not in canonical_mapping.values():
                 canonical_mapping[col_str] = "state"
                 reverse_mapping["state"] = col_str
+            elif clean in {"country", "country_name", "nation"} and "country" not in canonical_mapping.values():
+                canonical_mapping[col_str] = "country"
+                reverse_mapping["country"] = col_str
             elif clean in {"region", "zone", "territory"} and "region" not in canonical_mapping.values():
                 canonical_mapping[col_str] = "region"
                 reverse_mapping["region"] = col_str

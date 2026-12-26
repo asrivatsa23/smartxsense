@@ -71,7 +71,7 @@ export default function DomainsPage({
       >
         <div style={{ minWidth: 0, flex: '1 1 240px' }}>
           <div style={{ fontSize: 11, fontWeight: 800, color: COLORS.primary, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-            Domains Workspace
+            Forecast Workspace
           </div>
           <p style={{ margin: '4px 0 0', fontSize: 12.5, color: COLORS.text.secondary, lineHeight: 1.4 }}>
             {activeMeta.subtitle} — switch freely without losing active datasets or in-flight runs.
@@ -81,7 +81,7 @@ export default function DomainsPage({
         <div
           className="sx-segmented"
           role="tablist"
-          aria-label="Domains switcher"
+          aria-label="Forecast domain switcher"
           data-testid="domains-switcher"
           style={{ flexShrink: 0 }}
         >

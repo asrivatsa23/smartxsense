@@ -17,7 +17,7 @@ test('Validate missing-column audit and forecast pipeline on date+target CSV', a
   await page.goto('/');
 
   const main = page.getByRole('main');
-  await navigateSidebar(page, 'domains');
+  await navigateSidebar(page, 'forecast');
   await expect(main.getByLabel('Upload dataset file')).toBeVisible({ timeout: 60_000 });
 
   // 1. Validate a CSV missing numeric target -> structured audit shows missing required columns without crashing

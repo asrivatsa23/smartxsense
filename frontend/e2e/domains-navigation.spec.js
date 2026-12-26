@@ -13,35 +13,46 @@ test.afterEach(async ({ page }) => {
   activeGuards = null;
 });
 
-test('Merged Domains navigation: single sidebar item, switch persistence, legacy URL redirects, keyboard nav, and uninterrupted per-domain state', async ({ page }) => {
+test('Merged Forecast navigation: single sidebar item, switch persistence, legacy URL redirects, keyboard nav, and uninterrupted per-domain state', async ({ page }) => {
   const guards = attachErrorGuards(page);
   activeGuards = guards;
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto('/');
 
-  // 1. Sidebar shows ONE "Domains" item and ZERO separate "Retail" or "Electricity" sidebar items (expanded + collapsed)
+  // 1. Sidebar shows ONE "Forecast" item and ZERO "Domains", "Forecasts", "Retail", or "Electricity" sidebar items
   const nav = page.getByRole('navigation');
-  await expect(nav.locator('button[data-nav-id="domains"]')).toHaveCount(1);
+  await expect(nav.locator('button[data-nav-id="forecast"]')).toHaveCount(1);
+  await expect(nav.locator('button[data-nav-id="domains"]')).toHaveCount(0);
   await expect(nav.locator('button[data-nav-id="retail"]')).toHaveCount(0);
   await expect(nav.locator('button[data-nav-id="electricity"]')).toHaveCount(0);
-  await expect(nav.getByRole('button', { name: 'Domains' })).toBeVisible();
+  await expect(nav.getByRole('button', { name: 'Forecast', exact: true })).toBeVisible();
+  await expect(nav.getByRole('button', { name: 'Domains' })).toHaveCount(0);
+  await expect(nav.getByRole('button', { name: 'Forecasts' })).toHaveCount(0);
 
   await page.getByRole('button', { name: 'Collapse sidebar' }).click();
-  await expect(nav.locator('button[data-nav-id="domains"]')).toHaveAttribute('title', 'Domains');
+  await expect(nav.locator('button[data-nav-id="forecast"]')).toHaveAttribute('title', 'Forecast');
   await page.getByRole('button', { name: 'Expand sidebar' }).click();
 
-  // 2. Old routes redirect cleanly to Domains with the matching domain selected
-  await page.goto('/?page=electricity');
-  await expect(page).toHaveURL(/page=domains/);
-  await expect(page).toHaveURL(/domain=electricity/);
+  // 2. Old & legacy routes redirect cleanly to Forecast (?page=forecast) with the matching domain selected
   const main = page.getByRole('main');
-  await expect(main.getByRole('tab', { name: /Electricity/i })).toHaveAttribute('aria-selected', 'true');
-  await expect(nav.locator('button[data-nav-id="domains"]')).toHaveAttribute('aria-current', 'page');
-
-  await page.goto('/retail');
-  await expect(page).toHaveURL(/page=domains/);
-  await expect(page).toHaveURL(/domain=retail/);
-  await expect(main.getByRole('tab', { name: /Retail/i })).toHaveAttribute('aria-selected', 'true');
+  for (const check of [
+    { url: '/?page=electricity', dom: 'electricity', tab: /Electricity/i },
+    { url: '/retail', dom: 'retail', tab: /Retail/i },
+    { url: '/electricity', dom: 'electricity', tab: /Electricity/i },
+    { url: '/?page=domains&domain=electricity', dom: 'electricity', tab: /Electricity/i },
+    { url: '/domains', dom: 'retail', tab: /Retail/i },
+    { url: '/forecast', dom: 'retail', tab: /Retail/i },
+    { url: '/?page=forecast&domain=electricity', dom: 'electricity', tab: /Electricity/i },
+  ]) {
+    if (check.url === '/domains' || check.url === '/forecast') {
+      await page.evaluate(() => window.localStorage.setItem('smartxsense.domains.activeDomain', 'retail'));
+    }
+    await page.goto(check.url);
+    await expect(page).toHaveURL(/page=forecast/);
+    await expect(page).toHaveURL(new RegExp(`domain=${check.dom}`));
+    await expect(main.getByRole('tab', { name: check.tab })).toHaveAttribute('aria-selected', 'true');
+    await expect(nav.locator('button[data-nav-id="forecast"]')).toHaveAttribute('aria-current', 'page');
+  }
 
   // 3. Keyboard accessibility (ArrowRight / ArrowLeft) + localStorage persistence across reload
   const switcher = main.getByTestId('domains-switcher');
@@ -53,13 +64,13 @@ test('Merged Domains navigation: single sidebar item, switch persistence, legacy
   await expect(elecTab).toBeFocused();
   await expect(page).toHaveURL(/domain=electricity/);
 
-  // Navigate to Dashboard, then click sidebar "Domains" -> remembers Electricity
+  // Navigate to Dashboard, then click sidebar "Forecast" -> remembers Electricity
   await navigateSidebar(page, 'dashboard');
-  await navigateSidebar(page, 'domains');
+  await navigateSidebar(page, 'forecast');
   await expect(elecTab).toHaveAttribute('aria-selected', 'true');
 
   // Full page reload without explicit &domain= still remembers Electricity
-  await page.goto('/?page=domains');
+  await page.goto('/?page=forecast');
   await expect(main.getByRole('tab', { name: /Electricity/i })).toHaveAttribute('aria-selected', 'true');
 
   // Switch back to Retail via ArrowLeft
@@ -67,9 +78,13 @@ test('Merged Domains navigation: single sidebar item, switch persistence, legacy
   await page.keyboard.press('ArrowLeft');
   await expect(retailTab).toHaveAttribute('aria-selected', 'true');
 
-  // 4. Deep links from Home ("Open Domains") & Dashboard ("Start a forecast →") land on Domains
+  // 4. Deep links from Home ("Open Forecast" + FORECAST card) & Dashboard ("Start a forecast →") land on Forecast
   await navigateSidebar(page, 'home');
-  await main.getByRole('button', { name: 'Open Domains' }).click();
+  const homeForecastCard = main.locator('.sx-kpi-grid .sx-card').filter({ hasText: 'Retail + Electricity' });
+  await expect(homeForecastCard.getByText('Forecast', { exact: true })).toBeVisible();
+  await expect(main.getByText(/TreeSHAP/i)).toHaveCount(0);
+  await expect(main.getByRole('button', { name: 'Open Domains' })).toHaveCount(0);
+  await main.getByRole('button', { name: 'Open Forecast' }).click();
   await expect(main.getByTestId('domains-switcher')).toBeVisible();
 
   await navigateSidebar(page, 'dashboard');

@@ -73,7 +73,7 @@ LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
     {
         "id": "preprocessing_summary",
         "name": "Preprocess Summary",
-        "page": "Domains / Forecasts -> Dataset Preparation",
+        "page": "Forecast -> Dataset Preparation",
         "endpoint": "/api/v1/llm/spot",
         "cache": "Cached per dataset preprocessing signature (Regenerate supported)",
         "fallback": "Deterministic preprocessing facts summary (no hallucinated imputation/drops)",
@@ -81,7 +81,7 @@ LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
     {
         "id": "compare_winner",
         "name": "Auto Select / Compare Models Winner",
-        "page": "Domains / Forecasts -> Auto Select & Leaderboard",
+        "page": "Forecast -> Auto Select & Leaderboard",
         "endpoint": "/api/v1/llm/spot",
         "cache": "Cached per validation ranking signature (Regenerate supported)",
         "fallback": "Deterministic validation-RMSE comparison sentence",
@@ -89,7 +89,7 @@ LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
     {
         "id": "history_diff",
         "name": "Forecast History Run Comparison",
-        "page": "Domains / Forecasts -> Forecast History",
+        "page": "Forecast -> Forecast History",
         "endpoint": "/api/v1/llm/spot",
         "cache": "Cached per (run_id_a, run_id_b) (Regenerate supported)",
         "fallback": "Deterministic settings & metrics delta summary",
@@ -105,7 +105,7 @@ LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
     {
         "id": "xai_explanation",
         "name": "5-Section Forecast Narrative",
-        "page": "Domains / Forecasts / Explainability",
+        "page": "Forecast / Explainability",
         "endpoint": "/api/v1/explainability/llm-explanation",
         "cache": "Attached per forecast execution",
         "fallback": "5-section deterministic forecast narrative",
@@ -129,7 +129,7 @@ LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
     {
         "id": "intervals_summary",
         "name": "Prediction Intervals Explanation",
-        "page": "Domains / Forecasts -> Confidence Band",
+        "page": "Forecast -> Confidence Band",
         "endpoint": "/api/v1/llm/spot",
         "cache": "Cached per model, scope & confidence level (Regenerate supported)",
         "fallback": "Deterministic interval width & test-coverage shortfall summary",

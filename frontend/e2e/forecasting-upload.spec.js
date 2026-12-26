@@ -20,7 +20,7 @@ test('Forecasting Upload, Preprocess, Dataset/Geography controls, Honest KPIs, L
   await page.goto('/');
 
   const main = page.getByRole('main');
-  await navigateSidebar(page, 'domains');
+  await navigateSidebar(page, 'forecast');
   await main.getByRole('tab', { name: 'Retail' }).click();
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
 

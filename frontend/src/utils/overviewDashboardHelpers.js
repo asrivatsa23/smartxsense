@@ -83,9 +83,9 @@ export function buildWorkflowSteps({ dashboard, datasets, latestReport, drift } 
       id: 'upload',
       icon: '⇪',
       title: 'Upload data',
-      description: 'Open Domains and upload a Retail or Electricity CSV/Excel file or start with demo data.',
+      description: 'Open Forecast and upload a Retail or Electricity CSV/Excel file or start with demo data.',
       done: uploaded.length > 0 || totalRuns > 0,
-      targetPage: 'domains',
+      targetPage: 'forecast',
       actionLabel: 'Go to Upload',
     },
     {
@@ -95,7 +95,7 @@ export function buildWorkflowSteps({ dashboard, datasets, latestReport, drift } 
       title: 'Validate',
       description: 'Verify timestamp, demand target, and domain schema rules.',
       done: anyValidated || totalRuns > 0,
-      targetPage: 'domains',
+      targetPage: 'forecast',
       actionLabel: 'Validate Data',
     },
     {
@@ -105,7 +105,7 @@ export function buildWorkflowSteps({ dashboard, datasets, latestReport, drift } 
       title: 'Preprocess',
       description: 'Deduplicate rows, fill gaps, and engineer lag, rolling, and calendar features.',
       done: anyPreprocessed || hasForecastFeatures || totalRuns > 0,
-      targetPage: 'domains',
+      targetPage: 'forecast',
       actionLabel: 'Preprocess',
     },
     {

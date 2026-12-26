@@ -398,7 +398,7 @@ test('Phase 5C grounded LLM spots (Dashboard, Preprocess, Compare Winner, Histor
   await dashSpot.getByRole('button', { name: /Regenerate/i }).click();
   await expect(dashSpot).toContainText('(Regenerated)');
 
-  await navigateSidebar(page, 'domains');
+  await navigateSidebar(page, 'forecast');
   await main.getByRole('tab', { name: 'Retail' }).click();
   await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
 

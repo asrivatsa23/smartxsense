@@ -238,7 +238,7 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
           description={drift.message || 'Run a Retail or Electricity test evaluation forecast to populate rolling drift monitoring.'}
           action={
             typeof onNavigate === 'function' ? (
-              <button type="button" className="sx-btn sx-btn-primary sx-btn-sm" onClick={() => onNavigate('domains')}>
+              <button type="button" className="sx-btn sx-btn-primary sx-btn-sm" onClick={() => onNavigate('forecast')}>
                 Run Test Evaluation →
               </button>
             ) : null

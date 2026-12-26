@@ -1,6 +1,13 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.7.3`.
+All notable milestone deliverables for SmartXSense through `v1.7.4`.
+
+## [1.7.4] — 2026-12-26
+
+### SHAP Naming, Unified Forecast Navigation & Layout Reorder (`PR #28`, `forecast-rename-and-layout`)
+- **SHAP Naming (`ExplainabilityPage.jsx`, `ShapDriversPanel.jsx`, `ReportsPage.jsx`, `pdf_report_service.py`, `app_summary_service.py`):** Renamed user-visible `"TreeSHAP"` / `"Tree SHAP"` / `"Tree-SHAP"` labels to `"SHAP"` (with `"SHAP (TreeExplainer for tree models)"` preserved once in technical docs) across UI views, PDF/export reports, OpenAPI metadata, and documentation, while keeping internal API/model identifiers (`tree_shap`, `shap.TreeExplainer`) intact and mapping legacy saved run strings to `"SHAP"` on display.
+- **Merged `Domains` and `Forecasts` into One `Forecast` Page (`App.jsx`, `DomainsPage.jsx`, `domainNavHelpers.js`):** Consolidated sidebar navigation into a single `"Forecast"` item with the `[ Retail | Electricity ]` switcher and preserved per-domain state, migrated direct-model launching (`handleOpenForecastWithModel`) from old `?page=forecast`, redirected legacy `?page=domains`, `/domains`, `?page=forecast`, `/forecast`, `/retail`, and `/electricity` routes cleanly, and updated `"Open Forecast"` / `"FORECAST"` labels across Home, Overview, AI-spot registry, Help Bot docs, `README.md`, and `RUN_ME.md`.
+- **Forecast Page Layout (`ForecastDashboard.jsx`, `ModelLeaderboardPanel.jsx`, `layout.css`):** Removed the 5-step progress strip (`Workflow` `.sx-stepper` strip) from the Forecast page while keeping the Dashboard's 8-step guide intact, moved Model Comparison / Auto Select / Leaderboard below Forecast Results (`Setup → Model Controls → Results → Comparison`) with `"Compare Models"` in the moved header and `"Run a forecast to see how the models compare."` pre-run empty state, and verified Auto Select execution from the top model pills without scroll-jumping.
 
 ## [1.7.3] — 2026-12-26
 

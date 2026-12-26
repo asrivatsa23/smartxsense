@@ -87,6 +87,7 @@ test('getChartTooltipProps explicitly sets contentStyle, labelStyle, itemStyle a
   assert.equal(barProps.contentStyle, CHART_TOOLTIP_CONTENT_STYLE);
   assert.equal(barProps.labelStyle, CHART_TOOLTIP_LABEL_STYLE);
   assert.equal(barProps.itemStyle, CHART_TOOLTIP_ITEM_STYLE);
+  assert.deepEqual(barProps.position, { y: 2 });
 
   const lineProps = getChartTooltipProps('line');
   assert.equal(lineProps.cursor, CHART_LINE_CURSOR);

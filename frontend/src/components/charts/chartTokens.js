@@ -29,7 +29,7 @@ export const CHART_TOOLTIP_CONTENT_STYLE = {
   fontSize: 12,
   padding: '9px 12px',
   pointerEvents: 'none',
-  maxWidth: 280,
+  maxWidth: 320,
 };
 
 export const CHART_TOOLTIP_LABEL_STYLE = {
@@ -53,6 +53,8 @@ export const CHART_TOOLTIP_VALUE_STYLE = {
   color: COLORS.text.primary,
   fontWeight: 700,
   fontFamily: FONT.mono,
+  whiteSpace: 'nowrap',
+  flexShrink: 0,
 };
 
 export const CHART_GRID_PROPS = {
@@ -94,6 +96,7 @@ export function getChartTooltipProps(variant = 'line', overrides = {}) {
     offset: 14,
     reverseDirection: { x: false, y: true },
     allowEscapeViewBox: { x: false, y: false },
+    ...(variant === 'bar' ? { position: { y: 2 } } : {}),
     ...overrides,
   };
 }

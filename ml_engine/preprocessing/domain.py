@@ -12,7 +12,6 @@ def preprocess_retail(
     frame: pd.DataFrame,
     *,
     region: str = "other",
-    custom_holidays=None,
     target: str | None = None,
     time_column: str | None = None,
 ) -> tuple[pd.DataFrame, list[str], int]:
@@ -20,7 +19,7 @@ def preprocess_retail(
     result = normalise_domain_schema(frame, "retail", target=target, time_column=time_column)
     require_columns(result, {"timestamp", "sales"})
     cleaned, removed = clean_timestamp_and_target(result, "sales")
-    cleaned, features = add_calendar_features(cleaned, region=region, custom_holidays=custom_holidays)
+    cleaned, features = add_calendar_features(cleaned, region=region)
     return cleaned, features, removed
 
 
@@ -28,7 +27,6 @@ def preprocess_electricity(
     frame: pd.DataFrame,
     *,
     region: str = "other",
-    custom_holidays=None,
     target: str | None = None,
     time_column: str | None = None,
 ) -> tuple[pd.DataFrame, list[str], int]:
@@ -41,7 +39,7 @@ def preprocess_electricity(
     before = len(cleaned)
     cleaned = cleaned.drop_duplicates(subset=["timestamp"], keep="first").reset_index(drop=True)
     removed += before - len(cleaned)
-    cleaned, features = add_calendar_features(cleaned, region=region, custom_holidays=custom_holidays)
+    cleaned, features = add_calendar_features(cleaned, region=region)
     return cleaned, features, removed
 
 
@@ -50,12 +48,11 @@ def preprocess_frame(
     domain: str,
     *,
     region: str = "other",
-    custom_holidays=None,
     target: str | None = None,
     time_column: str | None = None,
 ) -> tuple[pd.DataFrame, list[str], int]:
     if domain == "retail":
-        return preprocess_retail(frame, region=region, custom_holidays=custom_holidays, target=target, time_column=time_column)
+        return preprocess_retail(frame, region=region, target=target, time_column=time_column)
     if domain == "electricity":
-        return preprocess_electricity(frame, region=region, custom_holidays=custom_holidays, target=target, time_column=time_column)
+        return preprocess_electricity(frame, region=region, target=target, time_column=time_column)
     raise PreprocessingError("Unsupported dataset domain")

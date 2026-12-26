@@ -110,8 +110,6 @@ export async function preprocessDataset({
   target,
   timeColumn,
   columnMapping,
-  datasetRegion,
-  customHolidays,
 }) {
   const body = {
     generate_lags: false,
@@ -120,51 +118,11 @@ export async function preprocessDataset({
   if (target) body.target = target;
   if (timeColumn) body.time_column = timeColumn;
   if (columnMapping) body.column_mapping = columnMapping;
-  if (datasetRegion) body.dataset_region = datasetRegion;
-  if (Array.isArray(customHolidays) && customHolidays.length > 0) body.custom_holidays = customHolidays;
 
   const response = await fetch(`${API_BASE_URL}/api/v1/datasets/${datasetId}/preprocess`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-  });
-  return parseJsonResponse(response);
-}
-
-export async function uploadHolidayCalendar({ datasetId = 'demo_retail', file, datasetRegion } = {}) {
-  const formData = new FormData();
-  formData.append('file', file);
-  if (datasetRegion) formData.append('dataset_region', datasetRegion);
-  const response = await fetch(`${API_BASE_URL}/api/v1/datasets/${datasetId}/holidays`, {
-    method: 'POST',
-    body: formData,
-  });
-  return parseJsonResponse(response);
-}
-
-export async function fetchCalendarEffects({
-  domain,
-  datasetId,
-  target,
-  location,
-  geoFilters,
-  featuresDir,
-  datasetRegion,
-  customHolidays,
-}) {
-  const payload = { domain };
-  if (datasetId) payload.dataset_id = datasetId;
-  if (target) payload.target = target;
-  if (location) payload.location = location;
-  if (geoFilters && Object.keys(geoFilters).length > 0) payload.geo_filters = geoFilters;
-  if (featuresDir) payload.features_dir = featuresDir;
-  if (datasetRegion) payload.dataset_region = datasetRegion;
-  if (Array.isArray(customHolidays)) payload.custom_holidays = customHolidays;
-
-  const response = await fetch(`${API_BASE_URL}/api/v1/forecasting/calendar-effects`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
   });
   return parseJsonResponse(response);
 }
@@ -193,8 +151,6 @@ export async function runForecast({
   intervalLevel = 0.90,
   selectionMethod,
   forceRetrain = false,
-  datasetRegion,
-  customHolidays,
 }) {
   const isDemo = !datasetId || datasetId.startsWith('demo_');
   const targetFeaturesDir = featuresDir || (isDemo ? (DOMAIN_FEATURE_ARTIFACTS[domain] || DOMAIN_FEATURE_ARTIFACTS.retail) : undefined);
@@ -215,8 +171,6 @@ export async function runForecast({
   if (selectionMethod) {
     body.selection_method = selectionMethod;
   }
-  if (datasetRegion) body.dataset_region = datasetRegion;
-  if (Array.isArray(customHolidays) && customHolidays.length > 0) body.custom_holidays = customHolidays;
   const response = await fetch(`${API_BASE_URL}/api/v1/forecasting/forecast`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -248,8 +202,6 @@ export async function runFutureForecast({
   featuresDir,
   includeIntervals = true,
   intervalLevel = 0.90,
-  datasetRegion,
-  customHolidays,
 }) {
   const isDemo = !datasetId || datasetId.startsWith('demo_');
   const targetFeaturesDir = featuresDir || (isDemo ? (DOMAIN_FEATURE_ARTIFACTS[domain] || DOMAIN_FEATURE_ARTIFACTS.retail) : undefined);
@@ -266,8 +218,6 @@ export async function runFutureForecast({
     include_intervals: includeIntervals,
     interval_level: intervalLevel,
   };
-  if (datasetRegion) payload.dataset_region = datasetRegion;
-  if (Array.isArray(customHolidays) && customHolidays.length > 0) payload.custom_holidays = customHolidays;
   const response = await fetch(`${API_BASE_URL}/api/v1/forecasting/future`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

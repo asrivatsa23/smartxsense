@@ -52,10 +52,6 @@ export default function ForecastChartsPanel({
   const intervalMeta = forecastData?.prediction_intervals;
   const intervalLevels = intervalMeta?.levels || {};
   const futureHasIntervals = futureChartData.some((pt) => pt.lowerBound !== null && pt.upperBound !== null);
-  const upcomingHolidays = Array.isArray(futureData?.upcoming_holidays) ? futureData.upcoming_holidays : [];
-  const upcomingChartMarkers = upcomingHolidays
-    .map((h) => ({ ...h, xLabel: formatTimestamp(h.timestamp || h.date) }))
-    .filter((h) => futureChartData.some((pt) => pt.timestamp === h.xLabel));
   const activeLvlPct = Math.round((intervalLevel || 0.9) * 100);
   const lvlKey = (intervalLevel || 0.9).toFixed(2);
   const activeLevelInfo = intervalLevels[lvlKey] || {};
@@ -472,34 +468,6 @@ export default function ForecastChartsPanel({
                   ? `${futureData.prediction_intervals.message} (Interval calibration uses one-step validation residuals.)`
                   : 'Future interval bounds use one-step validation residuals when sufficient validation samples are available.')}
             </div>
-            <div data-testid="future-upcoming-holidays" style={{ marginTop: 6, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              {upcomingHolidays.length > 0 ? (
-                <>
-                  <span style={{ fontSize: 11, fontWeight: 700, color: COLORS.accentText }}>
-                    Upcoming Holidays ({futureData.calendar_region || 'calendar'}):
-                  </span>
-                  {upcomingHolidays.map((h) => (
-                    <span
-                      key={`${h.date}-${h.name}`}
-                      style={{
-                        fontSize: 11,
-                        padding: '2px 8px',
-                        borderRadius: 999,
-                        background: alpha(COLORS.accent, '16'),
-                        border: `1px solid ${alpha(COLORS.accent, '44')}`,
-                        color: COLORS.text.primary,
-                      }}
-                    >
-                      {h.name} · {h.date}
-                    </span>
-                  ))}
-                </>
-              ) : (
-                <span style={{ fontSize: 11, color: COLORS.text.muted }}>
-                  No scheduled holidays in this {futureData.horizon}-step window (calendar: {futureData.calendar_region || 'other'}, supported through 2030).
-                </span>
-              )}
-            </div>
           </div>
         )}
 
@@ -530,22 +498,6 @@ export default function ForecastChartsPanel({
                   fill={alpha(COLORS.accent, '20')}
                 />
               )}
-              {upcomingChartMarkers.map((h) => (
-                <ReferenceLine
-                  key={`${h.date}-${h.name}`}
-                  x={h.xLabel}
-                  stroke={COLORS.accent}
-                  strokeWidth={1.8}
-                  strokeDasharray="4 4"
-                  label={{
-                    value: h.name,
-                    position: 'top',
-                    fill: COLORS.accentText,
-                    fontSize: 10,
-                    fontWeight: 700,
-                  }}
-                />
-              ))}
               <Line
                 type="monotone"
                 dataKey="predicted"

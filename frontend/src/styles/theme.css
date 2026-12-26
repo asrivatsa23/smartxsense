@@ -36,7 +36,7 @@
   --text-muted: #8FB0B2;
 
   /* Brand + semantic colours
-     primary = Ocean Teal (#2DD4BF), accent = Amber (#FBBF24) for forecasts/future/what-if/holidays,
+     primary = Ocean Teal (#2DD4BF), accent = Amber (#FBBF24) for forecasts/future/what-if,
      success = green, warning = orange, error = distinct coral-red, neutral = muted teal-grey */
   --c-primary: #2DD4BF;
   --c-primary-glow: rgba(45, 212, 191, 0.16);

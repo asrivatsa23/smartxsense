@@ -60,7 +60,7 @@ _HELP_KEYWORDS_RE = re.compile(
     r"\b(?:how\s+do\s+i|how\s+to|how\s+does|where\s+is|what\s+page|which\s+page|what\s+button|"
     r"upload\s+a\s+csv|use\s+my\s+own\s+csv|required\s+columns|missing\s+column|"
     r"setup|install|start\s+the\s+app|docker|compose|gemini|api\s+key|docs|documentation|"
-    r"login|auth_required|open\s+local|holiday\s+region|custom\s+holidays|what-if\s+work|"
+    r"login|auth_required|open\s+local|what-if\s+work|"
     r"prediction\s+intervals\s+work|help\s+bot|ask\s+smartxsense|capabilities|contract|endpoint)\b",
     re.IGNORECASE,
 )

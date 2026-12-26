@@ -1,6 +1,13 @@
 # Changelog
 
-All notable milestone deliverables for SmartXSense through `v1.7.2`.
+All notable milestone deliverables for SmartXSense through `v1.7.3`.
+
+## [1.7.3] — 2026-12-26
+
+### Geographic Scope Visibility, Domain/Unit Wording & Detector Hardening (`PR #27`, `fix-geo-scope`)
+- **Strict Geographic Scope Visibility (`intelligence.py`, `feature_discovery.py`, `DatasetProfileAndGeoPanel.jsx`):** Geographic Scope now appears only when a dataset contains a real long-format geographic column/value (`country`, `state`, `province`, `district`, `city`, `region`, `zone`, `location`, `store_city`, `pincode`, etc., or curated place names via `classify_place_name`) or a genuine wide multi-series place table without an existing non-geographic target; datasets without geography hide the panel completely with no dropdown, empty box, coverage badge, or layout gap.
+- **Retail & Electricity Wording, Unit Isolation & Compact Dataset Summary (`routes.py`, `dataset_service.py`, `mlApi.js`, `ForecastDashboard.jsx`):** Passed active domain to geography profiling, replaced generic `"Electricity Demand (unit unspecified)"` fallback with `"Unit not specified"`, restricted the coverage badge to `wide_multiseries` series, fixed pluralization (`All Cities`, `All Countries`, `All States (Aggregate)`), added an always-visible `Dataset Summary` bar (`Domain`, `Target`, `Date range`, `Rows`, `Frequency`, and `Unit` only when verified) plus cross-domain mismatch alerts.
+- **Stricter Name-Based Detectors & Regression Coverage (`llm_service.py`, `dynamic_prep.py`, `test_geo_scope_hardening.py`, `geo-scope-visibility.spec.js`):** Removed the PascalCase fallback in `classify_geographic_columns_llm`, excluded business measures and calendar flags (`is_business_measure_or_driver`, `NON_TARGET_COVARIATE_COLUMNS`, `CALENDAR_FEATURE_KEYWORDS`) and substring misfires (`matches_token_keywords`) across geographic, target, timestamp, semantic, and column-audit detectors, added full backend & Playwright tests, and added 8 light/dark verification screenshots under `docs/screenshots/fix-geo-scope/`.
 
 ## [1.7.2] — 2026-12-26
 

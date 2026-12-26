@@ -133,7 +133,6 @@ def test_concurrent_feature_building_same_dataset_no_file_exists_error(tmp_path:
             domain="retail",
             output_root=dyn_root,
             dataset_id="concurrent_ds",
-            region="uk",
         )
 
     with ThreadPoolExecutor(max_workers=8) as pool:

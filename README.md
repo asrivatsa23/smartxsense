@@ -4,7 +4,7 @@
 
 Explainable hybrid demand forecasting for **Retail** and **Electricity** systems, running locally in **open local mode** (`AUTH_REQUIRED=false` bound to `127.0.0.1`, no sign-in required).
 
-SmartXSense is a full-stack academic and practical forecasting platform built around real chronological train/validation/test evaluation, leakage-safe feature engineering, model explainability, calibration-guarded uncertainty bands, counterfactual sensitivity checks, grouped error-drift monitoring, calendar and holiday analytics, and grounded local Ollama AI narratives.
+SmartXSense is a full-stack academic and practical forecasting platform built around real chronological train/validation/test evaluation, leakage-safe feature engineering, model explainability, calibration-guarded uncertainty bands, counterfactual sensitivity checks, grouped error-drift monitoring, and grounded local Ollama AI narratives.
 
 ---
 
@@ -17,10 +17,9 @@ SmartXSense provides an end-to-end local workbench across the following capabili
 - **Conformal prediction intervals (`80%` / `90%`):** Split conformal intervals calibrated on one-step validation residuals (`minimum 20` validation residuals and at least `ceil(1/alpha) - 1`; bands are hidden with an explicit message when insufficient validation data exists or on interleaved multi-store ARIMA/SARIMA).
 - **SHAP & LIME explainability:** Global TreeSHAP, Local SHAP Waterfalls (`log1p` model space and `expm1` demand units), Tabular LIME rule weights, side-by-side SHAP vs LIME comparison (Top-5 overlap, rank correlation, sign agreement), grouped feature importance, explicit Positive/Negative legends, and deterministic `"Why this forecast?"` templates.
 - **What-If scenario analysis:** Retrospective sensitivity check on the held-out test period for exogenous levers (`promotion`, `holiday`, `price`, `weather`) and model calendar features (`Weekend Flag`, `Day of Week`, `Month`, etc.), hiding unavailable levers cleanly when helper columns are absent.
-- **Drift & error monitoring:** Rolling-window `RMSE` trends, anomaly flags, and retrain advice computed strictly within identical `(domain, dataset, model, scope)` groups having `>= 3` comparable test runs.
-- **Calendar & holiday effects (through `2030`):** Descriptive real-data breakdown across weekdays (Mon–Sun), weekend vs weekday, holiday vs normal baseline (requiring `>= 5` distinct matched holiday dates for reliability), monthly and region-aware seasonal averages with distinct-day low-sample badges, a SHAP Model Calendar Importance view, offline `india`/`uk`/`us` holiday calendars through `2030`, custom CSV/JSON holiday uploads, and upcoming-holiday markers on future forecasts.
+- **Drift & Error Monitoring:** Rolling-window `RMSE` trends, anomaly flags, and retrain advice computed strictly within identical `(domain, dataset, model, scope)` groups having `>= 3` comparable test runs.
 - **Redesigned recent-runs-first Dashboard:** Compact hero banner, collapsible 8-step lifecycle progress bar, 5 live KPI tiles (per-domain `Best RMSE`, test-only `Average MAPE`), filterable/searchable recent runs list with comparable sparklines, inline 2-run comparison, activity timeline, and one-click CSV/JSON/PDF audit exports.
-- **12 grounded local Ollama AI spots:** All `12` registered AI spots (`preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight`, `xai_explanation`, `why_this_forecast`, `report_executive_summary`, `intervals_summary`, `whatif_summary`, `calendar_summary`, `drift_summary`, and `chat_assistant`) verify numbers and claims against server-assembled facts, default to local Ollama (`qwen3.5:4b`) or optional Groq (`GROQ_API_KEY`), and fall back cleanly to deterministic templates when offline or `LLM_PROVIDER=none`.
+- **11 grounded local Ollama AI spots:** All `11` registered AI spots (`preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight`, `xai_explanation`, `why_this_forecast`, `report_executive_summary`, `intervals_summary`, `whatif_summary`, `drift_summary`, and `chat_assistant`) verify numbers and claims against server-assembled facts, default to local Ollama (`qwen3.5:4b`) or optional Groq (`GROQ_API_KEY`), and fall back cleanly to deterministic templates when offline or `LLM_PROVIDER=none`.
 - **Light & dark Ocean Teal UI:** Unified CSS-variable theme (`theme.css` / `theme.js`) across every page, chart, modal, dropdown, toast, inline SVG favicon, and synced `<meta name="theme-color">`, verified by WCAG contrast tests (`>= 4.5:1` text, `>= 3:1` control borders) and automated computed-colour scans.
 
 ---
@@ -33,11 +32,11 @@ SmartXSense provides an end-to-end local workbench across the following capabili
 | **Dashboard** (`?page=dashboard`) | Recent-runs-first operational overview with a collapsible 8-step workflow bar, 5 live KPI tiles, filter/sort/search over forecast history, inline 2-run comparison, PDF/CSV/JSON report menus, *"Latest run at a glance"* AI card, Data Quality & Preprocessing summary, real Activity timeline, grouped Drift & Error Monitoring, and API/LLM status footer. |
 | **Retail** (`?page=retail`) | End-to-end Retail demand workspace pre-configured for retail sales datasets, promotions, pricing, stores/cities, and holidays. |
 | **Electricity** (`?page=electricity`) | End-to-end Electricity grid demand workspace supporting hourly/sub-daily series, wide multi-series panels, weather features, and `Trend XGBoost`. |
-| **Forecasts** (`?page=forecast`) | Full 5-step forecasting pipeline: Upload/Validate/Preprocess, geographic scope selector, 11-model pills with `(N/A)` applicability badges, validation Auto Select & Leaderboard, test/future KPIs, Actual vs Predicted + 80%/90% Conformal Bands chart, Future Forecast rollout with holiday markers, What-If scenario analysis, Calendar & Holiday Effects panel, Forecast History, and SHAP Drivers. |
+| **Forecasts** (`?page=forecast`) | Full 5-step forecasting pipeline: Upload/Validate/Preprocess, geographic scope selector, 11-model pills with `(N/A)` applicability badges, validation Auto Select & Leaderboard, test/future KPIs, Actual vs Predicted + 80%/90% Conformal Bands chart, Future Forecast rollout, What-If scenario analysis, Forecast History, and SHAP Drivers. |
 | **Explainability** (`?page=xai`) | Explainable AI studio featuring deterministic *"Why this forecast?"* drivers, Global SHAP, Local SHAP Waterfall (`log1p` + `expm1` units), Local LIME rules, side-by-side SHAP vs LIME comparison, feature-group rollups, Positive/Negative legends, and optional grounded AI narrative. |
 | **AI Models** (`?page=models`) | Live capability catalog (`GET /api/v1/dashboard/models`) listing each model's domains, persistence, explainability, and future forecast support, with domain/explainability filters and one-click launch into Forecasts. |
 | **Reports** (`?page=reports`) | Audit browser for all saved forecast runs (`GET /api/v1/reports`) with domain/type filters, validation candidate rankings, held-out sample residual tables, feature attribution bars, grounded Executive Forecast Summary, and PDF / CSV / JSON downloads. |
-| **Settings** (`?page=settings`) | System capability & security status (database, artifact root, open local mode), live Ollama/Groq diagnostics, installed Ollama model selector, *"Test Connection"*, and all `12` connected LLM spots. |
+| **Settings** (`?page=settings`) | System capability & security status (database, artifact root, open local mode), live Ollama/Groq diagnostics, installed Ollama model selector, *"Test Connection"*, and all `11` connected LLM spots. |
 | **Ask SmartXSense** *(floating chat drawer)* | Conversational assistant available on every page, grounded strictly to live run/dataset metrics with number verification and inline Ollama/Groq setup guidance when offline. |
 
 ---
@@ -78,10 +77,10 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for architecture details.
 | ![Forecast charts after Random Forest run showing Actual vs Predicted and Future Forecast](docs/screenshots/showcase/forecast-after-run-dark.png) | ![Explainability Studio showing side-by-side TreeSHAP and Tabular LIME comparison](docs/screenshots/showcase/explainability-shap-lime-dark.png) |
 | *Held-out Actual Ground Truth (solid teal) vs thicker dashed Predicted/Future amber lines.* | *Side-by-side TreeSHAP (`log1p`) and LIME rule weights with explicit Positive/Negative legends.* |
 
-| What-If Sensitivity Scenario | Calendar & Holiday Effects | Mobile Dashboard (`390×844`) |
-| :---: | :---: | :---: |
-| ![What-If scenario panel after running an override](docs/screenshots/showcase/whatif-after-run-light.png) | ![Calendar and Holiday Effects panel showing Month, Season, and SHAP View](docs/screenshots/showcase/calendar-effects-light.png) | ![Responsive phone layout of the Ocean Teal Dashboard](docs/screenshots/showcase/dashboard-phone-dark.png) |
-| *Retrospective held-out sensitivity comparing Base vs Scenario Forecast.* | *Weekday/weekend/holiday stats, distinct-day season badges, and Model SHAP importance.* | *Responsive single-column phone layout (`390×844`) with zero horizontal overflow.* |
+| What-If Sensitivity Scenario | Mobile Dashboard (`390×844`) |
+| :---: | :---: |
+| ![What-If scenario panel after running an override](docs/screenshots/showcase/whatif-after-run-light.png) | ![Responsive phone layout of the Ocean Teal Dashboard](docs/screenshots/showcase/dashboard-phone-dark.png) |
+| *Retrospective held-out sensitivity comparing Base vs Scenario Forecast.* | *Responsive single-column phone layout (`390×844`) with zero horizontal overflow.* |
 
 ---
 
@@ -147,13 +146,13 @@ No sign-in is required in default open local mode (`AUTH_REQUIRED=false`, bound 
 
 SmartXSense opens directly into open local mode with **no authentication gate**:
 
-1. **Upload (`POST /api/v1/datasets/upload`):** Select any CSV or Excel file for `retail` or `electricity` (for example `sample_data/retail_demo_synthetic.csv`), plus optional regional holiday calendar (`auto`, `india`, `uk`, `us`, `other`, `custom`) or custom holiday CSV/JSON.
+1. **Upload (`POST /api/v1/datasets/upload`):** Select any CSV or Excel file for `retail` or `electricity` (for example `sample_data/retail_demo_synthetic.csv`).
 2. **Validate (`POST /api/v1/datasets/<dataset_id>/validate`):** Runs automatic schema detection and returns a **Column & Schema Audit** (`column_audit`):
    - **Found columns:** lists detected `date`, `target`, and any optional helpers (`promotion`, `holiday`, `price`, `weather`, `geography`) and what each unlocks.
    - **Missing optional helpers:** prints plain guidance (e.g. `"No promotion column found, so promotion effects cannot be analysed. Add a column named promotion or promo_flag to your CSV."`).
    - **Missing required columns or bad targets:** returns HTTP `422` in strict validation mode with `missing_required` messages and actionable rename hints (no stack traces).
    - **Ambiguous numeric targets:** flags `is_ambiguous_target=true` with candidate columns so you can pick the exact target before preprocessing.
-3. **Preprocess (`POST /api/v1/datasets/<dataset_id>/preprocess`):** Sorts chronologically, handles duplicates and missing values cleanly, builds leakage-safe lag, rolling, calendar, and regional holiday splits under a process-safe reentrant directory lock (`feature_dir_lock`), and returns `features_dir` (`features_ready`), dataset profile suitability, and per-model applicability (`model_applicability`).
+3. **Preprocess (`POST /api/v1/datasets/<dataset_id>/preprocess`):** Sorts chronologically, handles duplicates and missing values cleanly, builds leakage-safe lag, rolling, and temporal splits under a process-safe reentrant directory lock (`feature_dir_lock`), and returns `features_dir` (`features_ready`), dataset profile suitability, and per-model applicability (`model_applicability`).
 
 ---
 
@@ -164,7 +163,7 @@ SmartXSense opens directly into open local mode with **no authentication gate**:
 | **Date / Timestamp** | **Required** | `date`, `timestamp`, `Date` (standard ISO dates, datetimes, or timezone-aware timestamps) | Validation fails cleanly (`missing_required`) asking you to rename your date column to `date` or `timestamp`. |
 | **Demand Target** | **Required** | Retail: `sales`, `quantity`, `Units Sold`, `Sales_Amount` · Electricity: `demand_mw`, `load`, `consumption` | If none exists, validation returns `NO_NUMERIC_TARGET` with rename examples. If all values are constant (`CONSTANT_TARGET`), training is blocked. If multiple numeric columns qualify, pick one in the Dataset Intelligence card. |
 | **Promotion** *(Retail)* | Optional helper | `promotion`, `promo_flag`, `discount`, `offer`, `coupon` | Validate notes no promotion column was found; Promo What-If controls and promotion drivers are omitted while forecasting continues normally. |
-| **Holiday / Festival** | Optional helper | `holiday`, `festival`, `fest_*` | Validate notes no CSV holiday column was found; offline regional calendars (`india`, `uk`, `us` to `2030`) or custom uploaded holiday files still power Calendar & Holiday Effects. |
+| **Holiday / Festival** | Optional helper | `holiday`, `festival`, `fest_*` | Ignored if absent or unused without error; numeric holiday flags in the source CSV can still act as exogenous model features. |
 | **Price** | Optional helper | `price`, `cost`, `mrp`, `tariff`, `rate` | Price What-If levers are omitted; calendar and lag features remain active. |
 | **Weather** | Optional helper | `temp`, `temperature`, `humidity`, `rain`, `wind`, `weather` | Weather What-If levers and drivers are omitted cleanly. |
 | **Geography / Series** | Optional helper | `store`, `city`, `state`, `country`, `district`, `region`, `category`, `location`, `substation` | Treated as a single combined time series with no geographic dropdown needed. |
@@ -176,7 +175,7 @@ SmartXSense opens directly into open local mode with **no authentication gate**:
 ## 10. Forecasting, future horizon, Auto Select & intervals
 
 - **Validation-based Auto Select:** Evaluates eligible models for your dataset on the **validation split** only (`GET` / `POST /api/v1/forecasting/compare`), recommends the lowest validation RMSE winner, trains/evaluates the held-out test split, and records the concrete winning model in forecast history.
-- **Future Forecasting (`POST /api/v1/forecasting/future`):** Generates predicted-only future steps (`{timestamp, predicted}`, no fake actuals) for `Random Forest`, `XGBoost`, `Trend XGBoost`, `ARIMA`, `SARIMA` (up to horizon `<= 168h`), and `Hybrid` across supported domains, carrying exogenous features forward via documented policy and overlaying upcoming regional/custom holidays on the chart.
+- **Future Forecasting (`POST /api/v1/forecasting/future`):** Generates predicted-only future steps (`{timestamp, predicted}`, no fake actuals) for `Random Forest`, `XGBoost`, `Trend XGBoost`, `ARIMA`, `SARIMA` (up to horizon `<= 168h`), and `Hybrid` across supported domains, carrying exogenous features forward via documented policy.
 - **Split Conformal Intervals (`80%` / `90%`):** Calibrated exclusively from one-step validation residuals (`DEFAULT_MIN_CALIBRATION_SAMPLES = 20`, minimum `ceil(1/alpha) - 1`). When validation residuals are below `20` (for example small city subsets like `Agra` on `demo_retail`) or for interleaved multi-store `ARIMA`/`SARIMA`, intervals are hidden with a plain explanation.
 - **Model Persistence:** Saved artifacts under `ml_engine/artifacts/models/{domain}/{model}__{features_id}__{config_fp}/` reload automatically when compatible (`artifact.source=loaded`); `Hybrid` re-weights components dynamically and is excluded from artifact persistence.
 
@@ -211,8 +210,6 @@ cd frontend && npm run test:e2e
 
 ## 13. Known limitations
 
-- **Multi-city `All Geographies` aggregation & hemisphere seasons:** Combining multiple cities in `All Geographies` mixes series with uneven row counts (pick a single city for cleaner calendar/seasonal patterns), and season groupings (`Winter`, `Spring`/`Summer`/`Monsoon`/`Autumn`) do not adjust for the Southern Hemisphere.
-- **Built-in holiday tables cover `india`, `uk`, and `us` through `2030`:** Datasets in other countries or outside 2025–2030 should upload a custom CSV/JSON holiday calendar or select `other`.
 - **Local Ollama latency:** Default local AI summaries (`qwen3.5:4b`) run synchronously per uncached call and depend on local hardware speed; when Ollama is stopped or `LLM_PROVIDER=none`, SmartXSense falls back immediately to deterministic templates.
 - **Open local mode is localhost-only:** `AUTH_REQUIRED=false` is intended strictly for local loopback execution (`127.0.0.1`); never bind public interfaces without enabling `AUTH_REQUIRED=true` and rotating secrets.
 - **Model family boundaries:** Future forecasting is unavailable for `LSTM`, `CNN-LSTM`, `Naive`, and `Seasonal Naive`; `Hybrid` does not persist fitted components across restarts; `Explainability Studio` supports `Random Forest`, `XGBoost`, `Trend XGBoost`, and (for SHAP) `Hybrid`.

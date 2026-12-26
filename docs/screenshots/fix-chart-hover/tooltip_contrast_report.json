@@ -1,0 +1,142 @@
+[
+  {
+    "chart": "Ranked Validation RMSE",
+    "theme": "dark",
+    "cursorFill": "rgba(45, 212, 191, 0.1)",
+    "cursorStroke": "none",
+    "cursorDash": "none",
+    "titleRatio": 13.56,
+    "labelRatio": 6.62,
+    "valRatio": 13.56
+  },
+  {
+    "chart": "Model Leaderboard Bar",
+    "theme": "dark",
+    "cursorFill": "rgba(45, 212, 191, 0.1)",
+    "cursorStroke": "none",
+    "cursorDash": "none",
+    "titleRatio": 13.56,
+    "labelRatio": 6.62,
+    "valRatio": 13.56
+  },
+  {
+    "chart": "Actual vs Predicted Forecast",
+    "theme": "dark",
+    "cursorFill": "none",
+    "cursorStroke": "rgb(81, 128, 133)",
+    "cursorDash": "4px, 4px",
+    "titleRatio": 13.56,
+    "labelRatio": 6.62,
+    "valRatio": 13.56
+  },
+  {
+    "chart": "Future Forecast",
+    "theme": "dark",
+    "cursorFill": "none",
+    "cursorStroke": "rgb(81, 128, 133)",
+    "cursorDash": "4px, 4px",
+    "titleRatio": 13.56,
+    "labelRatio": 6.62,
+    "valRatio": 13.56
+  },
+  {
+    "chart": "Explainability Global TreeSHAP",
+    "theme": "dark",
+    "cursorFill": "rgba(45, 212, 191, 0.1)",
+    "cursorStroke": "none",
+    "cursorDash": "none",
+    "titleRatio": 13.56,
+    "labelRatio": 6.62,
+    "valRatio": 13.56
+  },
+  {
+    "chart": "Drift Monitoring Chart",
+    "theme": "dark",
+    "cursorFill": "none",
+    "cursorStroke": "rgb(81, 128, 133)",
+    "cursorDash": "4px, 4px",
+    "titleRatio": 13.56,
+    "labelRatio": 6.62,
+    "valRatio": 13.56
+  },
+  {
+    "chart": "Run Comparison Chart",
+    "theme": "dark",
+    "cursorFill": "none",
+    "cursorStroke": "rgb(81, 128, 133)",
+    "cursorDash": "4px, 4px",
+    "titleRatio": 13.56,
+    "labelRatio": 6.62,
+    "valRatio": 13.56
+  },
+  {
+    "chart": "Ranked Validation RMSE",
+    "theme": "light",
+    "cursorFill": "rgba(10, 120, 120, 0.08)",
+    "cursorStroke": "none",
+    "cursorDash": "none",
+    "titleRatio": 15.24,
+    "labelRatio": 5.05,
+    "valRatio": 15.24
+  },
+  {
+    "chart": "Model Leaderboard Bar",
+    "theme": "light",
+    "cursorFill": "rgba(10, 120, 120, 0.08)",
+    "cursorStroke": "none",
+    "cursorDash": "none",
+    "titleRatio": 15.24,
+    "labelRatio": 5.05,
+    "valRatio": 15.24
+  },
+  {
+    "chart": "Actual vs Predicted Forecast",
+    "theme": "light",
+    "cursorFill": "none",
+    "cursorStroke": "rgb(108, 138, 138)",
+    "cursorDash": "4px, 4px",
+    "titleRatio": 15.24,
+    "labelRatio": 5.05,
+    "valRatio": 15.24
+  },
+  {
+    "chart": "Future Forecast",
+    "theme": "light",
+    "cursorFill": "none",
+    "cursorStroke": "rgb(108, 138, 138)",
+    "cursorDash": "4px, 4px",
+    "titleRatio": 15.24,
+    "labelRatio": 5.05,
+    "valRatio": 15.24
+  },
+  {
+    "chart": "Explainability Global TreeSHAP",
+    "theme": "light",
+    "cursorFill": "rgba(10, 120, 120, 0.08)",
+    "cursorStroke": "none",
+    "cursorDash": "none",
+    "titleRatio": 15.24,
+    "labelRatio": 5.05,
+    "valRatio": 15.24
+  },
+  {
+    "chart": "Drift Monitoring Chart",
+    "theme": "light",
+    "cursorFill": "none",
+    "cursorStroke": "rgb(108, 138, 138)",
+    "cursorDash": "4px, 4px",
+    "titleRatio": 15.24,
+    "labelRatio": 5.05,
+    "valRatio": 15.24
+  },
+  {
+    "chart": "Run Comparison Chart",
+    "theme": "light",
+    "cursorFill": "none",
+    "cursorStroke": "rgb(108, 138, 138)",
+    "cursorDash": "4px, 4px",
+    "titleRatio": 15.24,
+    "labelRatio": 5.05,
+    "valRatio": 15.24
+  }
+]

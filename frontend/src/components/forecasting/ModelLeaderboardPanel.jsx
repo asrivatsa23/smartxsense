@@ -4,7 +4,14 @@ import {
 } from 'recharts';
 import { COLORS, alpha, modelColor } from '../../styles/theme';
 import { CardSkeleton } from '../common/Skeleton';
-import { customTooltipStyle, formatMape, formatNumber } from './forecastFormatters';
+import {
+  CHART_AXIS_TICK,
+  CHART_CATEGORY_TICK,
+  CHART_GRID_PROPS,
+  ChartTooltip,
+  getChartTooltipProps,
+} from '../charts/chartTheme';
+import { formatMape, formatNumber } from './forecastFormatters';
 
 /**
  * Validation-only Model Leaderboard bar chart and ranking table with Run Model buttons.
@@ -66,11 +73,16 @@ export default function ModelLeaderboardPanel({
             </div>
             <ResponsiveContainer width="100%" height={180}>
               <BarChart data={compareData.ranking} margin={{ top: 10, right: 20, left: 10, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
-                <XAxis dataKey="model" tick={{ fill: COLORS.text.primary, fontSize: 11 }} tickFormatter={(m) => m.replace('_', ' ').toUpperCase()} />
-                <YAxis tick={{ fill: COLORS.text.muted, fontSize: 11 }} />
-                <Tooltip contentStyle={customTooltipStyle} formatter={(val) => [formatNumber(val), 'Val RMSE']} />
-                <Bar dataKey="validation_metrics.rmse" name="Val RMSE" radius={[4, 4, 0, 0]}>
+                <CartesianGrid {...CHART_GRID_PROPS} />
+                <XAxis dataKey="model" tick={CHART_CATEGORY_TICK} tickFormatter={(m) => m.replace('_', ' ').toUpperCase()} />
+                <YAxis tick={CHART_AXIS_TICK} />
+                <Tooltip
+                  {...getChartTooltipProps('bar')}
+                  content={<ChartTooltip />}
+                  labelFormatter={(m) => String(m || '').replace(/_/g, ' ').toUpperCase()}
+                  formatter={(val) => [formatNumber(val), 'Val RMSE']}
+                />
+                <Bar dataKey="validation_metrics.rmse" name="Val RMSE" radius={[4, 4, 0, 0]} maxBarSize={72}>
                   {compareData.ranking.map((entry) => (
                     <Cell
                       key={entry.model}

@@ -7,7 +7,14 @@ import GlossaryTerm from '../common/GlossaryTerm';
 import { RunningLabel } from '../common/Spinner';
 import { CardSkeleton } from '../common/Skeleton';
 import EmptyState from '../common/EmptyState';
-import { customTooltipStyle, formatFeatureName, formatNumber } from './forecastFormatters';
+import {
+  CHART_AXIS_TICK,
+  CHART_CATEGORY_TICK,
+  CHART_GRID_PROPS,
+  ChartTooltip,
+  getChartTooltipProps,
+} from '../charts/chartTheme';
+import { formatFeatureName, formatNumber } from './forecastFormatters';
 
 /**
  * Inline Explainable AI (TreeSHAP / Native feature importance) section inside Forecasting.
@@ -130,15 +137,19 @@ export default function ShapDriversPanel({
                 data={featureImportances.slice(0, 10)}
                 margin={{ top: 5, right: 30, left: 130, bottom: 5 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
-                <XAxis type="number" tick={{ fill: COLORS.text.muted, fontSize: 11 }} />
+                <CartesianGrid {...CHART_GRID_PROPS} />
+                <XAxis type="number" tick={CHART_AXIS_TICK} />
                 <YAxis
                   type="category"
                   dataKey="feature"
-                  tick={{ fill: COLORS.text.primary, fontSize: 11 }}
+                  tick={CHART_CATEGORY_TICK}
                   width={120}
                 />
-                <Tooltip contentStyle={customTooltipStyle} formatter={(val) => [formatNumber(val, 4), explainData?.is_native ? 'Importance' : 'Mean |SHAP|']} />
+                <Tooltip
+                  {...getChartTooltipProps('bar-horizontal')}
+                  content={<ChartTooltip colorResolver={() => explainColor} />}
+                  formatter={(val) => [formatNumber(val, 4), explainData?.is_native ? 'Importance' : 'Mean |SHAP|']}
+                />
                 <Bar dataKey="importance" fill={explainColor} radius={[0, 4, 4, 0]}>
                   {featureImportances.slice(0, 10).map((_, i) => (
                     <Cell key={i} fill={explainColor} fillOpacity={i < 3 ? 1 : 0.72} />

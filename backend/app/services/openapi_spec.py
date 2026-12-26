@@ -33,7 +33,7 @@ def build_openapi_spec(server_url: str = "") -> dict[str, Any]:
             "description": (
                 "Leakage-aware demand forecasting API for Retail and Electricity time series. "
                 "Supports dataset profiling/preprocessing, validation-based model selection, "
-                "split conformal intervals, real-model What-If analysis, SHAP/LIME explainability, "
+                "split conformal intervals, SHAP/LIME explainability, "
                 "rolling drift monitoring, PDF audit reports, and grounded local/cloud LLM commentary."
             ),
         },
@@ -42,7 +42,7 @@ def build_openapi_spec(server_url: str = "") -> dict[str, Any]:
             {"name": "Health", "description": "Service and database health probes"},
             {"name": "Auth", "description": "Optional JWT authentication endpoints"},
             {"name": "Datasets", "description": "Dataset upload, validation, geography, profiling, preprocessing"},
-            {"name": "Forecasting", "description": "Forecast training/inference, comparison, future rollout, What-If, history"},
+            {"name": "Forecasting", "description": "Forecast training/inference, comparison, future rollout, history"},
             {"name": "Explainability", "description": "Global/local SHAP and LIME explanations"},
             {"name": "Monitoring", "description": "Rolling drift monitoring, anomaly detection, and retrain advisories"},
             {"name": "Dashboard & Reports", "description": "Overview KPIs, model catalog, reports, PDF export"},
@@ -87,25 +87,6 @@ def build_openapi_spec(server_url: str = "") -> dict[str, Any]:
                         "prediction_limit": {"type": "integer", "default": 100},
                     },
                 },
-                "WhatIfRequest": {
-                    "type": "object",
-                    "required": ["domain", "model"],
-                    "properties": {
-                        "domain": {"type": "string", "enum": ["retail", "electricity"]},
-                        "model": {"type": "string", "example": "random_forest"},
-                        "dataset_id": {"type": "string", "example": "demo_retail"},
-                        "changes": {
-                            "type": "object",
-                            "additionalProperties": {
-                                "type": "object",
-                                "properties": {
-                                    "mode": {"type": "string", "enum": ["set", "pct_delta", "add"]},
-                                    "value": {"type": "number"},
-                                },
-                            },
-                        },
-                    },
-                },
                 "SpotRequest": {
                     "type": "object",
                     "required": ["spot"],
@@ -118,7 +99,6 @@ def build_openapi_spec(server_url: str = "") -> dict[str, Any]:
                                 "history_diff",
                                 "dashboard_insight",
                                 "intervals_summary",
-                                "whatif_summary",
                                 "drift_summary",
                             ],
                         },
@@ -187,14 +167,6 @@ def build_openapi_spec(server_url: str = "") -> dict[str, Any]:
                 "post": {
                     "tags": ["Forecasting"],
                     "summary": "Generate out-of-sample future horizon forecasts (no future actuals)",
-                    "responses": {"200": json_ok, "400": std_err},
-                }
-            },
-            "/api/v1/forecasting/whatif": {
-                "post": {
-                    "tags": ["Forecasting"],
-                    "summary": "Recompute fitted model predictions under feature overrides (retrospective test sensitivity check)",
-                    "requestBody": {"required": True, "content": {"application/json": {"schema": {"$ref": "#/components/schemas/WhatIfRequest"}}}},
                     "responses": {"200": json_ok, "400": std_err},
                 }
             },

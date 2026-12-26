@@ -226,38 +226,6 @@ export async function runFutureForecast({
   return parseJsonResponse(response);
 }
 
-export async function runWhatIfScenario({
-  domain,
-  model,
-  datasetId,
-  target,
-  location,
-  geoFilters,
-  featuresDir,
-  changes = {},
-  predictionLimit = 100,
-}) {
-  const isDemo = !datasetId || datasetId.startsWith('demo_');
-  const targetFeaturesDir = featuresDir || (isDemo ? (DOMAIN_FEATURE_ARTIFACTS[domain] || DOMAIN_FEATURE_ARTIFACTS.retail) : undefined);
-  const response = await fetch(`${API_BASE_URL}/api/v1/forecasting/whatif`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      domain,
-      model,
-      dataset_id: datasetId,
-      dataset: datasetId,
-      target,
-      location,
-      geo_filters: geoFilters,
-      features_dir: targetFeaturesDir,
-      changes,
-      prediction_limit: predictionLimit,
-    }),
-  });
-  return parseJsonResponse(response);
-}
-
 export async function compareModels({ domain, datasetId, target, location, geoFilters, featuresDir, selectionMetric = 'rmse', models }) {
   const isDemo = !datasetId || datasetId.startsWith('demo_');
   const targetFeaturesDir = featuresDir || (isDemo ? (DOMAIN_FEATURE_ARTIFACTS[domain] || DOMAIN_FEATURE_ARTIFACTS.retail) : undefined);

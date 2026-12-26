@@ -122,20 +122,6 @@ Train/predict with a single model or hybrid ensemble and receive evaluation metr
 
 ---
 
-## 1B. What-If / Scenario Analysis Endpoint
-
-Recompute forecasts using the **real fitted model** under user feature overrides (never heuristics or scalar multipliers).
-
-- **HTTP Method**: `POST`
-- **URL**: `/api/v1/forecasting/whatif` (`@auth_required()`, `@rate_limit("ml")`, `require_json_object()`)
-- **Semantics**: Retrospective sensitivity check on the held-out test period showing how the fitted model responds to feature overrides (non-causal).
-- **Request**: `{ "domain": "retail", "model": "random_forest", "dataset_id": "demo_retail", "location": "Agra", "changes": { "promo": { "mode": "set", "value": 1 }, "temperature": { "mode": "add", "value": -3 } } }`
-- **Supported change modes**: `"set"` (exact numeric value), `"pct_delta"` (percentage change, e.g. `-15` for `-15%`), `"add"` (additive offset).
-- **Supported models**: `random_forest`, `xgboost`, `trend_xgboost`, `hybrid`, `lstm`, `cnn_lstm`. Pure univariate models (`naive`, `seasonal_naive`, `arima`, `sarima`) return `400` explaining that they ignore exogenous/feature overrides.
-- **Response (`200 OK`)**: `{ recomputed_by_model: true, editable_features[], applied_changes[], summary: { point_count, base_mean, scenario_mean, mean_delta, mean_pct_delta, min_delta, max_delta, max_abs_delta }, series: [{ timestamp, base_predicted, scenario_predicted, delta, pct_delta }], top_model_features[] }`.
-
----
-
 ## 2. Compare Endpoint
 
 Compare candidate forecasting models based strictly on **validation metrics** and obtain adaptive recommendations.
@@ -344,7 +330,7 @@ Provider selection obeys `LLM_PROVIDER = ollama | groq | none` (when unset or `a
 | `GET` | `/api/v1/llm/suggestions` | Returns grounded suggested questions from real server-side history & datasets |
 | `POST` | `/api/v1/llm/test` | Performs a live minimal generation handshake (`{ model? }`), switching active runtime Ollama model when valid |
 | `POST` | `/api/v1/llm/chat` | Grounded assistant `{ message, history[], context_ref? }` (`@rate_limit("llm")`) |
-| `POST` | `/api/v1/llm/spot` | Cached, number- and claim-checked insight spots (`{ spot, params?, force_regenerate? }`, `@rate_limit("llm")`) returning `{ spot, scope, text, ai_written, provider, model, fallback_used, fallback_reason, cached, response_time_ms, grounding_check, claim_check }` for `preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight`, `intervals_summary`, `whatif_summary`, `drift_summary` |
+| `POST` | `/api/v1/llm/spot` | Cached, number- and claim-checked insight spots (`{ spot, params?, force_regenerate? }`, `@rate_limit("llm")`) returning `{ spot, scope, text, ai_written, provider, model, fallback_used, fallback_reason, cached, response_time_ms, grounding_check, claim_check }` for `preprocessing_summary`, `compare_winner`, `history_diff`, `dashboard_insight`, `intervals_summary`, `drift_summary` |
 
 - **Request validation (`POST /api/v1/llm/chat`)**: Rejects non-JSON bodies, empty `message`, messages over `2000` characters, or non-list `history` / non-object `context_ref` with HTTP `400`.
 - **Grounding post-check**: Every numeric literal in LLM replies is verified against the server-built context. Chat responses attach `grounding_check: { passed, flagged, checked_count, ungrounded_numbers }`; XAI explanations (`/api/v1/explainability/llm-explanation` `why_forecast` / `explanation`) and report executive summaries automatically fall back to deterministic templates when ungrounded numbers appear or when the provider fails.

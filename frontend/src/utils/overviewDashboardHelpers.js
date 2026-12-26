@@ -140,14 +140,13 @@ export function buildWorkflowSteps({ dashboard, datasets, latestReport, drift } 
     },
     {
       step: 7,
-      id: 'whatif_intervals',
-      idAlt: 'intervals',
+      id: 'intervals',
       icon: '≈',
-      title: 'Test what-if & intervals',
-      description: 'Check non-causal feature shifts and 80%/90% conformal uncertainty bands.',
+      title: 'Inspect intervals',
+      description: 'Inspect 80%/90% conformal uncertainty bands calibrated on validation residuals.',
       done: hasIntervalBounds,
       targetPage: 'forecast',
-      actionLabel: 'What-If & Bands',
+      actionLabel: 'Uncertainty Bands',
     },
     {
       step: 8,

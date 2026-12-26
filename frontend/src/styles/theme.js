@@ -12,7 +12,7 @@ export const COLORS = {
   primary: 'var(--c-primary)',
   primaryGlow: 'var(--c-primary-glow)',
   secondary: 'var(--c-secondary)',
-  accent: 'var(--c-accent)', // amber: forecast/future lines, what-if line, fills
+  accent: 'var(--c-accent)', // amber: forecast/future lines, fills
   accentText: 'var(--c-accent-text)', // dark amber in light mode for small text >= 4.5:1
   success: 'var(--c-success)', // green: increase / good / positive SHAP
   warning: 'var(--c-warning)', // orange: caution / notice

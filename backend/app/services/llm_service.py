@@ -135,14 +135,6 @@ LLM_SPOTS_REGISTRY: tuple[dict[str, str], ...] = (
         "fallback": "Deterministic interval width & test-coverage shortfall summary",
     },
     {
-        "id": "whatif_summary",
-        "name": "What-If Scenario Explanation",
-        "page": "Retail / Electricity / Forecasts -> What-If Analysis",
-        "endpoint": "/api/v1/llm/spot",
-        "cache": "Cached per model, scope & feature overrides (Regenerate supported)",
-        "fallback": "Deterministic scenario delta & driver explanation",
-    },
-    {
         "id": "drift_summary",
         "name": "Drift Monitoring & Retrain Advice",
         "page": "Overview Dashboard -> Drift Monitoring",
@@ -165,7 +157,6 @@ VALID_SPOT_NAMES = frozenset({
     "history_diff",
     "dashboard_insight",
     "intervals_summary",
-    "whatif_summary",
     "drift_summary",
 })
 
@@ -1787,26 +1778,6 @@ def verify_spot_claims(reply_text: str, spot: str, facts: dict[str, Any]) -> dic
             if re.search(r"\b(?:met|exceeded|achieved|reached|hit)\b[^.\n]{0,30}\btarget\b", pos_text):
                 violations.append("claimed_interval_target_met_when_shortfall")
 
-    elif spot == "whatif_summary":
-        changed = [str(f).lower().strip() for f in (facts.get("changed_features") or []) if f]
-        if changed and not any((c in text_lower or c.replace("_", " ") in text_lower) for c in changed):
-            violations.append("missing_changed_feature")
-        # Reject causal claims (allowing explicit disclaimers such as 'non-causal' or 'not causal')
-        no_non_causal = re.sub(r"\b(?:non-causal|non\s+causal|not\s+(?:a\s+)?causal)\b", " ", text_lower)
-        if re.search(r"\b(?:because|caused?|causes|causing|tree\s+split\s+weights?|causal)\b", no_non_causal):
-            violations.append("wrong_causal_claim_whatif")
-        if not facts.get("has_driver_numbers") and re.search(
-            r"\b(?:rank\s+score|feature\s+importance\s+rank|contributed?|contribution|importance\s+(?:rank|weight|score)|driver\s+(?:weight|score))\b",
-            pos_text,
-        ):
-            violations.append("ungrounded_driver_claim")
-        mean_delta = facts.get("mean_delta")
-        if mean_delta is not None and isinstance(mean_delta, (int, float)):
-            if mean_delta < -1e-6 and re.search(r"\b(?:forecast|demand|sales)\b[^.\n]{0,35}\b(?:increased|rose|higher|went up)\b", pos_text):
-                violations.append("wrong_scenario_direction")
-            elif mean_delta > 1e-6 and re.search(r"\b(?:forecast|demand|sales)\b[^.\n]{0,35}\b(?:decreased|dropped|fell|lower|went down)\b", pos_text):
-                violations.append("wrong_scenario_direction")
-
     elif spot == "drift_summary":
         if int(facts.get("evaluated_runs") or 0) == 0 and re.search(r"\b(?:rmse|mae|drift)\b", pos_text):
             violations.append("claimed_drift_when_empty")
@@ -2369,89 +2340,6 @@ def _build_spot_intervals_summary(params: dict[str, Any]) -> tuple[dict[str, Any
     )
 
 
-def _build_spot_whatif_summary(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
-    """Build real server-side context explaining What-If feature overrides and real-model deltas."""
-    from .ml_service import MLError, whatif_service
-
-    try:
-        wf = whatif_service(params)
-    except MLError as err:
-        raise LLMServiceError(
-            f"What-If analysis unavailable: {err.message}",
-            code=err.code if 400 <= err.code < 500 else 400,
-            error_code=str(getattr(err, "reason_code", None) or "whatif_unavailable").lower(),
-        ) from err
-    except Exception as err:
-        raise LLMServiceError(f"What-If analysis unavailable: {err}", code=400, error_code="whatif_unavailable") from err
-
-    ds_ctx = wf.get("dataset_context") or {}
-    ds_scope = ds_ctx.get("dataset_id") or f"demo_{wf.get('domain', 'retail')}"
-    geo_scope = ds_ctx.get("geography_label") or str(params.get("location") or "").strip() or "all stores/series"
-    scope_label = f"{ds_scope} · {geo_scope} · {wf.get('split', 'test')} scenario split"
-
-    applied = wf.get("applied_changes") or []
-    summary = wf.get("summary") or {}
-    changed_names = [c["feature"] for c in applied]
-    model_pretty = str(wf.get("model") or "model").replace("_", " ")
-
-    base_m = float(summary.get("base_mean") or 0.0)
-    scen_m = float(summary.get("scenario_mean") or 0.0)
-    mean_d = float(summary.get("mean_delta") or 0.0)
-    mean_pct = float(summary.get("mean_pct_delta") or 0.0)
-
-    avail_names = [str(f.get("name")) for f in (wf.get("editable_features") or []) if f.get("name")]
-    if not applied:
-        no_helper_note = wf.get("no_helper_message") or ""
-        det_text = (
-            f"No feature overrides are applied for {model_pretty}; scenario predictions match "
-            f"the baseline average of {_fmt_num(base_m)} units."
-            + (f" {no_helper_note}" if no_helper_note else "")
-        )
-        facts = {
-            "changed_features": [],
-            "mean_delta": 0.0,
-            "scope_label": scope_label,
-            "available_columns": avail_names,
-        }
-        context_text = f"WHAT-IF SCENARIO:\n- Scope: {scope_label}\n- Model: {wf.get('model')}\n- Overrides: none | Base mean: {_fmt_num(base_m)}"
-        return facts, context_text, det_text, "State in 1 sentence that no overrides are active and predictions match the baseline."
-
-    override_desc = ", ".join(
-        f"{c['feature']} adjusted from baseline mean {_fmt_num(c['base_mean'])} to scenario value {_fmt_num(c['scenario_mean'])} (mode={c['mode']} {c['value']})"
-        for c in applied
-    )
-    direction_word = "increased" if mean_d > 1e-6 else ("decreased" if mean_d < -1e-6 else "remained unchanged at")
-    det_text = (
-        f"In this retrospective sensitivity check across {summary.get('point_count')} rows of the test split, "
-        f"when {override_desc}, the {model_pretty} output shifted from {_fmt_num(base_m)} to {_fmt_num(scen_m)} "
-        f"(mean delta {'+' if mean_d >= 0 else ''}{_fmt_num(mean_d)}, {'+' if mean_pct >= 0 else ''}{mean_pct:.2f}%; "
-        f"forecasts {direction_word}; non-causal sensitivity view)."
-    )
-
-    facts = {
-        "changed_features": changed_names,
-        "mean_delta": mean_d,
-        "scope_label": scope_label,
-        "has_driver_numbers": False,
-        "available_columns": avail_names,
-    }
-
-    context_text = (
-        f"WHAT-IF RETROSPECTIVE SENSITIVITY CHECK (NON-CAUSAL, TEST SPLIT):\n"
-        f"- Scope: {scope_label}\n"
-        f"- Model: {wf.get('model')} | Rows evaluated and modified: {summary.get('point_count')}\n"
-        f"- Feature overrides: {override_desc}\n"
-        f"- Base mean prediction: {_fmt_num(base_m)} | Scenario mean prediction: {_fmt_num(scen_m)} | "
-        f"Mean delta: {'+' if mean_d >= 0 else ''}{_fmt_num(mean_d)} ({'+' if mean_pct >= 0 else ''}{mean_pct:.2f}%)"
-    )
-    return (
-        facts,
-        context_text,
-        det_text,
-        "In 2 short descriptive sentences using ONLY these numbers and terms present in the context, summarize how this retrospective sensitivity check adjusted the feature from baseline mean to scenario value and how the model output shifted from base mean to scenario mean. Do NOT invent feature importance scores, rank scores, or causal claims; write strictly in observational non-causal phrasing (e.g. 'When <feature> is set..., the model output shifts from...').",
-    )
-
-
 def _build_spot_drift_summary(params: dict[str, Any]) -> tuple[dict[str, Any], str, str, str]:
     """Build real server-side context for grouped rolling drift monitoring & retrain advice."""
     from .monitoring_service import MonitoringError, get_drift_monitoring_summary
@@ -2564,7 +2452,6 @@ def generate_spot_summary(
         "history_diff": _build_spot_history_diff,
         "dashboard_insight": _build_spot_dashboard_insight,
         "intervals_summary": _build_spot_intervals_summary,
-        "whatif_summary": _build_spot_whatif_summary,
         "drift_summary": _build_spot_drift_summary,
     }
     facts, context_text, deterministic_text, task_instruction = builders[spot_key](req_params)

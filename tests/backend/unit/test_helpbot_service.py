@@ -414,3 +414,30 @@ def test_data_mode_privacy_no_raw_rows_and_rejects_madeup_numbers(tmp_path, monk
         assert bad_data["grounding_check"]["passed"] is False
         assert "999.99" in bad_data["grounding_check"]["ungrounded_numbers"]
         assert "Unverified numeric statement rejected" in bad_data["reply"]
+
+
+def test_helpbot_reports_whatif_not_in_this_version(tmp_path, monkeypatch):
+    """Help bot must say What-If is not in this version and docs retriever must not match it."""
+    from backend.app.services.helpbot.docs_retriever import retrieve_relevant_sections
+
+    doc_res = retrieve_relevant_sections("How does What-If scenario analysis work?")
+    assert doc_res["has_relevant_match"] is False
+    assert doc_res["sections"] == []
+
+    monkeypatch.setattr(
+        requests,
+        "post",
+        lambda *a, **kw: (_ for _ in ()).throw(AssertionError("Gemini should not be called for removed What-If feature")),
+    )
+    for client, _ in _make_helpbot_client(tmp_path, monkeypatch, GEMINI_API_KEY="AIzaSyHelpWhatIfTest999"):
+        assert client.post("/api/v1/helpbot/consent", json={"confirmed": True}).status_code == 200
+        res = client.post(
+            "/api/v1/helpbot/chat",
+            json={"message": "How do I use the What-If scenario tool?", "mode": "auto"},
+        )
+        assert res.status_code == 200
+        data = res.get_json()["data"]
+        assert data["mode"] == "help"
+        assert data["refused"] is True
+        assert data["sources"] == []
+        assert "not in this version" in data["reply"].lower()

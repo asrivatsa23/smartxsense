@@ -60,7 +60,7 @@ _HELP_KEYWORDS_RE = re.compile(
     r"\b(?:how\s+do\s+i|how\s+to|how\s+does|where\s+is|what\s+page|which\s+page|what\s+button|"
     r"upload\s+a\s+csv|use\s+my\s+own\s+csv|required\s+columns|missing\s+column|"
     r"setup|install|start\s+the\s+app|docker|compose|gemini|api\s+key|docs|documentation|"
-    r"login|auth_required|open\s+local|what-if\s+work|"
+    r"login|auth_required|open\s+local|what[\s\-_]?if(?:\s+work)?|"
     r"prediction\s+intervals\s+work|help\s+bot|ask\s+smartxsense|capabilities|contract|endpoint)\b",
     re.IGNORECASE,
 )
@@ -369,6 +369,24 @@ def _run_help_mode(
     sections = retrieved["sections"]
     sources = [{"doc": s["doc"], "section": s["section"]} for s in sections]
     suggestions_meta = get_helpbot_suggestions(context_ref=context_ref)
+
+    if re.search(r"\bwhat[\s\-_]?if\b", msg_clean, re.IGNORECASE):
+        return {
+            "reply": "The What-If scenario feature is not in this version of SmartXSense.",
+            "mode": "help",
+            "provider": "fallback",
+            "provider_label": "Docs Check",
+            "model": None,
+            "sources": [],
+            "fallback_used": False,
+            "refused": True,
+            "notice": None if cfg["configured"] else NO_KEY_MESSAGE,
+            "response_time_ms": 0.0,
+            "grounding_check": {"passed": True, "flagged": False, "rejected": False},
+            "help_verification": {"passed": True, "rejected": False, "ungrounded_numbers": [], "ungrounded_terms": []},
+            "suggested_questions": suggestions_meta["suggested_questions"],
+            "context_summary": suggestions_meta["context_summary"],
+        }
 
     if not retrieved["has_relevant_match"]:
         return {

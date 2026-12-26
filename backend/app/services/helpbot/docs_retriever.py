@@ -45,7 +45,6 @@ _SYNONYMS: dict[str, tuple[str, ...]] = {
     "key": ("gemini_api_key", "env", "secret_key"),
     "interval": ("intervals", "conformal", "80%", "90%", "calibration"),
     "intervals": ("interval", "conformal", "80%", "90%", "calibration"),
-    "whatif": ("what-if", "sensitivity", "helper", "scenario"),
     "drift": ("monitoring", "rolling", "retrain", "window"),
     "docker": ("compose", "container", "gunicorn", "nginx"),
     "model": ("models", "auto_select", "random_forest", "xgboost", "arima", "sarima", "hybrid", "lstm"),
@@ -136,6 +135,8 @@ def retrieve_relevant_sections(
     """Return top documentation sections matching ``query`` (read-only keyword retrieval)."""
     q_clean = str(query or "").strip()
     if not q_clean:
+        return {"sections": [], "has_relevant_match": False, "combined_text": ""}
+    if re.search(r"\bwhat[\s\-_]?if\b", q_clean, re.IGNORECASE):
         return {"sections": [], "has_relevant_match": False, "combined_text": ""}
 
     sections = load_doc_sections(root_dir=root_dir)

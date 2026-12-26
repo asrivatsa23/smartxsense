@@ -5,7 +5,14 @@ import {
 import { COLORS, alpha, modelColor } from '../../styles/theme';
 import GlossaryTerm from '../common/GlossaryTerm';
 import AiSpotSummary from '../llm/AiSpotSummary';
-import { customTooltipStyle, formatNumber } from './forecastFormatters';
+import {
+  CHART_AXIS_TICK,
+  CHART_CATEGORY_TICK,
+  CHART_GRID_PROPS,
+  ChartTooltip,
+  getChartTooltipProps,
+} from '../charts/chartTheme';
+import { formatNumber } from './forecastFormatters';
 
 /**
  * Displays Auto Select winner rationale (computed strictly from validation RMSE)
@@ -83,15 +90,20 @@ export default function AutoSelectExplanationCard({
           </div>
           <ResponsiveContainer width="100%" height={150}>
             <BarChart data={ranking} margin={{ top: 6, right: 16, left: 6, bottom: 4 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
+              <CartesianGrid {...CHART_GRID_PROPS} />
               <XAxis
                 dataKey="model"
-                tick={{ fill: COLORS.text.primary, fontSize: 10.5 }}
+                tick={{ ...CHART_CATEGORY_TICK, fontSize: 10.5 }}
                 tickFormatter={(m) => String(m || '').replace(/_/g, ' ').toUpperCase()}
               />
-              <YAxis tick={{ fill: COLORS.text.muted, fontSize: 10.5 }} />
-              <Tooltip contentStyle={customTooltipStyle} formatter={(val) => [formatNumber(val), 'Val RMSE']} />
-              <Bar dataKey="validation_metrics.rmse" name="Validation RMSE" radius={[4, 4, 0, 0]}>
+              <YAxis tick={{ ...CHART_AXIS_TICK, fontSize: 10.5 }} />
+              <Tooltip
+                {...getChartTooltipProps('bar')}
+                content={<ChartTooltip />}
+                labelFormatter={(m) => String(m || '').replace(/_/g, ' ').toUpperCase()}
+                formatter={(val) => [formatNumber(val), 'Val RMSE']}
+              />
+              <Bar dataKey="validation_metrics.rmse" name="Validation RMSE" radius={[4, 4, 0, 0]} maxBarSize={72}>
                 {ranking.map((entry) => (
                   <Cell
                     key={entry.model}

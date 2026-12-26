@@ -1,5 +1,6 @@
 import React from 'react';
 import { COLORS } from '../../styles/theme';
+import { CHART_TOOLTIP_CONTENT_STYLE } from '../charts/chartTokens';
 
 export const EXPLAINABLE_TREE_MODELS = ['random_forest', 'xgboost', 'trend_xgboost', 'hybrid'];
 
@@ -22,15 +23,7 @@ export const DOMAIN_CONTEXTS = {
   electricity: 'Forecasting electricity grid demand using temporal patterns, historical load, and rolling aggregate features.',
 };
 
-export const customTooltipStyle = {
-  backgroundColor: 'var(--bg-card)',
-  border: '1px solid var(--bg-border)',
-  borderRadius: 10,
-  color: 'var(--text-primary)',
-  fontSize: 13,
-  padding: '12px 16px',
-  boxShadow: 'var(--shadow-pop)',
-};
+export const customTooltipStyle = CHART_TOOLTIP_CONTENT_STYLE;
 
 export const formatTimestamp = (ts) => {
   if (!ts) return '';

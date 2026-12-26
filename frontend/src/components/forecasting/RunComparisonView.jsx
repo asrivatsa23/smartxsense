@@ -5,7 +5,14 @@ import {
 import { COLORS, alpha, modelColor } from '../../styles/theme';
 import TrendValue from '../common/TrendValue';
 import AiSpotSummary from '../llm/AiSpotSummary';
-import { customTooltipStyle, formatMape, formatNumber, formatTimestamp } from './forecastFormatters';
+import {
+  CHART_AXIS_TICK,
+  CHART_GRID_PROPS,
+  CHART_LEGEND_STYLE,
+  ChartTooltip,
+  getChartTooltipProps,
+} from '../charts/chartTheme';
+import { formatMape, formatNumber, formatTimestamp } from './forecastFormatters';
 
 /**
  * Side-by-side comparison table, overlaid forecast chart, and AI diff summary
@@ -107,11 +114,15 @@ export default function RunComparisonView({ reports, onClose }) {
       {mergedComparePts.length > 0 && (
         <ResponsiveContainer width="100%" height={220}>
           <LineChart data={mergedComparePts} margin={{ top: 8, right: 16, left: 8, bottom: 8 }}>
-            <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
-            <XAxis dataKey="step" tick={{ fill: COLORS.text.muted, fontSize: 10 }} minTickGap={20} />
-            <YAxis tick={{ fill: COLORS.text.muted, fontSize: 10 }} domain={['auto', 'auto']} />
-            <Tooltip contentStyle={customTooltipStyle} />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
+            <CartesianGrid {...CHART_GRID_PROPS} />
+            <XAxis dataKey="step" tick={{ ...CHART_AXIS_TICK, fontSize: 10 }} minTickGap={20} />
+            <YAxis tick={{ ...CHART_AXIS_TICK, fontSize: 10 }} domain={['auto', 'auto']} />
+            <Tooltip
+              {...getChartTooltipProps('line')}
+              content={<ChartTooltip />}
+              formatter={(val, name) => [formatNumber(val), name]}
+            />
+            <Legend wrapperStyle={CHART_LEGEND_STYLE} />
             <Line type="monotone" dataKey="runA" name={`Run A: ${String(repA.model || '').replace(/_/g, ' ')}`} stroke={modelColor(repA.model)} strokeWidth={2} dot={false} />
             <Line type="monotone" dataKey="runB" name={`Run B: ${String(repB.model || '').replace(/_/g, ' ')}`} stroke={modelColor(repB.model)} strokeWidth={2} strokeDasharray="5 3" dot={false} />
           </LineChart>

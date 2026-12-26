@@ -22,6 +22,14 @@ import { useToast } from '../common/ToastContext';
 import { CardSkeleton } from '../common/Skeleton';
 import { RunningLabel } from '../common/Spinner';
 import EmptyState from '../common/EmptyState';
+import {
+  CHART_AXIS_TICK,
+  CHART_CATEGORY_TICK,
+  CHART_GRID_PROPS,
+  CHART_REFERENCE_LINE_COLOR,
+  ChartTooltip,
+  getChartTooltipProps,
+} from '../charts/chartTheme';
 
 const EXPLAINABLE_MODELS = [
   {
@@ -56,14 +64,6 @@ const MODE_OPTIONS = [
   { id: 'lime', label: 'LIME (Local Sample)', method: 'lime', explanationType: 'local' },
   { id: 'shap_vs_lime', label: 'SHAP vs LIME', method: 'both', explanationType: 'local' },
 ];
-
-const tooltipStyle = {
-  backgroundColor: 'var(--bg-card)',
-  border: '1px solid var(--bg-border)',
-  borderRadius: 10,
-  color: 'var(--text-primary)',
-  fontSize: 12,
-};
 
 function parseAttributions(res, methodKey, isLocal) {
   if (!res) return [];
@@ -817,12 +817,16 @@ export default function ExplainabilityPage({
               </div>
               <ResponsiveContainer width="100%" height={280}>
                 <BarChart layout="vertical" data={topShapCmp} margin={{ top: 6, right: 18, left: 105, bottom: 6 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
-                  <XAxis type="number" tick={{ fill: COLORS.text.muted, fontSize: 10 }} />
-                  <YAxis type="category" dataKey="feature" width={100} tick={{ fill: COLORS.text.primary, fontSize: 10.5 }} />
-                  <Tooltip contentStyle={tooltipStyle} formatter={(val) => [formatNumber(val, 4), `SHAP (${activeUnits})`]} />
-                  <ReferenceLine x={0} stroke={COLORS.text.muted} />
-                  <Bar dataKey="value" radius={4}>
+                  <CartesianGrid {...CHART_GRID_PROPS} />
+                  <XAxis type="number" tick={{ ...CHART_AXIS_TICK, fontSize: 10 }} />
+                  <YAxis type="category" dataKey="feature" width={100} tick={{ ...CHART_CATEGORY_TICK, fontSize: 10.5 }} />
+                  <Tooltip
+                    {...getChartTooltipProps('bar-horizontal')}
+                    content={<ChartTooltip colorResolver={(entry) => (Number(entry?.payload?.value) >= 0 ? COLORS.success : COLORS.error)} />}
+                    formatter={(val) => [formatNumber(val, 4), `SHAP (${activeUnits})`]}
+                  />
+                  <ReferenceLine x={0} stroke={CHART_REFERENCE_LINE_COLOR} />
+                  <Bar dataKey="value" name={`SHAP (${activeUnits})`} radius={4}>
                     {topShapCmp.map((entry, idx) => (
                       <Cell key={idx} fill={entry.value >= 0 ? COLORS.success : COLORS.error} />
                     ))}
@@ -837,12 +841,16 @@ export default function ExplainabilityPage({
               </div>
               <ResponsiveContainer width="100%" height={280}>
                 <BarChart layout="vertical" data={topLimeCmp} margin={{ top: 6, right: 18, left: 120, bottom: 6 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
-                  <XAxis type="number" tick={{ fill: COLORS.text.muted, fontSize: 10 }} />
-                  <YAxis type="category" dataKey="feature" width={115} tick={{ fill: COLORS.text.primary, fontSize: 10 }} />
-                  <Tooltip contentStyle={tooltipStyle} formatter={(val) => [formatNumber(val, 4), 'LIME Weight']} />
-                  <ReferenceLine x={0} stroke={COLORS.text.muted} />
-                  <Bar dataKey="value" radius={4}>
+                  <CartesianGrid {...CHART_GRID_PROPS} />
+                  <XAxis type="number" tick={{ ...CHART_AXIS_TICK, fontSize: 10 }} />
+                  <YAxis type="category" dataKey="feature" width={115} tick={{ ...CHART_CATEGORY_TICK, fontSize: 10 }} />
+                  <Tooltip
+                    {...getChartTooltipProps('bar-horizontal')}
+                    content={<ChartTooltip colorResolver={(entry) => (Number(entry?.payload?.value) >= 0 ? COLORS.success : COLORS.error)} />}
+                    formatter={(val) => [formatNumber(val, 4), 'LIME Weight']}
+                  />
+                  <ReferenceLine x={0} stroke={CHART_REFERENCE_LINE_COLOR} />
+                  <Bar dataKey="value" name="LIME Weight" radius={4}>
                     {topLimeCmp.map((entry, idx) => (
                       <Cell key={idx} fill={entry.value >= 0 ? COLORS.success : COLORS.error} />
                     ))}
@@ -984,10 +992,14 @@ export default function ExplainabilityPage({
             <div aria-label="Grouped feature importance panel" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
               <ResponsiveContainer width="100%" height={Math.max(220, groupedAttributions.length * 36)}>
                 <BarChart layout="vertical" data={groupedAttributions} margin={{ top: 8, right: 24, left: 120, bottom: 8 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
-                  <XAxis type="number" tick={{ fill: COLORS.text.muted, fontSize: 11 }} />
-                  <YAxis type="category" dataKey="label" width={115} tick={{ fill: COLORS.text.primary, fontSize: 11.5 }} />
-                  <Tooltip contentStyle={tooltipStyle} formatter={(val) => [formatNumber(val, 4), `Sum |SHAP| (${activeUnits})`]} />
+                  <CartesianGrid {...CHART_GRID_PROPS} />
+                  <XAxis type="number" tick={CHART_AXIS_TICK} />
+                  <YAxis type="category" dataKey="label" width={115} tick={{ ...CHART_CATEGORY_TICK, fontSize: 11.5 }} />
+                  <Tooltip
+                    {...getChartTooltipProps('bar-horizontal')}
+                    content={<ChartTooltip colorResolver={() => modelColor(data.model || model)} />}
+                    formatter={(val) => [formatNumber(val, 4), `Sum |SHAP| (${activeUnits})`]}
+                  />
                   <Bar dataKey="importance" name={`Sum |SHAP| (${activeUnits})`} radius={[0, 4, 4, 0]}>
                     {groupedAttributions.map((_, idx) => (
                       <Cell key={idx} fill={modelColor(data.model || model)} fillOpacity={idx === 0 ? 1 : 0.78} />
@@ -1038,24 +1050,31 @@ export default function ExplainabilityPage({
                 </div>
               )}
               <ResponsiveContainer width="100%" height={Math.max(280, top.length * 30)}>
-                <BarChart layout="vertical" data={top} margin={{ top: 8, right: 24, left: 130, bottom: 8 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} />
+                <BarChart layout="vertical" data={top} margin={{ top: 8, right: 24, left: 130, bottom: 18 }}>
+                  <CartesianGrid {...CHART_GRID_PROPS} />
                   <XAxis
                     type="number"
-                    tick={{ fill: COLORS.text.muted, fontSize: 11 }}
+                    tick={CHART_AXIS_TICK}
                     label={{
                       value: activeModeOpt.method === 'lime'
                         ? 'LIME Rule Weight (demand units)'
                         : (isLocal ? `Signed SHAP Contribution (${activeUnits})` : `Mean |SHAP| (${activeUnits})`),
                       position: 'insideBottom',
-                      offset: -2,
+                      offset: -6,
                       fill: COLORS.text.muted,
                       fontSize: 10.5,
                     }}
                   />
-                  <YAxis type="category" dataKey="feature" width={125} tick={{ fill: COLORS.text.primary, fontSize: 11 }} />
+                  <YAxis type="category" dataKey="feature" width={125} tick={CHART_CATEGORY_TICK} />
                   <Tooltip
-                    contentStyle={tooltipStyle}
+                    {...getChartTooltipProps('bar-horizontal')}
+                    content={
+                      <ChartTooltip
+                        colorResolver={(entry) => (hasSignedValues
+                          ? (Number(entry?.payload?.value) >= 0 ? COLORS.success : COLORS.error)
+                          : modelColor(data.model || model))}
+                      />
+                    }
                     formatter={(val) => [
                       formatNumber(val, 4),
                       activeModeOpt.method === 'lime'
@@ -1063,7 +1082,7 @@ export default function ExplainabilityPage({
                         : (isLocal ? `Signed SHAP (${activeUnits})` : `Mean |SHAP| (${activeUnits})`),
                     ]}
                   />
-                  {hasSignedValues && <ReferenceLine x={0} stroke={COLORS.text.muted} />}
+                  {hasSignedValues && <ReferenceLine x={0} stroke={CHART_REFERENCE_LINE_COLOR} />}
                   <Bar
                     dataKey="value"
                     name={activeModeOpt.method === 'lime' ? 'Rule Weight' : (isLocal ? `SHAP (${activeUnits})` : `Mean |SHAP| (${activeUnits})`)}

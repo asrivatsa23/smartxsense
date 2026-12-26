@@ -8,6 +8,13 @@ import { CardSkeleton } from '../common/Skeleton';
 import { RunningLabel } from '../common/Spinner';
 import EmptyState from '../common/EmptyState';
 import AiSpotSummary from '../llm/AiSpotSummary';
+import {
+  CHART_AXIS_TICK,
+  CHART_GRID_PROPS,
+  CHART_LEGEND_STYLE,
+  ChartTooltip,
+  getChartTooltipProps,
+} from '../charts/chartTheme';
 
 const fmt = (val, decimals = 2) => {
   if (val === undefined || val === null || Number.isNaN(Number(val))) return '—';
@@ -254,14 +261,15 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
           {chartData.length > 0 && (
             <ResponsiveContainer width="100%" height={210}>
               <ComposedChart data={chartData} margin={{ top: 8, right: 16, left: 6, bottom: 10 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} opacity={0.6} />
-                <XAxis dataKey="label" tick={{ fill: COLORS.text.muted, fontSize: 10 }} interval="preserveStartEnd" minTickGap={24} />
-                <YAxis tick={{ fill: COLORS.text.muted, fontSize: 10.5 }} domain={['auto', 'auto']} />
+                <CartesianGrid {...CHART_GRID_PROPS} />
+                <XAxis dataKey="label" tick={{ ...CHART_AXIS_TICK, fontSize: 10 }} interval="preserveStartEnd" minTickGap={24} />
+                <YAxis tick={{ ...CHART_AXIS_TICK, fontSize: 10.5 }} domain={['auto', 'auto']} />
                 <Tooltip
-                  contentStyle={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 8, fontSize: 12, color: COLORS.text.primary }}
+                  {...getChartTooltipProps('line')}
+                  content={<ChartTooltip />}
                   formatter={(val, name) => [fmt(val), name]}
                 />
-                <Legend wrapperStyle={{ fontSize: 12, color: COLORS.text.secondary }} />
+                <Legend wrapperStyle={CHART_LEGEND_STYLE} />
                 <Line type="monotone" dataKey="rmse" name="Run RMSE (different settings)" stroke={COLORS.text.secondary} strokeWidth={1.8} dot={{ r: 3, fill: COLORS.text.secondary, strokeWidth: 0 }} />
               </ComposedChart>
             </ResponsiveContainer>
@@ -297,14 +305,15 @@ export default function DriftMonitoringPanel({ onNavigate, refreshSignal = 0, on
           {chartData.length > 0 && (
             <ResponsiveContainer width="100%" height={230}>
               <ComposedChart data={chartData} margin={{ top: 8, right: 16, left: 6, bottom: 10 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} opacity={0.6} />
-                <XAxis dataKey="label" tick={{ fill: COLORS.text.muted, fontSize: 10 }} interval="preserveStartEnd" minTickGap={24} />
-                <YAxis tick={{ fill: COLORS.text.muted, fontSize: 10.5 }} domain={['auto', 'auto']} />
+                <CartesianGrid {...CHART_GRID_PROPS} />
+                <XAxis dataKey="label" tick={{ ...CHART_AXIS_TICK, fontSize: 10 }} interval="preserveStartEnd" minTickGap={24} />
+                <YAxis tick={{ ...CHART_AXIS_TICK, fontSize: 10.5 }} domain={['auto', 'auto']} />
                 <Tooltip
-                  contentStyle={{ background: COLORS.bg.card, border: `1px solid ${COLORS.bg.border}`, borderRadius: 8, fontSize: 12, color: COLORS.text.primary }}
+                  {...getChartTooltipProps('line')}
+                  content={<ChartTooltip />}
                   formatter={(val, name) => [fmt(val), name]}
                 />
-                <Legend wrapperStyle={{ fontSize: 12, color: COLORS.text.secondary }} />
+                <Legend wrapperStyle={CHART_LEGEND_STYLE} />
                 <Line type="monotone" dataKey="rmse" name="Run RMSE" stroke={COLORS.accent} strokeWidth={2.5} strokeDasharray="5 3" dot={{ r: 3, fill: COLORS.accent, strokeWidth: 0 }} />
                 <Line type="monotone" dataKey="rollingRmse" name="Rolling Mean RMSE" stroke={COLORS.primary} strokeWidth={2.5} dot={false} />
               </ComposedChart>

@@ -47,6 +47,18 @@ svg[role="img"] {
   stroke: var(--bg-border);
 }
 
+.recharts-legend-item-text {
+  color: var(--text-secondary) !important;
+}
+
+.recharts-bar-rectangle path {
+  transition: filter 0.14s ease;
+}
+
+.recharts-bar-rectangle:hover path {
+  filter: brightness(1.12);
+}
+
 .recharts-brush-slide {
   fill: var(--c-primary-glow);
 }

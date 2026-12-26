@@ -10,7 +10,14 @@ import { RunningLabel } from '../common/Spinner';
 import { CardSkeleton } from '../common/Skeleton';
 import EmptyState from '../common/EmptyState';
 import AiSpotSummary from '../llm/AiSpotSummary';
-import { customTooltipStyle, formatNumber, formatTimestamp } from './forecastFormatters';
+import {
+  CHART_AXIS_TICK,
+  CHART_GRID_PROPS,
+  CHART_LEGEND_STYLE,
+  ChartTooltip,
+  getChartTooltipProps,
+} from '../charts/chartTheme';
+import { formatNumber, formatTimestamp } from './forecastFormatters';
 
 /**
  * Held-out Actual vs Predicted ComposedChart (with Actuals end marker, range toggles,
@@ -126,16 +133,17 @@ export default function ForecastChartsPanel({
           <div ref={forecastChartWrapRef}>
             <ResponsiveContainer width="100%" height={370}>
               <ComposedChart data={rangedSeries} margin={{ top: 18, right: 20, left: 10, bottom: 16 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} opacity={0.6} />
+                <CartesianGrid {...CHART_GRID_PROPS} />
                 <XAxis
                   dataKey="timestamp"
-                  tick={{ fill: COLORS.text.muted, fontSize: 11 }}
+                  tick={CHART_AXIS_TICK}
                   interval="preserveStartEnd"
                   minTickGap={20}
                 />
-                <YAxis tick={{ fill: COLORS.text.muted, fontSize: 11 }} domain={['auto', 'auto']} />
+                <YAxis tick={CHART_AXIS_TICK} domain={['auto', 'auto']} />
                 <Tooltip
-                  contentStyle={customTooltipStyle}
+                  {...getChartTooltipProps('line')}
+                  content={<ChartTooltip />}
                   formatter={(val, name) => {
                     if (Array.isArray(val)) {
                       return [`${formatNumber(val[0])} – ${formatNumber(val[1])}`, 'Confidence Band'];
@@ -150,7 +158,7 @@ export default function ForecastChartsPanel({
                     return label;
                   }}
                 />
-                <Legend wrapperStyle={{ fontSize: 13, color: COLORS.text.secondary, paddingTop: 10 }} />
+                <Legend wrapperStyle={{ ...CHART_LEGEND_STYLE, fontSize: 13, paddingTop: 10 }} />
                 {hasChartIntervals && (
                   <Area
                     type="monotone"
@@ -476,11 +484,12 @@ export default function ForecastChartsPanel({
         ) : futureChartData.length > 0 ? (
           <ResponsiveContainer width="100%" height={300}>
             <ComposedChart data={futureChartData} margin={{ top: 10, right: 20, left: 10, bottom: 20 }}>
-              <CartesianGrid strokeDasharray="3 3" stroke={COLORS.bg.border} opacity={0.6} />
-              <XAxis dataKey="timestamp" tick={{ fill: COLORS.text.muted, fontSize: 11 }} interval="preserveStartEnd" minTickGap={20} />
-              <YAxis tick={{ fill: COLORS.text.muted, fontSize: 11 }} domain={['auto', 'auto']} />
+              <CartesianGrid {...CHART_GRID_PROPS} />
+              <XAxis dataKey="timestamp" tick={CHART_AXIS_TICK} interval="preserveStartEnd" minTickGap={20} />
+              <YAxis tick={CHART_AXIS_TICK} domain={['auto', 'auto']} />
               <Tooltip
-                contentStyle={customTooltipStyle}
+                {...getChartTooltipProps('line')}
+                content={<ChartTooltip />}
                 formatter={(val, name) => {
                   if (Array.isArray(val)) {
                     return [`${formatNumber(val[0])} – ${formatNumber(val[1])}`, 'Prediction Interval'];
@@ -488,7 +497,7 @@ export default function ForecastChartsPanel({
                   return [formatNumber(val), name];
                 }}
               />
-              <Legend wrapperStyle={{ fontSize: 13, color: COLORS.text.secondary, paddingTop: 10 }} />
+              <Legend wrapperStyle={{ ...CHART_LEGEND_STYLE, fontSize: 13, paddingTop: 10 }} />
               {futureHasIntervals && (
                 <Area
                   type="monotone"

@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ForecastDashboard from "./components/forecasting/ForecastDashboard";
+import DomainsPage from "./components/forecasting/DomainsPage";
 import OverviewDashboard from "./components/overview/OverviewDashboard";
 import ExplainabilityPage from "./components/xai/ExplainabilityPage";
 import ModelsCatalogPage from "./components/models/ModelsCatalogPage";
@@ -15,6 +16,7 @@ import { ToastProvider, useToast } from "./components/common/ToastContext";
 import { Spinner } from "./components/common/Spinner";
 import EmptyState from "./components/common/EmptyState";
 import { fetchDashboardSummary, fetchHealthStatus, fetchModelsCatalog } from "./services/mlApi";
+import { loadSavedDomain, resolveInitialNavigation, saveDomain } from "./utils/domainNavHelpers";
 
 const GlowBadge = ({ children, color = COLORS.primary }) => (
   <span
@@ -38,8 +40,7 @@ const GlowBadge = ({ children, color = COLORS.primary }) => (
 const NAV_ITEMS = [
   { id: "home", icon: "⌂", label: "Home", keywords: "landing overview intro capabilities" },
   { id: "dashboard", icon: "◫", label: "Dashboard", keywords: "kpi metrics summary runs" },
-  { id: "retail", icon: "◪", label: "Retail", keywords: "sales store retail upload forecast" },
-  { id: "electricity", icon: "⚡", label: "Electricity", keywords: "grid load mw power forecast" },
+  { id: "domains", icon: "◪", label: "Domains", keywords: "domains retail electricity sales store grid load mw upload forecast" },
   { id: "forecast", icon: "↗", label: "Forecasts", keywords: "predict future model compare benchmark" },
   { id: "xai", icon: "◎", label: "Explainability", keywords: "shap lime drivers attribution" },
   { id: "models", icon: "◈", label: "AI Models", keywords: "random forest xgboost hybrid arima lstm" },
@@ -616,8 +617,8 @@ const HomePage = ({ setActive }) => {
             <button type="button" className="sx-btn sx-btn-primary" onClick={() => setActive("dashboard")}>
               Open Dashboard →
             </button>
-            <button type="button" className="sx-btn" onClick={() => setActive("retail")}>
-              Start Retail Forecast
+            <button type="button" className="sx-btn" onClick={() => setActive("domains")}>
+              Open Domains
             </button>
             <button type="button" className="sx-btn" onClick={() => setActive("xai")}>
               Explore Explainability
@@ -657,24 +658,15 @@ const HomePage = ({ setActive }) => {
   );
 };
 
-const VALID_PAGE_IDS = new Set(NAV_ITEMS.map((n) => n.id));
-
 function readInitialUrlParams() {
   if (typeof window === "undefined") {
-    return { page: "dashboard", domain: "retail", model: "auto_select", report: null };
+    return { page: "dashboard", domain: "retail", explicitDomain: false, redirectedFromLegacy: false, model: "auto_select", report: null };
   }
-  const params = new URLSearchParams(window.location.search);
-  const rawPage = params.get("page");
-  const page = VALID_PAGE_IDS.has(rawPage) ? rawPage : "dashboard";
-  const rawDomain = params.get("domain");
-  const domain = rawPage === "electricity"
-    ? "electricity"
-    : rawDomain === "electricity" || rawDomain === "retail"
-      ? rawDomain
-      : "retail";
-  const model = params.get("model") || "auto_select";
-  const report = params.get("report") || null;
-  return { page, domain, model, report };
+  return resolveInitialNavigation({
+    search: window.location.search,
+    pathname: window.location.pathname,
+    savedDomain: loadSavedDomain(),
+  });
 }
 
 function AppShell() {
@@ -682,6 +674,16 @@ function AppShell() {
   const { showToast } = useToast();
   const initialUrl = useMemo(() => readInitialUrlParams(), []);
   const [active, setActive] = useState(initialUrl.page);
+  const [domainsTab, setDomainsTab] = useState(() => {
+    if (initialUrl.page === "domains" && initialUrl.explicitDomain) {
+      return saveDomain(initialUrl.domain);
+    }
+    return loadSavedDomain();
+  });
+  const [domainStates, setDomainStates] = useState(() => ({
+    retail: { model: initialUrl.domain === "retail" ? initialUrl.model : "auto_select", nonce: 0 },
+    electricity: { model: initialUrl.domain === "electricity" ? initialUrl.model : "auto_select", nonce: 0 },
+  }));
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showActivity, setShowActivity] = useState(false);
@@ -706,13 +708,19 @@ function AppShell() {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
     params.set("page", active);
-    if (["retail", "electricity", "forecast"].includes(active)) {
+    if (active === "domains") {
+      params.set("domain", domainsTab);
+      params.delete("model");
+    } else if (active === "forecast") {
       params.set("domain", forecastTarget.domain);
       if (forecastTarget.model && forecastTarget.model !== "auto_select") {
         params.set("model", forecastTarget.model);
       } else {
         params.delete("model");
       }
+    } else {
+      params.delete("domain");
+      params.delete("model");
     }
     if (active === "reports" && selectedReportRunId) {
       params.set("report", selectedReportRunId);
@@ -720,9 +728,12 @@ function AppShell() {
       params.delete("report");
     }
     const query = params.toString();
-    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ""}`;
+    const rawPath = window.location.pathname || "/";
+    const lowerPath = rawPath.replace(/\/+$/, "").toLowerCase();
+    const basePath = ["/retail", "/electricity", "/domains"].includes(lowerPath) ? "/" : rawPath;
+    const nextUrl = `${basePath}${query ? `?${query}` : ""}`;
     window.history.replaceState(null, "", nextUrl);
-  }, [active, forecastTarget.domain, forecastTarget.model, selectedReportRunId]);
+  }, [active, domainsTab, forecastTarget.domain, forecastTarget.model, selectedReportRunId]);
 
   const loadShellTelemetry = useCallback(async ({ announce = false } = {}) => {
     setActivityLoading(true);
@@ -745,11 +756,31 @@ function AppShell() {
     loadShellTelemetry();
   }, [loadShellTelemetry]);
 
-  const handleSelectPage = useCallback((pageId) => {
-    if (pageId === "retail") {
-      setForecastTarget((prev) => ({ domain: "retail", model: "auto_select", nonce: prev.nonce + 1 }));
-    } else if (pageId === "electricity") {
-      setForecastTarget((prev) => ({ domain: "electricity", model: "auto_select", nonce: prev.nonce + 1 }));
+  const handleSelectDomainTab = useCallback((nextDomain) => {
+    const saved = saveDomain(nextDomain);
+    setDomainsTab(saved);
+  }, []);
+
+  const handleSelectPage = useCallback((pageId, explicitDomain) => {
+    if (pageId === "retail" || pageId === "electricity") {
+      const saved = saveDomain(pageId);
+      setDomainsTab(saved);
+      setDomainStates((prev) => ({
+        ...prev,
+        [saved]: { model: "auto_select", nonce: (prev[saved]?.nonce || 0) + 1 },
+      }));
+      setActive("domains");
+      return;
+    }
+    if (pageId === "domains") {
+      if (explicitDomain === "retail" || explicitDomain === "electricity") {
+        const saved = saveDomain(explicitDomain);
+        setDomainsTab(saved);
+      } else {
+        setDomainsTab((curr) => loadSavedDomain() || curr);
+      }
+      setActive("domains");
+      return;
     }
     setActive(pageId);
   }, []);
@@ -791,8 +822,15 @@ function AppShell() {
             onRunHistoryUpdated={loadShellTelemetry}
           />
         );
-      case "retail":
-      case "electricity":
+      case "domains":
+        return (
+          <DomainsPage
+            activeDomain={domainsTab}
+            onSelectDomain={handleSelectDomainTab}
+            domainStates={domainStates}
+            onNavigateXai={() => handleSelectPage("xai")}
+          />
+        );
       case "forecast":
         return (
           <ForecastDashboard
@@ -864,7 +902,7 @@ function AppShell() {
 
       <AskSmartXSenseChat
         activePage={active}
-        domain={forecastTarget.domain}
+        domain={active === "domains" ? domainsTab : forecastTarget.domain}
         recentRuns={recentRuns}
         onOpenSettings={() => handleSelectPage("settings")}
       />

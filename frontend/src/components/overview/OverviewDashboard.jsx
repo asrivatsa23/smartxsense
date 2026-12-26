@@ -183,7 +183,7 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onExplainR
       <DashboardHero
         loading={loading}
         onRefresh={() => load({ announce: true })}
-        onStartForecast={() => onNavigate?.('retail')}
+        onStartForecast={() => onNavigate?.('domains')}
       />
 
       <WorkflowStepperGuide steps={workflowSteps} onNavigate={onNavigate} />
@@ -222,7 +222,7 @@ export default function OverviewDashboard({ onNavigate, onOpenReport, onExplainR
               onExplain={handleExplainRun}
               onExportReport={handleExportReport}
               onCompareRuns={handleCompareRuns}
-              onStartForecast={() => onNavigate?.('retail')}
+              onStartForecast={() => onNavigate?.('domains')}
               onViewReports={() => onNavigate?.('reports')}
             />
 

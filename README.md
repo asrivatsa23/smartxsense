@@ -27,10 +27,9 @@ SmartXSense provides an end-to-end local workbench across the following capabili
 
 | Page / Control | Purpose |
 | :--- | :--- |
-| **Home** (`?page=home`) | Welcome overview introducing Retail and Electricity domains, core models, TreeSHAP + LIME explainability, and direct shortcuts into Dashboard, Retail, and Explainability. |
+| **Home** (`?page=home`) | Welcome overview introducing Retail and Electricity domains, core models, TreeSHAP + LIME explainability, and direct shortcuts into Dashboard, Domains, and Explainability. |
 | **Dashboard** (`?page=dashboard`) | Recent-runs-first operational overview with a collapsible 8-step workflow bar, 5 live KPI tiles, filter/sort/search over forecast history, inline 2-run comparison, PDF/CSV/JSON report menus, *"Latest run at a glance"* AI card, Data Quality & Preprocessing summary, real Activity timeline, grouped Drift & Error Monitoring, and API/LLM status footer. |
-| **Retail** (`?page=retail`) | End-to-end Retail demand workspace pre-configured for retail sales datasets, promotions, pricing, stores/cities, and holidays. |
-| **Electricity** (`?page=electricity`) | End-to-end Electricity grid demand workspace supporting hourly/sub-daily series, wide multi-series panels, weather features, and `Trend XGBoost`. |
+| **Domains** (`?page=domains`) | Merged domain switcher (`[ Retail | Electricity ]`) hosting the Retail sales and Electricity grid load workspaces with preserved per-domain state and remembered selection; legacy `?page=retail` and `?page=electricity` links redirect here automatically. |
 | **Forecasts** (`?page=forecast`) | Full 5-step forecasting pipeline: Upload/Validate/Preprocess, geographic scope selector, 11-model pills with `(N/A)` applicability badges, validation Auto Select & Leaderboard, test/future KPIs, Actual vs Predicted + 80%/90% Conformal Bands chart, Future Forecast rollout, Forecast History, and SHAP Drivers. |
 | **Explainability** (`?page=xai`) | Explainable AI studio featuring deterministic *"Why this forecast?"* drivers, Global SHAP, Local SHAP Waterfall (`log1p` + `expm1` units), Local LIME rules, side-by-side SHAP vs LIME comparison, feature-group rollups, Positive/Negative legends, and optional grounded AI narrative. |
 | **AI Models** (`?page=models`) | Live capability catalog (`GET /api/v1/dashboard/models`) listing each model's domains, persistence, explainability, and future forecast support, with domain/explainability filters and one-click launch into Forecasts. |
@@ -145,7 +144,7 @@ No sign-in is required in default open local mode (`AUTH_REQUIRED=false`, bound 
 
 SmartXSense opens directly into open local mode with **no authentication gate**:
 
-1. **Upload (`POST /api/v1/datasets/upload`):** Select any CSV or Excel file for `retail` or `electricity` (for example `sample_data/retail_demo_synthetic.csv`).
+1. **Upload (`POST /api/v1/datasets/upload`):** Open **Domains** (`?page=domains`) and select `Retail` or `Electricity`, then choose any CSV or Excel file (for example `sample_data/retail_demo_synthetic.csv`).
 2. **Validate (`POST /api/v1/datasets/<dataset_id>/validate`):** Runs automatic schema detection and returns a **Column & Schema Audit** (`column_audit`):
    - **Found columns:** lists detected `date`, `target`, and any optional helpers (`promotion`, `holiday`, `price`, `weather`, `geography`) and what each unlocks.
    - **Missing optional helpers:** prints plain guidance (e.g. `"No promotion column found, so promotion effects cannot be analysed. Add a column named promotion or promo_flag to your CSV."`).

@@ -111,7 +111,7 @@ test('Ask SmartXSense Gemini Help Bot: cloud privacy notice, mode label (Help/Da
         code: 200,
         data: isHelp
           ? {
-              reply: 'Open Retail or Electricity, upload your CSV, and run Validate to verify the Date and Demand Target columns.',
+              reply: 'Open Domains (Retail or Electricity), upload your CSV, and run Validate to verify the Date and Demand Target columns.',
               mode: 'help',
               provider: 'gemini',
               provider_label: 'Gemini (cloud)',

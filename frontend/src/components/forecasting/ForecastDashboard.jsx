@@ -54,6 +54,7 @@ export default function ForecastDashboard({
   initialDomain = 'retail',
   initialModel = 'auto_select',
   navigationNonce = 0,
+  hideDomainToggle = false,
   onNavigateXai,
 } = {}) {
   const { showToast } = useToast();
@@ -1201,27 +1202,29 @@ export default function ForecastDashboard({
 
         {/* Domain Segmented Toggle + Dataset + Status */}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16, alignItems: 'start' }}>
-          <div>
-            <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-              Target Domain
+          {!hideDomainToggle && (
+            <div>
+              <div style={{ fontSize: 11, fontWeight: 700, color: COLORS.text.secondary, marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                Target Domain
+              </div>
+              <div className="sx-segmented" role="group" aria-label="Target domain toggle">
+                {[
+                  { id: 'retail', label: 'Retail Demand' },
+                  { id: 'electricity', label: 'Electricity Load' },
+                ].map((d) => (
+                  <button
+                    key={d.id}
+                    type="button"
+                    className={`sx-seg-btn ${domain === d.id ? 'is-active' : ''}`}
+                    aria-pressed={domain === d.id}
+                    onClick={() => handleDomainSwitch(d.id, model)}
+                  >
+                    {d.label}
+                  </button>
+                ))}
+              </div>
             </div>
-            <div className="sx-segmented" role="group" aria-label="Target domain toggle">
-              {[
-                { id: 'retail', label: 'Retail Demand' },
-                { id: 'electricity', label: 'Electricity Load' },
-              ].map((d) => (
-                <button
-                  key={d.id}
-                  type="button"
-                  className={`sx-seg-btn ${domain === d.id ? 'is-active' : ''}`}
-                  aria-pressed={domain === d.id}
-                  onClick={() => handleDomainSwitch(d.id, model)}
-                >
-                  {d.label}
-                </button>
-              ))}
-            </div>
-          </div>
+          )}
 
           {/* Dataset Selector */}
           <div>

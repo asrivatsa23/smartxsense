@@ -26,8 +26,7 @@ test('Responsive screenshots (desktop + phone, dark + light) with zero horizonta
   const routes = [
     { id: 'home', heading: 'SmartXSense' },
     { id: 'dashboard', heading: 'SmartXSense' },
-    { id: 'retail', heading: 'SmartXSense Forecast Intelligence' },
-    { id: 'electricity', heading: 'SmartXSense Forecast Intelligence' },
+    { id: 'domains', heading: 'SmartXSense Forecast Intelligence' },
     { id: 'forecast', heading: 'SmartXSense Forecast Intelligence' },
     { id: 'xai', heading: 'Explainable AI' },
     { id: 'models', heading: 'AI Models' },
@@ -50,7 +49,7 @@ test('Responsive screenshots (desktop + phone, dark + light) with zero horizonta
         await expect(main.getByLabel('Dashboard operational status footer')).toContainText(/API Online/i);
         await expect(main.locator('.sx-skeleton')).toHaveCount(0, { timeout: 60_000 });
       }
-      if (['retail', 'electricity', 'forecast'].includes(route.id)) {
+      if (['domains', 'forecast'].includes(route.id)) {
         await expect(main.getByRole('button', { name: '⚡ Run Forecast' }).first()).toBeEnabled({ timeout: 90_000 });
         await expect(main.locator('svg.recharts-surface').first()).toBeVisible();
       }

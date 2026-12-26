@@ -224,6 +224,7 @@ test('Home page: loads hero cards and Explore Explainability CTA', async ({ page
   const main = page.getByRole('main');
   await navigateSidebar(page, 'home');
   await expect(main.getByRole('heading', { name: 'SmartXSense' })).toBeVisible();
+  await expect(main.getByRole('button', { name: 'Open Domains' })).toBeVisible();
   await main.getByRole('button', { name: 'Explore Explainability' }).click();
   await expect(main.getByRole('heading', { name: 'Explainable AI' })).toBeVisible();
 

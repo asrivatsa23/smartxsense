@@ -7,7 +7,7 @@ Explainable hybrid demand forecasting for **Retail** and **Electricity** systems
 SmartXSense is a full-stack academic and practical forecasting platform built around real chronological train/validation/test evaluation, leakage-safe feature engineering, model explainability, calibration-guarded uncertainty bands, grouped error-drift monitoring, and grounded local Ollama AI narratives.
 
 ---
-   t
+
 ## 1. Project overview
 
 SmartXSense provides an end-to-end local workbench across the following capabilities:

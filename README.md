@@ -193,8 +193,7 @@ See [docs/DATASET_COMPATIBILITY.md](docs/DATASET_COMPATIBILITY.md) for the full 
 ---
 
 ## 12. Testing
-
-```bash
+```````````````````bash
 python scripts/build_demo_features.py
 python -m pytest tests/ml_engine -q -p no:cacheprovider
 python -m pytest tests/backend -q -p no:cacheprovider
